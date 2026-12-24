@@ -80,6 +80,7 @@ class World:
     memories: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
     fact_id: uuid.UUID | None = None
     conversation_id: uuid.UUID | None = None
+    confirmation_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -99,6 +100,7 @@ class World:
             self.approval_id,
             self.fact_id,
             self.conversation_id,
+            self.confirmation_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -330,6 +332,40 @@ async def _build_knowledge(
     return memories, uuid.UUID(fact["id"]), uuid.UUID(chat["conversation_id"])
 
 
+async def _pending_confirmation(
+    engine: AsyncEngine, alice: Actor, conversation_id: uuid.UUID
+) -> uuid.UUID:
+    """A high-risk action waiting for alice's confirmation (for isolation tests)."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import insert
+
+    from app.database.entities import ToolConfirmation
+    from app.tenancy.transactions import tenant_transaction
+
+    async with transaction(engine) as session:
+        ctx = await resolve_tenant_context(
+            session, UserContext(alice.user_id, alice.session_id), alice.tenant_id
+        )
+    assert ctx is not None
+    confirmation_id = uuid.uuid4()
+    async with tenant_transaction(engine, ctx) as session:
+        await session.execute(
+            insert(ToolConfirmation).values(
+                id=confirmation_id,
+                tenant_id=ctx.tenant_id,
+                membership_id=ctx.membership_id,
+                conversation_id=conversation_id,
+                tool_name="email.send",
+                arguments={"to": "gran@example.com"},
+                arguments_hash="0" * 64,
+                summary="Email Gran",
+                expires_at=datetime.now(UTC) + timedelta(hours=1),
+            )
+        )
+    return confirmation_id
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -391,6 +427,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         lists, tasks = await _build_tasks(client, alice, bob, dan, eve)
         approval_id = await _request_approval(engine, dan)
         memories, fact_id, conversation_id = await _build_knowledge(client, alice, dan)
+        confirmation_id = await _pending_confirmation(engine, alice, conversation_id)
 
         # Family B and Business C
         await create_tenant(client, frank, "Jones Family", "family")
@@ -443,4 +480,5 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         memories=memories,
         fact_id=fact_id,
         conversation_id=conversation_id,
+        confirmation_id=confirmation_id,
     )

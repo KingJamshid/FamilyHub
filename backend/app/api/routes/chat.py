@@ -2,7 +2,7 @@ import uuid
 
 from fastapi import APIRouter, Request, status
 
-from app.api.dependencies import CurrentTenant, DbSession, EngineDep
+from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.schemas import (
     ChatRequest,
     ChatResponse,
@@ -20,6 +20,7 @@ from app.conversations import service as conversations
 from app.memory import service as memory
 from app.memory.service import FactView, MemoryView
 from app.models.services import AIServices
+from app.tenancy.transactions import tenant_transaction
 
 router = APIRouter(tags=["chat"])
 
@@ -67,13 +68,22 @@ async def delete_conversation(
 
 @router.post("/chat")
 async def chat(
-    body: ChatRequest, request: Request, engine: EngineDep, ctx: CurrentTenant
+    body: ChatRequest,
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    ctx: CurrentTenant,
 ) -> ChatResponse:
     """Non-streaming chat (used by tests and future channels). The web app uses the WebSocket."""
     conversation_id: str | None = None
     message_id: str | None = None
     async for event in conversations.chat_turn(
-        engine, _ai(request).router, ctx, content=body.content, conversation_id=body.conversation_id
+        engine,
+        _ai(request),
+        ctx,
+        settings=settings,
+        content=body.content,
+        conversation_id=body.conversation_id,
     ):
         if event["type"] == "conversation":
             conversation_id = event["conversation_id"]
@@ -81,7 +91,7 @@ async def chat(
             message_id = event["message_id"]
     if conversation_id is None or message_id is None:  # chat_turn always emits both
         raise RuntimeError("chat turn ended without a reply")
-    async with conversations.tenant_transaction(engine, ctx) as session:
+    async with tenant_transaction(engine, ctx) as session:
         messages = await conversations.list_messages(session, ctx, uuid.UUID(conversation_id))
     reply = next(m for m in messages if str(m.id) == message_id)
     return ChatResponse(

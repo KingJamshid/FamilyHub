@@ -9,7 +9,17 @@ from fastapi.responses import JSONResponse
 
 from app.api import websocket
 from app.api.errors import PermissionDeniedError, error_body, register_error_handlers
-from app.api.routes import auth, chat, health, onboarding, roles, tasks, tenants, vaults
+from app.api.routes import (
+    auth,
+    chat,
+    confirmations,
+    health,
+    onboarding,
+    roles,
+    tasks,
+    tenants,
+    vaults,
+)
 from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
@@ -77,7 +87,7 @@ def create_app(
     app.add_middleware(RequestIdMiddleware)
 
     app.include_router(health.router)
-    for module in (auth, onboarding, tenants, roles, tasks, vaults, chat):
+    for module in (auth, onboarding, tenants, roles, tasks, vaults, chat, confirmations):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     app.include_router(websocket.router)
     return app

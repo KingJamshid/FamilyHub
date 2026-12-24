@@ -120,6 +120,22 @@ async def check_ollama(settings: Settings) -> CheckResult:
     )
 
 
+def check_encryption_key(settings: Settings) -> CheckResult:
+    from app.integrations.secrets import SecretBox
+
+    try:
+        available = SecretBox.from_settings(settings).available
+    except ValueError:
+        return CheckResult(
+            "Encryption key", CheckStatus.FAIL, "INTEGRATION_ENCRYPTION_KEYS is invalid"
+        )
+    if not available:
+        return CheckResult(
+            "Encryption key", CheckStatus.SKIP, "not set: connections disabled", critical=False
+        )
+    return CheckResult("Encryption key", CheckStatus.OK)
+
+
 async def readiness_checks(engine: AsyncEngine) -> list[CheckResult]:
     return [await check_database(engine), await check_migrations(engine)]
 
@@ -132,6 +148,7 @@ async def startup_checks(settings: Settings, engine: AsyncEngine) -> list[CheckR
         results.append(await check_database_role(engine))
         results.append(await check_migrations(engine))
     results.append(await check_ollama(settings))
+    results.append(check_encryption_key(settings))
     return results
 
 

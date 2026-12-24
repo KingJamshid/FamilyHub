@@ -73,6 +73,10 @@ if (Test-Path $envFile) {
     $content = $content -replace 'jarvis_owner:change-me@', "jarvis_owner:$ownerPassword@"
     $content = $content -replace 'jarvis_app:change-me@', "jarvis_app:$appPassword@"
     $content = $content -replace '(?m)^JWT_SECRET=.*$', "JWT_SECRET=$jwtSecret"
+    $keyBytes = New-Object byte[] 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($keyBytes)
+    $fernetKey = [Convert]::ToBase64String($keyBytes).Replace('+', '-').Replace('/', '_')
+    $content = $content -replace '(?m)^INTEGRATION_ENCRYPTION_KEYS=.*$', "INTEGRATION_ENCRYPTION_KEYS=$fernetKey"
     $content = $content -replace 'localhost:5432', "${DbHost}:$Port"
     [System.IO.File]::WriteAllText($envFile, $content, (New-Object System.Text.UTF8Encoding $false))
     Write-Ok 'Created backend/.env with generated secrets'

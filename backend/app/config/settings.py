@@ -68,6 +68,20 @@ class Settings(BaseSettings):
 
     storage_root: str = "./var/storage"
 
+    # --- Integrations (Phase 4) ---
+    # Fernet keys for credentials at rest, newest first, comma-separated (rotation).
+    integration_encryption_keys: SecretStr = SecretStr("")
+    # Google Programmable Search Engine (Custom Search JSON API). Empty = web search off.
+    google_search_api_key: SecretStr = SecretStr("")
+    google_search_engine_id: str = ""
+    # Microsoft identity platform app (Outlook.com / Microsoft 365). Empty = not offered.
+    microsoft_client_id: str = ""
+    microsoft_client_secret: SecretStr = SecretStr("")
+    # "consumers" for personal Outlook.com accounts, "common" for personal + work/school.
+    microsoft_authority_tenant: str = "common"
+    # Where Microsoft sends the user back after consent (the API's callback URL).
+    public_api_url: str = "http://localhost:5173"
+
     @field_validator(
         "default_chat_model", "default_reasoning_model", "default_embedding_model", mode="before"
     )
@@ -91,6 +105,8 @@ class Settings(BaseSettings):
             value: SecretStr = getattr(self, name)
             if f":{_DEV_PLACEHOLDER}@" in value.get_secret_value():
                 raise ValueError(f"{name.upper()} still uses the placeholder password")
+        if not self.integration_encryption_keys.get_secret_value():
+            raise ValueError("INTEGRATION_ENCRYPTION_KEYS must be set in production")
         return self
 
 

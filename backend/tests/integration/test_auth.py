@@ -115,9 +115,8 @@ async def test_invalid_access_tokens_are_rejected(client: httpx.AsyncClient, var
             claims, "some-other-secret-0123456789abcdefgh", algorithm=ALGORITHM
         )
     elif variant == "alg_none":
-        token = jwt.encode(  # pyright: ignore[reportUnknownMemberType]
-            claims, key=None, algorithm="none"
-        )  # pyright: ignore[reportArgumentType]
+        # An unsigned token: the classic "alg: none" attack.
+        token = jwt.encode(claims, key=None, algorithm="none")  # pyright: ignore[reportArgumentType, reportUnknownMemberType]
     elif variant == "expired":
         claims["exp"] = datetime.now(UTC) - timedelta(minutes=1)
         token = jwt.encode(  # pyright: ignore[reportUnknownMemberType]

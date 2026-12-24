@@ -89,8 +89,9 @@ async def chat_socket(ws: WebSocket) -> None:
         try:
             async for event in chat_turn(
                 ws.app.state.engine,
-                ai.router,
+                ai,
                 ctx,
+                settings=settings,
                 content=content,
                 conversation_id=conversation_id,
                 cancel=cancel,

@@ -15,6 +15,8 @@ from app.models.base import (
     GenerationOptions,
     GenerationResult,
     StreamChunk,
+    ToolCall,
+    ToolSpec,
     Usage,
 )
 
@@ -32,6 +34,12 @@ class FakeLLM:
     def __init__(self, reply: Callable[[Sequence[ChatMessage]], str] = _default_reply) -> None:
         self.reply = reply
         self.prompts: list[list[ChatMessage]] = []
+        self.tools_offered: list[list[str]] = []
+        # Tests script tool calls: given the messages and offered tools, return calls to
+        # make (or None to answer normally). Called once per model round.
+        self.tool_script: (
+            Callable[[Sequence[ChatMessage], Sequence[ToolSpec]], list[ToolCall] | None] | None
+        ) = None
 
     @property
     def last_prompt_text(self) -> str:
@@ -51,9 +59,19 @@ class FakeLLM:
         return GenerationResult(self.reply(messages), model, self.name, Usage(10, 5, 1))
 
     async def stream(
-        self, messages: Sequence[ChatMessage], *, model: str, options: GenerationOptions
+        self,
+        messages: Sequence[ChatMessage],
+        *,
+        model: str,
+        options: GenerationOptions,
+        tools: Sequence[ToolSpec] = (),
     ) -> AsyncIterator[StreamChunk]:
         self.prompts.append(list(messages))
+        self.tools_offered.append([t.name for t in tools])
+        calls = self.tool_script(messages, tools) if (self.tool_script and tools) else None
+        if calls:
+            yield StreamChunk(done=True, usage=Usage(10, 5, 1), tool_calls=tuple(calls))
+            return
         for word in self.reply(messages).split(" "):
             yield StreamChunk(text=word + " ")
         yield StreamChunk(done=True, usage=Usage(10, 5, 1))

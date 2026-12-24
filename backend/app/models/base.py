@@ -6,15 +6,35 @@ cloud providers (Phase 5) implement the same interfaces, so the model is replace
 
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
-from typing import Literal, Protocol
+from typing import Any, Literal, Protocol
 
-Role = Literal["system", "user", "assistant"]
+Role = Literal["system", "user", "assistant", "tool"]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolCall:
+    """A model's request to run a tool. Only a proposal: the backend decides (§68.10)."""
+
+    name: str
+    arguments: dict[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """A tool as offered to a model (MCP/OpenAI-compatible shape: name, description, schema)."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
 
 
 @dataclass(frozen=True, slots=True)
 class ChatMessage:
     role: Role
     content: str
+    # Assistant messages that requested tools, and the tool a "tool" message answers.
+    tool_calls: tuple[ToolCall, ...] = ()
+    tool_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +57,7 @@ class StreamChunk:
     text: str = ""
     done: bool = False
     usage: Usage = field(default_factory=Usage)
+    tool_calls: tuple[ToolCall, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +81,12 @@ class LLMProvider(Protocol):
     ) -> GenerationResult: ...
 
     def stream(
-        self, messages: Sequence[ChatMessage], *, model: str, options: GenerationOptions
+        self,
+        messages: Sequence[ChatMessage],
+        *,
+        model: str,
+        options: GenerationOptions,
+        tools: Sequence[ToolSpec] = (),
     ) -> AsyncIterator[StreamChunk]: ...
 
 

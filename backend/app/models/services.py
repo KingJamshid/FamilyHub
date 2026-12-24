@@ -1,16 +1,26 @@
 """Builds the AI services for the app from configuration (stored on app.state.ai)."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from app.config.settings import Settings
+from app.integrations.secrets import SecretBox
 from app.models.ollama import OllamaProvider
 from app.models.router import ModelRouter
+from app.tools.registry import ToolRegistry
 
 
 @dataclass
 class AIServices:
     router: ModelRouter
+    tools: ToolRegistry = field(default_factory=ToolRegistry)
+    secrets: SecretBox = field(default_factory=lambda: SecretBox([]))
     ollama: OllamaProvider | None = None
+
+
+def default_tools() -> ToolRegistry:
+    from app.tools.web import WEB_FETCH, WEB_SEARCH  # local: tools import model types
+
+    return ToolRegistry([WEB_SEARCH, WEB_FETCH])
 
 
 def build_ai_services(settings: Settings) -> AIServices:
@@ -26,4 +36,9 @@ def build_ai_services(settings: Settings) -> AIServices:
         embedder=ollama,
         embedding_model=settings.default_embedding_model,
     )
-    return AIServices(router=router, ollama=ollama)
+    return AIServices(
+        router=router,
+        tools=default_tools(),
+        secrets=SecretBox.from_settings(settings),
+        ollama=ollama,
+    )

@@ -15,28 +15,37 @@ asking the model, so what gets saved is exactly what the person said.
 import asyncio
 import re
 import uuid
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import structlog
 from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.agent.prompts import Persona, build_messages
+from app.agent.prompts import Persona, build_messages, wrap_tool_result
 from app.api.errors import AppError, NotFoundError
+from app.config.settings import Settings
 from app.database.entities import Conversation, ConversationMessage, Tenant, UsageRecord, User
-from app.database.session import set_rls_context, transaction
 from app.memory import service as memory_service
 from app.memory.retrieval import retrieve
-from app.models.base import ChatMessage, GenerationOptions, ModelUnavailableError, Usage
-from app.models.router import ModelNotConfiguredError, ModelRouter
+from app.models.base import ChatMessage, GenerationOptions, ModelUnavailableError, ToolCall, Usage
+from app.models.router import ModelNotConfiguredError
+from app.models.services import AIServices
+from app.tasks.recurrence import zone
 from app.tenancy.context import TenantContext
+from app.tenancy.transactions import tenant_transaction
+from app.tools.base import ToolContext
+from app.tools.executor import execute
+from app.tools.registry import specs
 
 logger = structlog.get_logger(__name__)
 
 HISTORY_MESSAGES = 12
+# Tool rounds per turn, and calls per round (a small model can loop).
+MAX_TOOL_ROUNDS = 3
+MAX_CALLS_PER_ROUND = 3
 MAX_MESSAGE_CHARS = 8000
 Event = dict[str, Any]
 
@@ -44,6 +53,8 @@ NO_MODEL_MESSAGE = (
     "No local AI model is configured yet, so I can't answer. An administrator can set "
     "DEFAULT_CHAT_MODEL (see Documents/PREREQUISITES.md)."
 )
+CONFIRM_NOTE = "\n\nI need your go-ahead before doing that. Please confirm or cancel below."
+APPROVAL_NOTE = "\n\nA parent needs to approve that first. I've sent them a request."
 MODEL_DOWN_MESSAGE = (
     "I couldn't reach the local AI model. Is Ollama running? Your message has been saved."
 )
@@ -80,17 +91,6 @@ def parse_remember(text: str) -> RememberCommand | None:
     return RememberCommand(
         content[0].upper() + content[1:] + ".", "family" if match.group("family") else "personal"
     )
-
-
-@asynccontextmanager
-async def tenant_transaction(
-    engine: AsyncEngine, ctx: TenantContext
-) -> AsyncGenerator[AsyncSession]:
-    async with transaction(engine) as session:
-        await set_rls_context(
-            session, user_id=ctx.user_id, tenant_id=ctx.tenant_id, membership_id=ctx.membership_id
-        )
-        yield session
 
 
 # --- Conversation management --------------------------------------------------------
@@ -161,6 +161,7 @@ async def _persona(session: AsyncSession, ctx: TenantContext) -> Persona:
     name = (
         await session.execute(select(User.display_name).where(User.id == ctx.user_id))
     ).scalar_one()
+    now = datetime.now(zone(tenant.timezone))
     return Persona(
         assistant_name=tenant.assistant_name,
         tenant_name=tenant.name,
@@ -168,6 +169,7 @@ async def _persona(session: AsyncSession, ctx: TenantContext) -> Persona:
         member_name=name,
         locale=tenant.locale,
         is_child=ctx.is_child,
+        now_local=f"{now:%A %d %B %Y, %H:%M} ({tenant.timezone})",
     )
 
 
@@ -204,12 +206,14 @@ async def _finish(
     is_local: bool = True,
     usage: Usage | None = None,
     succeeded: bool = True,
+    sources: list[dict[str, Any]] | None = None,
 ) -> None:
+    values: dict[str, Any] = {"content": text, "status": status}
+    if sources is not None:
+        values["sources"] = sources
     async with tenant_transaction(engine, ctx) as session:
         await session.execute(
-            update(ConversationMessage)
-            .where(ConversationMessage.id == message_id)
-            .values(content=text, status=status)
+            update(ConversationMessage).where(ConversationMessage.id == message_id).values(**values)
         )
         if provider and model:
             u = usage or Usage()
@@ -231,13 +235,15 @@ async def _finish(
 
 async def chat_turn(
     engine: AsyncEngine,
-    router: ModelRouter,
+    ai: AIServices,
     ctx: TenantContext,
     *,
+    settings: Settings,
     content: str,
     conversation_id: uuid.UUID | None = None,
     cancel: asyncio.Event | None = None,
 ) -> AsyncIterator[Event]:
+    router = ai.router
     content = content.strip()
     if not content or len(content) > MAX_MESSAGE_CHARS:
         raise InvalidChatRequestError("Messages must be between 1 and 8000 characters.")
@@ -323,6 +329,7 @@ async def chat_turn(
         session.add(assistant)
         await session.flush()
         assistant_id = assistant.id
+        conversation_id_value = conversation.id
 
     yield {
         "type": "context",
@@ -335,24 +342,78 @@ async def chat_turn(
         yield {"type": "done", "message_id": str(assistant_id), "status": "error"}
         return
 
-    # 2. Stream from the model. No database transaction is open here.
-    messages = build_messages(persona, retrieved, history, content)
+    # 2. The agent loop. No database transaction is open while the model runs.
+    tool_ctx = ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation_id_value)
+    offered = await ai.tools.available_for(tool_ctx)
+    messages = build_messages(persona, retrieved, history, content, tools_available=bool(offered))
     yield {"type": "status", "status": "thinking"}
     parts: list[str] = []
     usage = Usage()
     status = "complete"
+    sources = [s.as_json() for s in retrieved.sources]
     try:
-        async for chunk in choice.provider.stream(
-            messages, model=choice.model, options=GenerationOptions()
-        ):
-            if cancel is not None and cancel.is_set():
-                status = "cancelled"
+        for round_number in range(MAX_TOOL_ROUNDS + 1):
+            # The final round offers no tools, so the model must answer.
+            round_tools = specs(offered) if round_number < MAX_TOOL_ROUNDS else []
+            calls: list[ToolCall] = []
+            round_text: list[str] = []
+            async for chunk in choice.provider.stream(
+                messages, model=choice.model, options=GenerationOptions(), tools=round_tools
+            ):
+                if cancel is not None and cancel.is_set():
+                    status = "cancelled"
+                    break
+                if chunk.text:
+                    parts.append(chunk.text)
+                    round_text.append(chunk.text)
+                    yield {"type": "token", "content": chunk.text}
+                calls.extend(chunk.tool_calls)
+                if chunk.done:
+                    usage = chunk.usage
+            if status == "cancelled" or not calls:
                 break
-            if chunk.text:
-                parts.append(chunk.text)
-                yield {"type": "token", "content": chunk.text}
-            if chunk.done:
-                usage = chunk.usage
+            messages.append(ChatMessage("assistant", "".join(round_text), tool_calls=tuple(calls)))
+            human_note: str | None = None
+            for call in calls[:MAX_CALLS_PER_ROUND]:
+                yield {"type": "tool_started", "tool": call.name}
+                outcome = await execute(ai.tools, tool_ctx, call.name, call.arguments)
+                yield {"type": "tool_completed", "tool": outcome.tool, "status": outcome.status}
+                sources.append(
+                    {
+                        "kind": "tool",
+                        "id": outcome.tool,
+                        "label": outcome.tool,
+                        "scope": outcome.status,
+                    }
+                )
+                if outcome.status == "confirmation_required":
+                    human_note = CONFIRM_NOTE
+                    yield {
+                        "type": "confirmation_required",
+                        "confirmation_id": str(outcome.confirmation_id),
+                        "tool": outcome.tool,
+                        "summary": outcome.summary,
+                    }
+                elif outcome.status == "approval_required":
+                    human_note = APPROVAL_NOTE
+                    yield {
+                        "type": "approval_required",
+                        "approval_id": str(outcome.approval_id),
+                        "tool": outcome.tool,
+                        "summary": outcome.summary,
+                    }
+                messages.append(
+                    ChatMessage(
+                        "tool",
+                        wrap_tool_result(outcome.tool, outcome.result.content),
+                        tool_name=call.name,
+                    )
+                )
+            if human_note:
+                # Fixed wording: the model never claims, or gives, the go-ahead itself.
+                parts.append(human_note)
+                yield {"type": "token", "content": human_note}
+                break
     except asyncio.CancelledError:
         await asyncio.shield(
             _finish(
@@ -365,6 +426,7 @@ async def chat_turn(
                 model=choice.model,
                 is_local=choice.provider.is_local,
                 usage=usage,
+                sources=sources,
             )
         )
         raise
@@ -395,5 +457,6 @@ async def chat_turn(
         model=choice.model,
         is_local=choice.provider.is_local,
         usage=usage,
+        sources=sources,
     )
     yield {"type": "done", "message_id": str(assistant_id), "status": status}

@@ -7,6 +7,11 @@ from app.database.entities.identity import (
     User,
     UserCredential,
 )
+from app.database.entities.integrations import (
+    IntegrationConnection,
+    ToolConfirmation,
+    ToolExecution,
+)
 from app.database.entities.knowledge import (
     Conversation,
     ConversationMessage,
@@ -48,6 +53,7 @@ __all__ = [
     "DocumentChunk",
     "Fact",
     "GuardianRelationship",
+    "IntegrationConnection",
     "Invitation",
     "Job",
     "JobQueueEntry",
@@ -68,6 +74,8 @@ __all__ = [
     "Tenant",
     "TenantMembership",
     "TenantType",
+    "ToolConfirmation",
+    "ToolExecution",
     "UsageRecord",
     "User",
     "UserCredential",

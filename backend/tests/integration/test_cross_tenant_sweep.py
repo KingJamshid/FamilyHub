@@ -91,6 +91,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.approval_id is not None
     assert world.conversation_id is not None
     assert world.fact_id is not None
+    assert world.confirmation_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -106,6 +107,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "conversation_id": world.conversation_id,
         "memory_id": world.memories["family"],
         "fact_id": world.fact_id,
+        "confirmation_id": world.confirmation_id,
     }
 
 
@@ -114,6 +116,8 @@ def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
         return {"json": {"role_id": str(world.b.roles["adult_member"])}}
     if path.endswith("/permissions") and method == "PUT":
         return {"json": {"permissions": []}}
+    if path.startswith("/api/v1/confirmations/"):
+        return {"json": {"confirm": True}}
     if path.startswith("/api/v1/conversations/") and method == "PATCH":
         return {"json": {"title": "hijacked"}}
     if path.startswith("/api/v1/memories/") and method == "PATCH":
