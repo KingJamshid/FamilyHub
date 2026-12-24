@@ -1,0 +1,194 @@
+"""Automated cross-tenant sweep over every API route.
+
+Frank (owner of Family B, holding every permission in his own tenant) calls every
+`/api/v1` route using Family A's identifiers. Every call must fail as NOT_FOUND, every
+list he can call must contain no Family A identifiers or names, and Family A's data must
+be unchanged afterwards.
+
+The sweep enumerates routes from the live app. A new route whose path parameter isn't
+mapped below, or a new parameterless route not classified, fails this test, so new
+endpoints cannot skip isolation testing.
+"""
+
+import json
+import uuid
+from typing import Any
+
+import httpx
+
+from tests.integration.world import Actor, World
+
+# Routes that legitimately act only on the caller's own identity (no foreign IDs possible).
+SELF_SCOPED = {
+    ("POST", "/api/v1/auth/register"),
+    ("POST", "/api/v1/auth/login"),
+    ("POST", "/api/v1/auth/refresh"),
+    ("POST", "/api/v1/auth/logout"),
+    ("POST", "/api/v1/tenants"),
+    ("PATCH", "/api/v1/tenants/current"),
+}
+# Parameterless reads swept for leaked identifiers.
+LIST_ROUTES = {
+    ("GET", "/api/v1/auth/me"),
+    ("GET", "/api/v1/tenants"),
+    ("GET", "/api/v1/tenants/current"),
+    ("GET", "/api/v1/tenants/current/members"),
+    ("GET", "/api/v1/roles"),
+    ("GET", "/api/v1/permissions"),
+    ("GET", "/api/v1/guardians"),
+    ("GET", "/api/v1/vaults"),
+    ("GET", "/api/v1/audit"),
+}
+# Parameterless writes whose body carries foreign identifiers.
+BODY_ROUTES = {
+    ("POST", "/api/v1/auth/switch-tenant"),
+    ("POST", "/api/v1/guardians"),
+    ("POST", "/api/v1/roles"),
+}
+
+
+def _api_routes(world: World) -> list[tuple[str, str]]:
+    # The OpenAPI schema lists every mounted route regardless of router nesting.
+    paths: dict[str, dict[str, Any]] = world.app.openapi()["paths"]
+    routes = [
+        (method.upper(), path)
+        for path, operations in paths.items()
+        if path.startswith("/api/v1")
+        for method in operations
+    ]
+    # Guard against the sweep silently testing nothing.
+    assert len(routes) >= 20, routes
+    return sorted(routes)
+
+
+def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
+    """One Family A identifier for each path-parameter name used by the API."""
+    assert world.bob.membership_id is not None
+    return {
+        "membership_id": world.bob.membership_id,
+        "role_id": world.a.roles["adult_member"],
+        "relationship_id": world.guardian_links[0],
+        "vault_id": world.a.tenant_vault_id,
+        "object_id": world.a.tenant_object_id,
+    }
+
+
+def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
+    if path.endswith("/members/{membership_id}") and method == "PATCH":
+        return {"json": {"role_id": str(world.b.roles["adult_member"])}}
+    if path.endswith("/permissions") and method == "PUT":
+        return {"json": {"permissions": []}}
+    if path.endswith("/objects") and method == "POST":
+        return {"files": {"file": ("x.txt", b"intruder", "text/plain")}}
+    return {}
+
+
+def classified_count(world: World) -> int:
+    return len(_api_routes(world))
+
+
+async def test_every_route_is_classified(world: World) -> None:
+    unclassified: list[tuple[str, str]] = []
+    known_params = set(_foreign_ids(world))
+    for method, path in _api_routes(world):
+        params = {p.strip("{}") for p in path.split("/") if p.startswith("{")}
+        if params:
+            if not params <= known_params:
+                unclassified.append((method, path))
+        elif (method, path) not in SELF_SCOPED | LIST_ROUTES | BODY_ROUTES:
+            unclassified.append((method, path))
+    assert unclassified == [], "classify new routes in the cross-tenant sweep"
+    assert classified_count(world) >= 20
+
+
+async def test_foreign_ids_in_paths_are_not_found(world: World) -> None:
+    ids = _foreign_ids(world)
+    frank = world.frank
+    checked = 0
+    async with world.client() as client:
+        for method, path in _api_routes(world):
+            if "{" not in path:
+                continue
+            url = path
+            for name, value in ids.items():
+                url = url.replace("{" + name + "}", str(value))
+            response = await client.request(
+                method, url, headers=frank.headers, **_body_for(method, path, world)
+            )
+            assert response.status_code == 404, (method, path, response.status_code, response.text)
+            checked += 1
+    assert checked >= 9
+
+
+async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
+    frank = world.frank
+    async with world.client() as client:
+        switch = await client.post(
+            "/api/v1/auth/switch-tenant",
+            json={"membership_id": str(world.alice.membership_id)},
+            headers=frank.headers,
+        )
+        guardian = await client.post(
+            "/api/v1/guardians",
+            json={
+                "guardian_membership_id": str(world.alice.membership_id),
+                "child_membership_id": str(world.dan.membership_id),
+            },
+            headers=frank.headers,
+        )
+    assert switch.status_code == 404
+    assert guardian.status_code == 404
+
+
+def _leaks(body: str, world: World) -> set[str]:
+    needles = world.a_ids() | {
+        world.a.name,
+        world.alice.email,
+        world.dan.email,
+        world.eve.email,
+        "alice-private",
+        "a-shared",
+    }
+    return {n for n in needles if n in body}
+
+
+async def _assert_no_leaks(client: httpx.AsyncClient, actor: Actor, world: World) -> None:
+    for method, path in sorted(LIST_ROUTES):
+        response = await client.request(method, path, headers=actor.headers)
+        assert response.status_code == 200, (path, response.text)
+        assert _leaks(response.text, world) == set(), path
+
+
+async def test_lists_never_contain_another_tenants_data(world: World) -> None:
+    async with world.client() as client:
+        await _assert_no_leaks(client, world.frank, world)
+        # bob belongs to both A and C; while C is active, nothing from A may appear
+        # (other than bob's own identity, which is legitimately his).
+        for method, path in sorted(
+            LIST_ROUTES - {("GET", "/api/v1/auth/me"), ("GET", "/api/v1/tenants")}
+        ):
+            response = await client.request(method, path, headers=world.bob_c.headers)
+            assert response.status_code == 200, (path, response.text)
+            leaked = _leaks(response.text, world) - {str(world.bob.membership_id)}
+            assert leaked == set(), path
+
+
+async def test_family_a_is_unchanged_after_the_sweep(world: World) -> None:
+    await test_foreign_ids_in_paths_are_not_found(world)
+    async with world.client() as client:
+        members = (
+            await client.get("/api/v1/tenants/current/members", headers=world.alice.headers)
+        ).json()
+        roles = (await client.get("/api/v1/roles", headers=world.alice.headers)).json()
+        guardians = (await client.get("/api/v1/guardians", headers=world.alice.headers)).json()
+        shared = await client.get(
+            f"/api/v1/objects/{world.a.tenant_object_id}/content", headers=world.alice.headers
+        )
+    by_id = {m["membership_id"]: m for m in members}
+    assert by_id[str(world.bob.membership_id)]["role_key"] == "adult_member"
+    assert by_id[str(world.bob.membership_id)]["status"] == "active"
+    adult = next(r for r in roles if r["key"] == "adult_member")
+    assert adult["permissions"], "adult role permissions must not have been wiped"
+    assert len(guardians) == 2
+    assert shared.status_code == 200 and shared.text == "a-shared"
+    assert json.dumps(members).count("removed") == 0

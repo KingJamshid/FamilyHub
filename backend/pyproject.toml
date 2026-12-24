@@ -9,7 +9,7 @@ dependencies = [
     "asyncpg>=0.32.0",
     "fastapi>=0.168.4",
     "httpx>=0.29.0",
-    "pydantic>=2.14.4",
+    "pydantic[email]>=2.14.4",
     "pydantic-settings>=2.16.4",
     "pyjwt>=2.15.1",
     "python-multipart>=0.0.37",
@@ -42,7 +42,9 @@ select = [
 ignore = []
 
 [tool.ruff.lint.per-file-ignores]
-"tests/**" = ["S101", "S105", "S106"]
+# Tests: asserts and literal credentials are expected; compound asserts and multi-statement
+# pytest.raises blocks (needed around DB transactions) are clearer than the alternatives.
+"tests/**" = ["S101", "S105", "S106", "S608", "PT012", "PT018"]
 
 [tool.pyright]
 include = ["app", "tests"]

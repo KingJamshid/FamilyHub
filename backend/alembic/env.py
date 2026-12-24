@@ -11,6 +11,7 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import create_async_engine
 
+import app.database.entities  # noqa: F401  (registers all entities on Base.metadata)
 from alembic import context
 from app.config.settings import get_settings
 from app.database.base import Base

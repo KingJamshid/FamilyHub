@@ -24,7 +24,7 @@ _SENSITIVE_KEY_PARTS = (
 REDACTED = "[REDACTED]"
 
 
-def _is_sensitive(key: str) -> bool:
+def is_sensitive_key(key: str) -> bool:
     lowered = key.lower()
     return any(part in lowered for part in _SENSITIVE_KEY_PARTS)
 
@@ -33,7 +33,7 @@ def redact_sensitive(
     _logger: Any, _method: str, event_dict: MutableMapping[str, Any]
 ) -> MutableMapping[str, Any]:
     for key in list(event_dict):
-        if _is_sensitive(key):
+        if is_sensitive_key(key):
             event_dict[key] = REDACTED
     return event_dict
 

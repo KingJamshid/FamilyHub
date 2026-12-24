@@ -2,16 +2,20 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
-from app.api.errors import register_error_handlers
-from app.api.routes import health
+from app.api.errors import PermissionDeniedError, error_body, register_error_handlers
+from app.api.routes import auth, health, roles, tenants, vaults
+from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
 from app.diagnostics import format_results, startup_checks
 from app.observability.logging import configure_logging
 from app.observability.middleware import RequestIdMiddleware
+from app.tenancy.context import TenantContext
+from app.vault.storage import LocalFileStorage
 
 logger = structlog.get_logger(__name__)
 
@@ -26,6 +30,7 @@ def create_app(settings: Settings | None = None, *, run_startup_checks: bool = T
     async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
         app.state.settings = settings
         app.state.engine = create_engine(settings)
+        app.state.storage = LocalFileStorage(settings.storage_root)
         if run_startup_checks:
             results = await startup_checks(settings, app.state.engine)
             logger.info("startup_checks", report=format_results(results))
@@ -44,6 +49,7 @@ def create_app(settings: Settings | None = None, *, run_startup_checks: bool = T
         openapi_url=None if settings.is_production else "/openapi.json",
     )
     register_error_handlers(app)
+    app.add_exception_handler(PermissionDeniedError, _permission_denied_handler)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -54,4 +60,20 @@ def create_app(settings: Settings | None = None, *, run_startup_checks: bool = T
     app.add_middleware(RequestIdMiddleware)
 
     app.include_router(health.router)
+    for module in (auth, tenants, roles, vaults):
+        app.include_router(module.router, prefix=API_V1_PREFIX)
     return app
+
+
+async def _permission_denied_handler(request: Request, exc: Exception) -> JSONResponse:
+    """Audit every denial (in its own transaction, as the request's is rolled back)."""
+    assert isinstance(exc, PermissionDeniedError)  # noqa: S101 - registered for this type only
+    ctx = getattr(request.state, "tenant_context", None)
+    if isinstance(ctx, TenantContext):
+        await record_detached(
+            request.app.state.engine,
+            ctx,
+            "permission.denied",
+            metadata={"method": request.method, "path": request.url.path},
+        )
+    return JSONResponse(status_code=exc.status_code, content=error_body(exc.code, exc.message))

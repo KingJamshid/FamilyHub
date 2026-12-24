@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr = SecretStr(_DEV_PLACEHOLDER)
     access_token_ttl_seconds: int = 900
     refresh_token_ttl_seconds: int = 60 * 60 * 24 * 14
+    # Browsers accept Secure cookies on http://localhost, so this stays on in development.
+    cookie_secure: bool = True
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
 
