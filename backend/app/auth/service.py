@@ -120,11 +120,22 @@ async def _check_throttle(
             raise RateLimitedError
 
 
-async def _issue_session(
-    session: AsyncSession, settings: Settings, user_id: uuid.UUID
+async def issue_session(
+    session: AsyncSession,
+    settings: Settings,
+    user_id: uuid.UUID,
+    *,
+    active_tenant_id: uuid.UUID | None = None,
+    device_name: str | None = None,
 ) -> IssuedTokens:
+    """Create a session and its first refresh token. Caller has set the user's RLS context."""
     now = _now()
-    auth_session = AuthSession(user_id=user_id, expires_at=now + SESSION_MAX_AGE)
+    auth_session = AuthSession(
+        user_id=user_id,
+        expires_at=now + SESSION_MAX_AGE,
+        active_tenant_id=active_tenant_id,
+        device_name=device_name,
+    )
     session.add(auth_session)
     await session.flush()
     refresh = tokens.new_refresh_token()
@@ -161,14 +172,25 @@ async def login(
         await _check_throttle(session, identifier_hash, client_ip)
         row = (
             await session.execute(
-                text("SELECT user_id, status, secret_hash FROM auth_lookup_login(:identifier)"),
+                text(
+                    "SELECT user_id, status, password_hash, pin_hash"
+                    " FROM auth_lookup_login(:identifier)"
+                ),
                 {"identifier": identifier.strip()},
             )
         ).one_or_none()
 
-    secret_hash: str | None = row.secret_hash if row else None
+    secret_hash: str | None = row.password_hash if row else None
+    pin_hash: str | None = row.pin_hash if row else None
     password_ok = await passwords.verify_password(password, secret_hash)
-    succeeded = bool(row and password_ok and row.status == "active")
+    # Children may sign in with username + PIN; the PIN is only tried for usernames.
+    pin_ok = (
+        not password_ok
+        and pin_hash is not None
+        and "@" not in identifier
+        and await passwords.verify_password(password, pin_hash)
+    )
+    succeeded = bool(row and (password_ok or pin_ok) and row.status == "active")
 
     async with transaction(engine) as session:
         session.add(
@@ -180,8 +202,8 @@ async def login(
         else:
             user_id: uuid.UUID = row.user_id
             await set_rls_context(session, user_id=user_id)
-            issued = await _issue_session(session, settings, user_id)
-            if secret_hash and passwords.needs_rehash(secret_hash):
+            issued = await issue_session(session, settings, user_id)
+            if password_ok and secret_hash and passwords.needs_rehash(secret_hash):
                 await session.execute(
                     update(UserCredential)
                     .where(

@@ -7,6 +7,7 @@ from app.database.entities.identity import (
     User,
     UserCredential,
 )
+from app.database.entities.onboarding import AccessCode, Invitation
 from app.database.entities.operations import AuditEvent, Job, JobQueueEntry
 from app.database.entities.tenancy import (
     GuardianRelationship,
@@ -22,9 +23,11 @@ from app.database.entities.tenancy import (
 from app.database.entities.vaults import StoredObject, Vault, VaultMember
 
 __all__ = [
+    "AccessCode",
     "AuditEvent",
     "AuthSession",
     "GuardianRelationship",
+    "Invitation",
     "Job",
     "JobQueueEntry",
     "LoginAttempt",

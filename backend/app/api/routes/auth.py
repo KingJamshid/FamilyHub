@@ -29,7 +29,7 @@ REFRESH_COOKIE = "jarvis_refresh"
 REFRESH_COOKIE_PATH = "/api/v1/auth"
 
 
-def _set_refresh_cookie(response: Response, settings: Settings, token: str) -> None:
+def set_refresh_cookie(response: Response, settings: Settings, token: str) -> None:
     # httpOnly: unreadable by page scripts. SameSite=Strict + path scoping: only sent
     # to the auth endpoints, never on cross-site requests.
     response.set_cookie(
@@ -43,7 +43,7 @@ def _set_refresh_cookie(response: Response, settings: Settings, token: str) -> N
     )
 
 
-def _token_response(settings: Settings, access_token: str) -> TokenResponse:
+def token_response(settings: Settings, access_token: str) -> TokenResponse:
     return TokenResponse(access_token=access_token, expires_in=settings.access_token_ttl_seconds)
 
 
@@ -75,8 +75,8 @@ async def login(
         client_ip=request.client.host if request.client else None,
         request_id=request_id(request),
     )
-    _set_refresh_cookie(response, settings, issued.refresh_token)
-    return _token_response(settings, issued.access_token)
+    set_refresh_cookie(response, settings, issued.refresh_token)
+    return token_response(settings, issued.access_token)
 
 
 @router.post("/refresh")
@@ -89,8 +89,8 @@ async def refresh(
     issued = await auth_service.refresh(
         engine, settings, refresh_token=token, request_id=request_id(request)
     )
-    _set_refresh_cookie(response, settings, issued.refresh_token)
-    return _token_response(settings, issued.access_token)
+    set_refresh_cookie(response, settings, issued.refresh_token)
+    return token_response(settings, issued.access_token)
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)

@@ -71,6 +71,12 @@ def hash_refresh_token(token: str) -> bytes:
     return hashlib.sha256(token.encode()).digest()
 
 
+def keyed_hash(settings: Settings, value: str) -> bytes:
+    """HMAC-SHA256 with the server secret: short codes can't be brute-forced from a DB copy."""
+    key = settings.jwt_secret.get_secret_value().encode()
+    return hmac.new(key, value.encode(), hashlib.sha256).digest()
+
+
 def hash_identifier(settings: Settings, identifier: str) -> bytes:
     """Keyed hash of a login identifier, used for throttling without storing it."""
     key = settings.jwt_secret.get_secret_value().encode()

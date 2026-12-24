@@ -204,3 +204,79 @@ class AuditEventOut(BaseModel):
     result: str
     metadata: dict[str, Any]
     created_at: datetime
+
+
+# --- Onboarding ---------------------------------------------------------------------
+
+
+class CreateInvitationRequest(RequestModel):
+    email: EmailStr
+    role_id: uuid.UUID
+
+
+class InvitationOut(ResponseModel):
+    id: uuid.UUID
+    email: str
+    role_id: uuid.UUID
+    expires_at: datetime
+    created_at: datetime
+
+
+class InvitationCreatedResponse(BaseModel):
+    invitation: InvitationOut
+    # Shown once to the inviter to share; only a hash is stored.
+    invite_url: str
+
+
+class InvitationTokenRequest(RequestModel):
+    token: str = Field(min_length=20, max_length=200)
+
+
+class InvitationPreviewOut(ResponseModel):
+    tenant_name: str
+    tenant_type: str
+    role_name: str
+    is_child_role: bool
+    invited_by: str
+    email: str
+
+
+class AcceptedInvitationResponse(BaseModel):
+    membership_id: uuid.UUID
+    tenant_id: uuid.UUID
+
+
+class CreateChildRequest(RequestModel):
+    display_name: str = Field(min_length=1, max_length=100)
+    username: str | None = Field(default=None, min_length=3, max_length=32)
+    pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
+
+
+class ChildOut(ResponseModel):
+    membership_id: uuid.UUID
+    user_id: uuid.UUID
+    display_name: str
+    username: str
+
+
+class PairingCodeOut(BaseModel):
+    code: str
+    pair_url: str
+    expires_at: datetime
+
+
+class PairDeviceRequest(RequestModel):
+    code: str = Field(pattern=r"^\s*\d{6}\s*$")
+    device_name: str = Field(min_length=1, max_length=80)
+    pin: str | None = Field(default=None, pattern=r"^\d{4,8}$")
+
+
+class SetPinRequest(RequestModel):
+    pin: str = Field(pattern=r"^\d{4,8}$")
+
+
+class DeviceOut(ResponseModel):
+    session_id: uuid.UUID
+    device_name: str
+    created_at: datetime
+    last_seen_at: datetime

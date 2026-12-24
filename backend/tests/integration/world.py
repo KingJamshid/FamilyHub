@@ -69,6 +69,8 @@ class World:
     personal_vaults: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
     personal_objects: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
     guardian_links: list[uuid.UUID] = field(default_factory=list[uuid.UUID])
+    pending_invitation_id: uuid.UUID | None = None
+    dan_device_session_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -83,6 +85,8 @@ class World:
             self.a.tenant_object_id,
             *self.a.roles.values(),
             *self.guardian_links,
+            self.pending_invitation_id,
+            self.dan_device_session_id,
         }
         for actor in (self.alice, self.dan, self.eve):
             ids |= {actor.user_id, actor.membership_id}
@@ -184,6 +188,10 @@ def _vault_id(
     raise AssertionError(f"no {vault_type} vault (mine={mine}) in {vaults}")
 
 
+async def _role_id(client: httpx.AsyncClient, actor: Actor, key: str) -> uuid.UUID:
+    return (await _roles(client, actor))[key]
+
+
 async def _roles(client: httpx.AsyncClient, actor: Actor) -> dict[str, uuid.UUID]:
     response = await client.get("/api/v1/roles", headers=actor.headers)
     assert response.status_code == 200, response.text
@@ -220,6 +228,33 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
             )
             assert response.status_code == 201, response.text
             links.append(uuid.UUID(response.json()["id"]))
+
+        # A pending adult invitation, and a device paired to dan's account.
+        invite = await client.post(
+            "/api/v1/invitations",
+            json={
+                "email": "pending@example.com",
+                "role_id": str(await _role_id(client, alice, "adult_member")),
+            },
+            headers=alice.headers,
+        )
+        assert invite.status_code == 201, invite.text
+        pending_invitation_id = uuid.UUID(invite.json()["invitation"]["id"])
+        code = await client.post(
+            f"/api/v1/children/{dan.membership_id}/pairing-codes", headers=alice.headers
+        )
+        assert code.status_code == 201, code.text
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as device:
+            paired = await device.post(
+                "/api/v1/auth/pair",
+                json={"code": code.json()["code"], "device_name": "Dan's tablet"},
+            )
+        assert paired.status_code == 200, paired.text
+        dan_device_session_id = decode_access_token(
+            settings, paired.json()["access_token"]
+        ).session_id
 
         # Family B and Business C
         await create_tenant(client, frank, "Jones Family", "family")
@@ -264,4 +299,6 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         personal_vaults=personal_vaults,
         personal_objects=personal_objects,
         guardian_links=links,
+        pending_invitation_id=pending_invitation_id,
+        dan_device_session_id=dan_device_session_id,
     )

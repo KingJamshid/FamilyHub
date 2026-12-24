@@ -54,7 +54,7 @@ class UserCredential(Base):
     __tablename__ = "user_credentials"
     __table_args__ = (
         UniqueConstraint("user_id", "credential_type"),
-        CheckConstraint("credential_type IN ('password')", name="type_valid"),
+        CheckConstraint("credential_type IN ('password', 'pin')", name="type_valid"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
@@ -79,6 +79,8 @@ class AuthSession(Base):
     # Chosen via /auth/switch-tenant after server-side membership validation; never
     # supplied per request by the browser.
     active_tenant_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Set for devices paired with a code (e.g. "Dan's iPad"); shown to guardians.
+    device_name: Mapped[str | None] = mapped_column(String(80))
     created_at: Mapped[datetime] = created_at_column()
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_seen_at: Mapped[datetime] = created_at_column()

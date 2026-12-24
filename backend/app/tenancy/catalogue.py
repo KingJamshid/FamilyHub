@@ -29,6 +29,11 @@ class P:
     USERS_MANAGE: Final = "users.manage"
     ROLES_MANAGE: Final = "roles.manage"
     GUARDIANS_MANAGE: Final = "guardians.manage"
+    CHILDREN_MANAGE: Final = "children.manage"
+    TASKS_PERSONAL_WRITE: Final = "tasks.personal.write"
+    TASKS_FAMILY_READ: Final = "tasks.family.read"
+    TASKS_FAMILY_WRITE: Final = "tasks.family.write"
+    TASKS_ASSIGN: Final = "tasks.assign"
     VAULT_PERSONAL_READ: Final = "vault.personal.read"
     VAULT_PERSONAL_WRITE: Final = "vault.personal.write"
     VAULT_FAMILY_READ: Final = "vault.family.read"
@@ -75,6 +80,11 @@ PERMISSIONS: Final[dict[str, tuple[str, str]]] = {
     P.USERS_MANAGE: ("users", "Change member roles and remove members"),
     P.ROLES_MANAGE: ("users", "Create and configure roles"),
     P.GUARDIANS_MANAGE: ("users", "Create and remove guardian relationships"),
+    P.CHILDREN_MANAGE: ("users", "Create child accounts and invite children"),
+    P.TASKS_PERSONAL_WRITE: ("tasks", "Create and manage your own task lists and tasks"),
+    P.TASKS_FAMILY_READ: ("tasks", "See tenant-shared task lists"),
+    P.TASKS_FAMILY_WRITE: ("tasks", "Create and edit tasks in tenant-shared lists"),
+    P.TASKS_ASSIGN: ("tasks", "Assign tasks to other members"),
     P.VAULT_PERSONAL_READ: ("vault", "Read your own personal vault"),
     P.VAULT_PERSONAL_WRITE: ("vault", "Write to your own personal vault"),
     P.VAULT_FAMILY_READ: ("vault", "Read tenant-wide shared vaults"),
@@ -127,6 +137,10 @@ _ADULT_PERSONAL: Final = (
     P.WEB_BROWSE,
     P.HOMEASSISTANT_READ,
     P.HOMEASSISTANT_CONTROL,
+    P.TASKS_PERSONAL_WRITE,
+    P.TASKS_FAMILY_READ,
+    P.TASKS_FAMILY_WRITE,
+    P.TASKS_ASSIGN,
 )
 
 
@@ -158,7 +172,12 @@ ROLE_TEMPLATES: Final[tuple[RoleTemplateDef, ...]] = (
         display_name="Parent / guardian",
         description="Adult who can be linked as guardian of child members.",
         tenant_types=("family",),
-        permissions=(*_ADULT_PERSONAL, P.AGENT_AUTONOMOUS, P.VAULT_SHARED_MANAGE),
+        permissions=(
+            *_ADULT_PERSONAL,
+            P.AGENT_AUTONOMOUS,
+            P.VAULT_SHARED_MANAGE,
+            P.CHILDREN_MANAGE,
+        ),
         sort_order=20,
     ),
     RoleTemplateDef(
@@ -185,6 +204,8 @@ ROLE_TEMPLATES: Final[tuple[RoleTemplateDef, ...]] = (
             P.MEMORY_FAMILY_READ,
             P.CALENDAR_READ,
             P.WEB_SEARCH,
+            P.TASKS_PERSONAL_WRITE,
+            P.TASKS_FAMILY_READ,
         ),
         is_child=True,
         sort_order=40,
@@ -225,6 +246,8 @@ ROLE_TEMPLATES: Final[tuple[RoleTemplateDef, ...]] = (
             P.VAULT_SHARED_MANAGE,
             P.ADMIN_AUDIT,
             P.ADMIN_INTEGRATIONS,
+            P.TASKS_PERSONAL_WRITE,
+            P.TASKS_FAMILY_READ,
         ),
         sort_order=20,
     ),
@@ -252,6 +275,15 @@ ROLE_TEMPLATES: Final[tuple[RoleTemplateDef, ...]] = (
         permissions=(P.TENANT_READ,),
         sort_order=50,
     ),
+)
+
+
+PHASE2_PERMISSIONS: Final = (
+    P.CHILDREN_MANAGE,
+    P.TASKS_PERSONAL_WRITE,
+    P.TASKS_FAMILY_READ,
+    P.TASKS_FAMILY_WRITE,
+    P.TASKS_ASSIGN,
 )
 
 

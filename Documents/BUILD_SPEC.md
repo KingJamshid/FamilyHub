@@ -2,7 +2,7 @@
 
 ## Comprehensive Build Specification for Claude Code
 
-**Document version:** 2.1 (adds Section 70: messaging channels)\
+**Document version:** 2.2 (adds Section 70: messaging channels; Section 71: child onboarding)\
 **Development platform:** Windows-first (Docker Compose for local
 development)\
 **Primary developer:** .NET/Python developer\
@@ -16,7 +16,7 @@ one
 
 ------------------------------------------------------------------------
 
-> **Reading note (December 2026):** Sections 67, 68 and 70 take precedence over earlier
+> **Reading note (December 2026):** Sections 67, 68, 70 and 71 take precedence over earlier
 > sections. In particular, **Section 70 makes WhatsApp the primary messaging channel**.
 > Wherever earlier sections say "Telegram", read "the primary messaging channel"; Telegram
 > is now an optional secondary channel.
@@ -4147,3 +4147,53 @@ and identity mapping" with:
 -   the WhatsApp adapter and number linking;
 -   the free-delivery fallback (web push, email) and the paid-message block;
 -   the optional Telegram adapter.
+
+------------------------------------------------------------------------
+
+# 71. Child Onboarding and Sign-in --- Decision of December 2026
+
+This section refines Sections 68.4 and 68.11 and takes precedence where they leave
+the method open.
+
+## 71.1 Younger children: parent creates the account, child pairs a device
+
+1.  A parent/guardian (or owner) **creates the child account** from the members page,
+    giving a display name. No email address is required. The system creates the user,
+    a child membership, the child's personal vault and an explicit guardian relationship
+    to the creating adult.
+2.  The guardian generates a **device pairing code**: 6 digits plus a QR code, valid
+    for about 10 minutes and usable once.
+3.  On the child's device the child chooses **"I'm joining my family"** and enters or
+    scans the code. They choose a PIN, or the guardian sets one, and the device signs
+    in to the child's account.
+4.  Paired devices are listed for guardians, who can sign any device out.
+
+Later sign-in on another device uses a new pairing code, or **username + PIN**. Only a
+guardian can reset a child's PIN. No self-service recovery may bypass a guardian.
+
+Children do **not** start their own membership: there is no child-initiated
+"join with a code and wait for approval" flow. This avoids any child account or data
+existing before a guardian has acted, and prevents strangers sending join requests.
+
+## 71.2 Older children with an existing account
+
+A child who already has a Jarvis account (for example a teenager with an email
+address) can be **invited**. The guardian sends an invitation; the child accepts it
+from their own account. Their membership is still a child membership with stored
+guardian relationships, so all child protections apply.
+
+## 71.3 Adult invitations
+
+Adults are invited with a single-use, expiring invitation link bound to the invited
+email address. The inviter receives the link to share (by email, WhatsApp or in person).
+Automated sending comes with the Phase 4 delivery channels.
+
+## 71.4 Security requirements
+
+-   Pairing codes and invitation tokens are stored only as keyed hashes, expire, are
+    single-use, and are audited when issued and used.
+-   Pairing attempts are rate-limited per client.
+-   A pairing code signs a device in only to the specific child account it was issued
+    for, and only while that membership is active.
+-   A second "approve this device" confirmation on the guardian's phone is a possible
+    later enhancement; it is not required for the MVP.

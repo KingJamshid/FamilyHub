@@ -26,6 +26,12 @@ SELF_SCOPED = {
     ("POST", "/api/v1/auth/logout"),
     ("POST", "/api/v1/tenants"),
     ("PATCH", "/api/v1/tenants/current"),
+    # Token/code-based: the token is the credential; covered by dedicated tests.
+    ("POST", "/api/v1/invitations/preview"),
+    ("POST", "/api/v1/invitations/accept"),
+    ("POST", "/api/v1/auth/pair"),
+    # Creates a child inside the caller's own tenant; carries no identifiers.
+    ("POST", "/api/v1/children"),
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -38,12 +44,14 @@ LIST_ROUTES = {
     ("GET", "/api/v1/guardians"),
     ("GET", "/api/v1/vaults"),
     ("GET", "/api/v1/audit"),
+    ("GET", "/api/v1/invitations"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
     ("POST", "/api/v1/auth/switch-tenant"),
     ("POST", "/api/v1/guardians"),
     ("POST", "/api/v1/roles"),
+    ("POST", "/api/v1/invitations"),
 }
 
 
@@ -63,13 +71,18 @@ def _api_routes(world: World) -> list[tuple[str, str]]:
 
 def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     """One Family A identifier for each path-parameter name used by the API."""
-    assert world.bob.membership_id is not None
+    assert world.dan.membership_id is not None
+    assert world.pending_invitation_id is not None
+    assert world.dan_device_session_id is not None
     return {
-        "membership_id": world.bob.membership_id,
+        # A child, so /children/{membership_id}/... routes are exercised meaningfully.
+        "membership_id": world.dan.membership_id,
         "role_id": world.a.roles["adult_member"],
         "relationship_id": world.guardian_links[0],
         "vault_id": world.a.tenant_vault_id,
         "object_id": world.a.tenant_object_id,
+        "invitation_id": world.pending_invitation_id,
+        "session_id": world.dan_device_session_id,
     }
 
 
@@ -78,6 +91,8 @@ def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
         return {"json": {"role_id": str(world.b.roles["adult_member"])}}
     if path.endswith("/permissions") and method == "PUT":
         return {"json": {"permissions": []}}
+    if path.endswith("/pin") and method == "PUT":
+        return {"json": {"pin": "123456"}}
     if path.endswith("/objects") and method == "POST":
         return {"files": {"file": ("x.txt", b"intruder", "text/plain")}}
     return {}
@@ -136,8 +151,14 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
             },
             headers=frank.headers,
         )
+        invitation = await client.post(
+            "/api/v1/invitations",
+            json={"email": "x@example.com", "role_id": str(world.a.roles["adult_member"])},
+            headers=frank.headers,
+        )
     assert switch.status_code == 404
     assert guardian.status_code == 404
+    assert invitation.status_code == 404
 
 
 def _leaks(body: str, world: World) -> set[str]:
@@ -185,8 +206,8 @@ async def test_family_a_is_unchanged_after_the_sweep(world: World) -> None:
             f"/api/v1/objects/{world.a.tenant_object_id}/content", headers=world.alice.headers
         )
     by_id = {m["membership_id"]: m for m in members}
-    assert by_id[str(world.bob.membership_id)]["role_key"] == "adult_member"
-    assert by_id[str(world.bob.membership_id)]["status"] == "active"
+    assert by_id[str(world.dan.membership_id)]["role_key"] == "child_member"
+    assert by_id[str(world.dan.membership_id)]["status"] == "active"
     adult = next(r for r in roles if r["key"] == "adult_member")
     assert adult["permissions"], "adult role permissions must not have been wiped"
     assert len(guardians) == 2

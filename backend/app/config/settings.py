@@ -50,6 +50,8 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
 
     cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+    # Base URL of the web app, used to build invitation and pairing links.
+    public_app_url: str = "http://localhost:5173"
 
     ollama_base_url: str = "http://localhost:11434"
     default_chat_model: str | None = None

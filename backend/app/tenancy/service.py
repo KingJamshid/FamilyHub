@@ -171,7 +171,7 @@ async def provision_tenant(
             created_by_user_id=user.user_id,
         )
     )
-    await _create_personal_vault(session, tenant_id, membership.id, user.user_id, is_child=False)
+    await create_personal_vault(session, tenant_id, membership.id, user.user_id, is_child=False)
     await session.flush()
 
     await set_active_tenant(session, user, tenant_id)
@@ -187,7 +187,7 @@ async def provision_tenant(
     return tenant, membership
 
 
-async def _create_personal_vault(
+async def create_personal_vault(
     session: AsyncSession,
     tenant_id: uuid.UUID,
     membership_id: uuid.UUID,
@@ -295,7 +295,7 @@ async def list_members(session: AsyncSession, ctx: TenantContext) -> list[Member
     ]
 
 
-async def _get_membership(
+async def get_membership(
     session: AsyncSession, ctx: TenantContext, membership_id: uuid.UUID
 ) -> tuple[TenantMembership, Role]:
     row = (
@@ -315,7 +315,7 @@ async def _get_membership(
     return membership, role
 
 
-async def _get_role(session: AsyncSession, ctx: TenantContext, role_id: uuid.UUID) -> RoleRow:
+async def get_role(session: AsyncSession, ctx: TenantContext, role_id: uuid.UUID) -> RoleRow:
     role = (
         await session.execute(
             select(Role).where(Role.id == role_id, Role.tenant_id == ctx.tenant_id)
@@ -323,10 +323,10 @@ async def _get_role(session: AsyncSession, ctx: TenantContext, role_id: uuid.UUI
     ).scalar_one_or_none()
     if role is None:
         raise NotFoundError
-    return RoleRow(role, await _role_permissions(session, role.id))
+    return RoleRow(role, await role_permissions(session, role.id))
 
 
-async def _role_permissions(session: AsyncSession, role_id: uuid.UUID) -> frozenset[str]:
+async def role_permissions(session: AsyncSession, role_id: uuid.UUID) -> frozenset[str]:
     return frozenset(
         (
             await session.execute(
@@ -351,7 +351,7 @@ async def _active_owner_count(session: AsyncSession, ctx: TenantContext) -> int:
     ).scalar_one()
 
 
-def _assert_can_grant(ctx: TenantContext, role: Role, permissions: frozenset[str]) -> None:
+def assert_can_grant(ctx: TenantContext, role: Role, permissions: frozenset[str]) -> None:
     if role.is_owner and not ctx.is_owner:
         raise PermissionDeniedError
     if not permissions <= ctx.permissions:
@@ -366,15 +366,15 @@ async def add_member(
     Used by invitation / child-account flows (Phase 2) and by tests; not exposed directly.
     """
     require(ctx, P.USERS_MANAGE)
-    target_role = await _get_role(session, ctx, role_id)
-    _assert_can_grant(ctx, target_role.role, target_role.permissions)
+    target_role = await get_role(session, ctx, role_id)
+    assert_can_grant(ctx, target_role.role, target_role.permissions)
     membership = TenantMembership(tenant_id=ctx.tenant_id, user_id=user_id, role_id=role_id)
     session.add(membership)
     try:
         await session.flush()
     except IntegrityError as exc:
         raise ConflictError("This user is already a member.") from exc
-    await _create_personal_vault(
+    await create_personal_vault(
         session, ctx.tenant_id, membership.id, ctx.user_id, is_child=target_role.role.is_child
     )
     await record(
@@ -394,11 +394,11 @@ async def change_member_role(
     require(ctx, P.USERS_MANAGE)
     if membership_id == ctx.membership_id:
         raise PermissionDeniedError("You cannot change your own role.")
-    membership, current_role = await _get_membership(session, ctx, membership_id)
-    new_role = await _get_role(session, ctx, role_id)
+    membership, current_role = await get_membership(session, ctx, membership_id)
+    new_role = await get_role(session, ctx, role_id)
     if current_role.is_owner and not ctx.is_owner:
         raise PermissionDeniedError
-    _assert_can_grant(ctx, new_role.role, new_role.permissions)
+    assert_can_grant(ctx, new_role.role, new_role.permissions)
     if (
         current_role.is_owner
         and not new_role.role.is_owner
@@ -422,7 +422,7 @@ async def remove_member(
     require(ctx, P.USERS_MANAGE)
     if membership_id == ctx.membership_id:
         raise PermissionDeniedError("You cannot remove yourself.")
-    membership, role = await _get_membership(session, ctx, membership_id)
+    membership, role = await get_membership(session, ctx, membership_id)
     if role.is_owner:
         if not ctx.is_owner:
             raise PermissionDeniedError
@@ -450,7 +450,7 @@ async def list_roles(session: AsyncSession, ctx: TenantContext) -> list[RoleRow]
             select(Role).where(Role.tenant_id == ctx.tenant_id).order_by(Role.sort_order, Role.key)
         )
     ).scalars()
-    return [RoleRow(role, await _role_permissions(session, role.id)) for role in roles]
+    return [RoleRow(role, await role_permissions(session, role.id)) for role in roles]
 
 
 async def list_permission_catalogue(session: AsyncSession) -> list[Permission]:
@@ -511,7 +511,7 @@ async def update_role_permissions(
     session: AsyncSession, ctx: TenantContext, role_id: uuid.UUID, permissions: frozenset[str]
 ) -> RoleRow:
     require(ctx, P.ROLES_MANAGE)
-    target = await _get_role(session, ctx, role_id)
+    target = await get_role(session, ctx, role_id)
     if target.role.is_owner:
         raise PermissionDeniedError("Owner roles cannot be edited.")
     if target.role.id == ctx.role_id and not ctx.is_owner:
@@ -591,8 +591,8 @@ async def add_guardian(
     child_membership_id: uuid.UUID,
 ) -> GuardianRelationship:
     require(ctx, P.GUARDIANS_MANAGE)
-    guardian, guardian_role = await _get_membership(session, ctx, guardian_membership_id)
-    child, child_role = await _get_membership(session, ctx, child_membership_id)
+    guardian, guardian_role = await get_membership(session, ctx, guardian_membership_id)
+    child, child_role = await get_membership(session, ctx, child_membership_id)
     if guardian.status != "active" or child.status != "active":
         raise InvalidRequestError("Both members must be active.")
     if not child_role.is_child or guardian_role.is_child:

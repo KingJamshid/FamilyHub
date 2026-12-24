@@ -28,6 +28,7 @@ FORCED_RLS = {
     "stored_objects",
     "audit_events",
     "jobs",
+    "invitations",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {"users", "user_credentials", "auth_sessions", "refresh_tokens"}
@@ -37,6 +38,7 @@ CATALOGUE = {"tenant_types", "permissions", "role_templates", "role_template_per
 EXEMPT = {
     "login_attempts": "throttling data; keyed hash of identifier only, no tenant data",
     "job_queue": "scheduling index with identifiers only; payloads live in RLS-protected jobs",
+    "access_codes": "keyed hashes of single-use codes plus identifiers; read before tenant context",
     "alembic_version": "migration bookkeeping",
 }
 

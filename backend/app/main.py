@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.errors import PermissionDeniedError, error_body, register_error_handlers
-from app.api.routes import auth, health, roles, tenants, vaults
+from app.api.routes import auth, health, onboarding, roles, tenants, vaults
 from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
@@ -60,7 +60,7 @@ def create_app(settings: Settings | None = None, *, run_startup_checks: bool = T
     app.add_middleware(RequestIdMiddleware)
 
     app.include_router(health.router)
-    for module in (auth, tenants, roles, vaults):
+    for module in (auth, onboarding, tenants, roles, vaults):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     return app
 
