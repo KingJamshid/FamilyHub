@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        # CI-only: GitHub provides the database as a service container.
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      APP_ENV: test
+      PGPASSWORD: postgres
+      DATABASE_URL: postgresql+asyncpg://jarvis_app:ci-app@localhost:5432/jarvis
+      DATABASE_MIGRATION_URL: postgresql+asyncpg://jarvis_owner:ci-owner@localhost:5432/jarvis
+      TEST_DATABASE_URL: postgresql+asyncpg://jarvis_app:ci-app@localhost:5432/jarvis_test
+      TEST_DATABASE_MIGRATION_URL: postgresql+asyncpg://jarvis_owner:ci-owner@localhost:5432/jarvis_test
+      JWT_SECRET: ci-only-secret-not-used-anywhere-else-0123456789
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Bootstrap database roles
+        working-directory: infrastructure/postgres
+        run: >
+          psql -h localhost -U postgres -d postgres -q
+          -v owner_password=ci-owner -v app_password=ci-app -f bootstrap.sql
+      - run: uv sync --locked
+      - run: uv run ruff format --check .
+      - run: uv run ruff check .
+      - run: uv run pyright
+      - run: uv run alembic upgrade head
+      - run: uv run pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.13"
+      - name: Python dependency audit
+        working-directory: backend
+        run: uv export --locked --no-hashes --format requirements-txt > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: npm dependency audit
+        working-directory: frontend
+        run: npm audit --audit-level=high

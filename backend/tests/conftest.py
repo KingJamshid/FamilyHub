@@ -1,0 +1,45 @@
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+import pytest
+from fastapi import FastAPI
+from pydantic import SecretStr
+
+from app.config.settings import AppEnv, Settings
+from app.main import create_app
+
+# Port 1 on loopback refuses connections immediately, giving a deterministic
+# "database unavailable" without needing PostgreSQL for unit tests.
+UNREACHABLE_DB = "postgresql+asyncpg://jarvis_app:x@127.0.0.1:1/jarvis"
+
+
+def make_settings(**overrides: Any) -> Settings:
+    """Build settings that ignore any developer `.env` file."""
+    return Settings(_env_file=None, **overrides)  # pyright: ignore[reportCallIssue]
+
+
+@pytest.fixture
+def offline_settings() -> Settings:
+    return make_settings(
+        app_env=AppEnv.TEST,
+        log_json=True,
+        database_url=SecretStr(UNREACHABLE_DB),
+        database_migration_url=SecretStr(UNREACHABLE_DB),
+        database_connect_timeout_seconds=1.0,
+        ollama_base_url="http://127.0.0.1:1",
+    )
+
+
+@pytest.fixture
+async def offline_app(offline_settings: Settings) -> AsyncIterator[FastAPI]:
+    app = create_app(offline_settings, run_startup_checks=False)
+    async with app.router.lifespan_context(app):
+        yield app
+
+
+@pytest.fixture
+async def offline_client(offline_app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
+    transport = httpx.ASGITransport(app=offline_app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        yield client

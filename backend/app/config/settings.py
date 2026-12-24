@@ -1,0 +1,82 @@
+"""Application configuration loaded from environment variables / `.env`.
+
+All values come from configuration; nothing tenant-, model- or secret-specific is
+hard-coded. Secrets are typed as `SecretStr` so they are never rendered in logs or reprs.
+"""
+
+from enum import StrEnum
+from functools import lru_cache
+from typing import Self
+
+from pydantic import Field, SecretStr, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_DEV_PLACEHOLDER = "change-me"
+
+
+class AppEnv(StrEnum):
+    DEVELOPMENT = "development"
+    TEST = "test"
+    PRODUCTION = "production"
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    app_env: AppEnv = AppEnv.DEVELOPMENT
+    app_name: str = "Jarvis"
+    log_level: str = "INFO"
+    log_json: bool = True
+
+    # Normal API/worker traffic. Must be a NOSUPERUSER NOBYPASSRLS role.
+    database_url: SecretStr = SecretStr(
+        "postgresql+asyncpg://jarvis_app:change-me@localhost:5432/jarvis"
+    )
+    # Schema owner, used only by Alembic migrations and controlled admin tooling.
+    database_migration_url: SecretStr = SecretStr(
+        "postgresql+asyncpg://jarvis_owner:change-me@localhost:5432/jarvis"
+    )
+    database_pool_size: int = 10
+    database_connect_timeout_seconds: float = 5.0
+
+    jwt_secret: SecretStr = SecretStr(_DEV_PLACEHOLDER)
+    access_token_ttl_seconds: int = 900
+    refresh_token_ttl_seconds: int = 60 * 60 * 24 * 14
+
+    cors_origins: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
+
+    ollama_base_url: str = "http://localhost:11434"
+    default_chat_model: str | None = None
+    default_reasoning_model: str | None = None
+    default_embedding_model: str | None = None
+
+    allow_cloud_models: bool = False
+
+    storage_root: str = "./var/storage"
+
+    @property
+    def is_production(self) -> bool:
+        return self.app_env is AppEnv.PRODUCTION
+
+    @model_validator(mode="after")
+    def _reject_placeholder_secrets_in_production(self) -> Self:
+        if not self.is_production:
+            return self
+        if self.jwt_secret.get_secret_value() in ("", _DEV_PLACEHOLDER):
+            raise ValueError("JWT_SECRET must be set to a strong value in production")
+        if len(self.jwt_secret.get_secret_value()) < 32:
+            raise ValueError("JWT_SECRET must be at least 32 characters in production")
+        for name in ("database_url", "database_migration_url"):
+            value: SecretStr = getattr(self, name)
+            if f":{_DEV_PLACEHOLDER}@" in value.get_secret_value():
+                raise ValueError(f"{name.upper()} still uses the placeholder password")
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

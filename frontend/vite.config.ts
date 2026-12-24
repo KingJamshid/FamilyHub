@@ -1,0 +1,24 @@
+import tailwindcss from "@tailwindcss/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vitest/config";
+
+const apiTarget = process.env.JARVIS_API_URL ?? "http://localhost:8000";
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    port: 5173,
+    strictPort: true,
+    // The browser only talks to the Vite origin; API calls are proxied so that
+    // auth cookies stay first-party.
+    proxy: {
+      "/api": apiTarget,
+      "/health": apiTarget,
+      "/ready": apiTarget,
+    },
+  },
+  test: {
+    environment: "jsdom",
+    setupFiles: ["./src/test/setup.ts"],
+  },
+});
