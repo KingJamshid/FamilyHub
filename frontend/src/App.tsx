@@ -8,6 +8,7 @@ import ChatPage from "./pages/ChatPage";
 import ChildrenPage from "./pages/ChildrenPage";
 import DashboardPage from "./pages/DashboardPage";
 import FamilyPage from "./pages/FamilyPage";
+import IntegrationsPage from "./pages/IntegrationsPage";
 import { JoinPage, PairPage } from "./pages/JoinPages";
 import MemoryPage from "./pages/MemoryPage";
 import SelectTenantPage from "./pages/SelectTenantPage";
@@ -61,6 +62,7 @@ export default function App() {
         <Route path="/children" element={tenantPage(<ChildrenPage />)} />
         <Route path="/family" element={tenantPage(<FamilyPage />)} />
         <Route path="/vaults" element={tenantPage(<VaultsPage />)} />
+        <Route path="/integrations" element={tenantPage(<IntegrationsPage />)} />
         <Route path="/settings" element={tenantPage(<SettingsPage />)} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

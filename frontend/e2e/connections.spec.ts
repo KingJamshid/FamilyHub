@@ -1,0 +1,45 @@
+import { expect, test } from "@playwright/test";
+
+// The Connections page in a real browser. Real calendar feeds and Microsoft sign-in need
+// the internet, so this checks the page, its permission-aware form and link validation;
+// the backend integration tests cover the connections themselves.
+
+const unique = Date.now().toString(36);
+const password = "correct horse battery staple";
+
+test("connections page offers calendar links and rejects bad ones", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+
+  await page.goto("/register");
+  await page.getByLabel("Your name").fill("Sam");
+  await page.getByLabel("Email").fill(`e2e-conn-${unique}@example.com`);
+  await page.getByLabel(/^Password/).fill(password);
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("heading", { name: "Choose where to work" })).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("Connected Family");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(
+    page.getByRole("heading", { name: /Good (morning|afternoon|evening), Sam/ }),
+  ).toBeVisible();
+
+  await page.getByRole("link", { name: "Connections" }).click();
+  await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible();
+  await expect(page.getByText("Nothing is connected yet.")).toBeVisible();
+
+  // The family owner can share a calendar with everyone.
+  const scope = page.getByLabel("Who can see it");
+  await expect(scope.locator("option")).toHaveText(["Just me", "Whole family"]);
+
+  // Plain http (and anything that isn't webcal/https) is refused by the server.
+  await page.getByLabel("Name", { exact: true }).fill("School");
+  await page.getByLabel("Calendar link").fill("http://school.example.com/cal.ics");
+  await page.getByRole("button", { name: "Add calendar" }).click();
+  await expect(page.getByRole("alert")).toContainText("webcal:// or https://");
+  await expect(page.getByTestId("connection")).toHaveCount(0);
+
+  // Coming back from Microsoft sign-in shows the outcome.
+  await page.goto("/integrations?microsoft=cancelled");
+  await expect(page.getByRole("status")).toHaveText("Microsoft sign-in was cancelled.");
+  expect(errors).toEqual([]);
+});

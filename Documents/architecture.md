@@ -65,6 +65,9 @@ Key modules:
 | `conversations/` | Conversation storage and the chat turn shared by every channel |
 | `api/websocket.py` | Streaming chat; first-message auth, origin check, per-message re-validation |
 | `vault/ingestion.py`, `scheduler/worker.py` | Background document indexing |
+| `tools/` | Tool definitions, registry and executor: permissions, confirmations, child approvals, audit ([ADR 0007](adr/0007-tool-framework-and-confirmations.md)) |
+| `integrations/` | Encrypted credentials (`secrets.py`), iCal feeds, Microsoft sign-in and Graph client, connection management |
+| `api/routes/confirmations.py` | Pending actions and the member's Confirm/Cancel |
 
 - There are no module-level engines or sessions. The engine and storage are created in the app
   lifespan and stored on `app.state`.
@@ -110,7 +113,7 @@ See [ADR 0002](adr/0002-tenant-isolation.md).
 | Unit | Settings, logging redaction, recurrence maths | `backend/tests/*.py` |
 | Integration (real PostgreSQL) | RLS guards, auth attacks, escalation rules, per-actor access matrices, cross-tenant sweep of every route, §68.15 acceptance scenarios | `backend/tests/integration/` |
 | Frontend unit | API client (token refresh), routing and guards | `frontend/src/**/*.test.ts(x)` |
-| Browser (Playwright) | The real app in Chromium: parent/child chore journey, no blank pages | `frontend/e2e/` (CI job `e2e`) |
+| Browser (Playwright) | The real app in Chromium: parent/child chore journey, chat and memory, connections page, no blank pages | `frontend/e2e/` (CI job `e2e`) |
 
 ## Spec conflict resolutions
 

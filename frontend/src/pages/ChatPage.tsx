@@ -5,26 +5,70 @@ import { Button, ErrorText } from "../components/ui";
 import { type ChatEvent, ChatSocket } from "../services/chatSocket";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
-import type { ChatMessageRecord, ChatSource } from "../types/api";
+import type { ChatMessageRecord, ChatSource, PendingConfirmation } from "../types/api";
 
 interface LiveReply {
   content: string;
   status: string | null;
+  activity: string | null;
   sources: ChatSource[];
   model: string | null;
   error: string | null;
 }
 
-const EMPTY_REPLY: LiveReply = { content: "", status: null, sources: [], model: null, error: null };
+const EMPTY_REPLY: LiveReply = {
+  content: "",
+  status: null,
+  activity: null,
+  sources: [],
+  model: null,
+  error: null,
+};
+
+// What the user sees while Jarvis uses a tool (names arrive as e.g. "email.search").
+const TOOL_LABELS: Record<string, [label: string, doing: string]> = {
+  "web.search": ["Web search", "Searching the web…"],
+  "web.fetch": ["Web page", "Reading a web page…"],
+  "calendar.list": ["Calendar", "Checking the calendar…"],
+  "calendar.create": ["Calendar", "Adding to your calendar…"],
+  "calendar.update": ["Calendar change", "Preparing a calendar change…"],
+  "calendar.delete": ["Calendar change", "Preparing a calendar change…"],
+  "email.search": ["Email", "Searching your email…"],
+  "email.read": ["Email", "Reading an email…"],
+  "email.draft": ["Email draft", "Writing a draft…"],
+  "email.send": ["Email", "Preparing an email…"],
+};
+
+const TOOL_STATUS: Record<string, string> = {
+  confirmation_required: "needs your OK",
+  approval_required: "needs a parent",
+  error: "failed",
+  denied: "not allowed",
+  invalid: "failed",
+};
+
+function toolName(name: string): string {
+  return name.replace("_", ".");
+}
+
+function sourceIcon(kind: ChatSource["kind"]): string {
+  return { document: "📄", fact: "📌", memory: "🧠", tool: "🔧" }[kind];
+}
 
 function Sources({ sources, model }: { sources: ChatSource[]; model: string | null }) {
   if (sources.length === 0 && !model) return null;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-slate-500">
-      {sources.map((s) => (
-        <span key={`${s.kind}-${s.id}`} className="rounded-full bg-slate-100 px-2 py-0.5">
-          {s.kind === "document" ? "📄" : s.kind === "fact" ? "📌" : "🧠"} {s.label}
+      {sources.map((s, i) => (
+        <span
+          key={`${s.kind}-${s.id}-${i}`}
+          data-testid={s.kind === "tool" ? "tool-source" : undefined}
+          className="rounded-full bg-slate-100 px-2 py-0.5"
+        >
+          {sourceIcon(s.kind)}{" "}
+          {s.kind === "tool" ? (TOOL_LABELS[s.label]?.[0] ?? s.label) : s.label}
           {s.scope === "family" ? " · family" : ""}
+          {s.kind === "tool" && TOOL_STATUS[s.scope] ? ` · ${TOOL_STATUS[s.scope]}` : ""}
         </span>
       ))}
       {model && (
@@ -57,6 +101,46 @@ function Bubble({ message }: { message: ChatMessageRecord }) {
   );
 }
 
+function ConfirmationCard({
+  confirmation,
+  onDecided,
+}: {
+  confirmation: PendingConfirmation;
+  onDecided: () => void;
+}) {
+  const decide = useMutation({
+    mutationFn: (confirm: boolean) => jarvis.decideConfirmation(confirmation.id, confirm),
+    onSuccess: onDecided,
+    onError: onDecided, // e.g. expired: refresh so the stale card goes away
+  });
+  return (
+    <div className="flex justify-start">
+      <div
+        data-testid="confirmation"
+        className="max-w-[80%] rounded-2xl border border-indigo-200 bg-indigo-50 px-4 py-3 text-sm"
+      >
+        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">
+          Needs your OK
+        </p>
+        <p className="mt-1 whitespace-pre-wrap text-slate-800">{confirmation.summary}</p>
+        <div className="mt-3 flex gap-2">
+          <Button disabled={decide.isPending} onClick={() => decide.mutate(true)}>
+            Confirm
+          </Button>
+          <Button
+            variant="secondary"
+            disabled={decide.isPending}
+            onClick={() => decide.mutate(false)}
+          >
+            Cancel
+          </Button>
+        </div>
+        <ErrorText error={decide.error} />
+      </div>
+    </div>
+  );
+}
+
 export default function ChatPage() {
   const { activeMembership, me } = useAuth();
   const tenantId = activeMembership?.tenant_id;
@@ -79,6 +163,11 @@ export default function ChatPage() {
     queryFn: () => jarvis.listMessages(conversationId ?? ""),
     enabled: Boolean(conversationId),
   });
+  const confirmations = useQuery({
+    queryKey: ["confirmations", conversationId],
+    queryFn: () => jarvis.listConfirmations(conversationId ?? ""),
+    enabled: Boolean(conversationId),
+  });
   const remove = useMutation({
     mutationFn: jarvis.deleteConversation,
     onSuccess: () => {
@@ -99,6 +188,15 @@ export default function ChatPage() {
         case "context":
           setReply((r) => ({ ...(r ?? EMPTY_REPLY), sources: event.sources, model: event.model }));
           break;
+        case "tool_started":
+          setReply((r) => ({
+            ...(r ?? EMPTY_REPLY),
+            activity: TOOL_LABELS[toolName(event.tool)]?.[1] ?? "Working on it…",
+          }));
+          break;
+        case "tool_completed":
+          setReply((r) => ({ ...(r ?? EMPTY_REPLY), activity: null }));
+          break;
         case "token":
           setReply((r) => ({
             ...(r ?? EMPTY_REPLY),
@@ -112,6 +210,7 @@ export default function ChatPage() {
         case "done": {
           const id = conversationRef.current;
           setConversationId(id);
+          void queryClient.invalidateQueries({ queryKey: ["confirmations", id] });
           void queryClient.invalidateQueries({ queryKey: ["messages", id] }).then(() => {
             setPending(null);
             setReply(null);
@@ -151,8 +250,9 @@ export default function ChatPage() {
     }
   }
 
-  const statusText =
-    reply?.status === "retrieving"
+  const statusText = reply?.activity
+    ? reply.activity
+    : reply?.status === "retrieving"
       ? "Looking through what I know…"
       : reply?.status === "thinking"
         ? "Thinking…"
@@ -207,6 +307,20 @@ export default function ChatPage() {
             </div>
           )}
           {conversationId && messages.data?.map((m) => <Bubble key={m.id} message={m} />)}
+          {conversationId &&
+            !pending &&
+            confirmations.data?.map((c) => (
+              <ConfirmationCard
+                key={c.id}
+                confirmation={c}
+                onDecided={() => {
+                  void queryClient.invalidateQueries({
+                    queryKey: ["confirmations", conversationId],
+                  });
+                  void queryClient.invalidateQueries({ queryKey: ["messages", conversationId] });
+                }}
+              />
+            ))}
           {pending && (
             <>
               <Bubble

@@ -12,8 +12,8 @@ All project documentation lives in this `Documents/` folder:
 
 Messaging: **WhatsApp is the primary channel** (BUILD_SPEC §70), with Telegram optional.
 
-**Status:** Phase 3 complete (conversations, local AI and memory). Phase 4a (tools and
-integrations) is next.
+**Status:** Phase 4a complete (tools, web search, iPhone/iCal calendars, Outlook mail and
+calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is next.
 
 ### What works today
 
@@ -44,6 +44,13 @@ integrations) is next.
   the Memory page. Memories are private, child-with-guardians, or family-wide. Exact
   household facts (renewal dates, registrations) are stored separately so they're never
   paraphrased. Jarvis only ever sees what the person asking is allowed to see.
+- **Jarvis can use tools** in chat, each shown under the reply:
+  - Google web search (with SafeSearch for children) and reading web pages.
+  - Calendars: iPhone/iCloud (or any iCal link), personal or shared with the family.
+  - Outlook.com/Microsoft 365: search, read and draft email, and see and add events.
+  - **Sending email and changing or deleting events always wait for you to press Confirm**
+    in the chat. A child's request also needs a parent's approval.
+  - Set up on the **Connections** page. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

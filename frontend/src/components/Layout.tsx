@@ -52,6 +52,7 @@ export default function Layout() {
     ...(isChild ? [] : [{ to: "/family", label: "Members" }]),
     { to: "/memory", label: "Memory" },
     { to: "/vaults", label: "Vaults" },
+    { to: "/integrations", label: "Connections" },
     ...(isChild ? [] : [{ to: "/settings", label: "Settings" }]),
   ];
 

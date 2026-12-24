@@ -176,6 +176,17 @@ async def test_high_risk_action_waits_for_the_members_own_confirmation(
         assert pending["scope"] == "confirmation_required"
 
         confirmation_id = await _latest_confirmation(client, world, world.alice)
+        # The chat page lists it for its conversation; other members never see it.
+        listed = await client.get(
+            "/api/v1/confirmations",
+            params={"conversation_id": reply["conversation_id"]},
+            headers=world.alice.headers,
+        )
+        assert [(c["id"], c["summary"]) for c in listed.json()] == [
+            (confirmation_id, "Send “Hi Gran” to gran@example.com")
+        ]
+        bobs = await client.get("/api/v1/confirmations", headers=world.bob.headers)
+        assert bobs.json() == []
         # Nobody else can confirm it: not another family member, not another tenant.
         for actor in (world.bob, world.frank):
             other = await client.post(

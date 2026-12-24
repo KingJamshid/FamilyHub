@@ -227,7 +227,7 @@ export interface Conversation {
 }
 
 export interface ChatSource {
-  kind: "memory" | "fact" | "document";
+  kind: "memory" | "fact" | "document" | "tool";
   id: string;
   label: string;
   scope: string;
@@ -271,4 +271,36 @@ export interface FactItem {
   scope: "personal" | "family";
   can_edit: boolean;
   updated_at: string;
+}
+
+export interface Connection {
+  id: string;
+  kind: "ical" | "microsoft";
+  display_name: string;
+  scope: "personal" | "family";
+  status: "pending" | "active" | "error" | "revoked";
+  last_error: string | null;
+  last_synced_at: string | null;
+  details: { host?: string; account?: string };
+  can_manage: boolean;
+}
+
+export interface IntegrationAvailability {
+  microsoft: boolean;
+  web_search: boolean;
+  encryption: boolean;
+}
+
+export interface PendingConfirmation {
+  id: string;
+  tool: string;
+  summary: string;
+  conversation_id: string | null;
+  expires_at: string;
+}
+
+export interface ConfirmationOutcome {
+  status: string;
+  tool: string;
+  message: string;
 }

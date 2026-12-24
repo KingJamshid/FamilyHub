@@ -60,6 +60,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/facts"),
     ("GET", "/api/v1/integrations"),
     ("GET", "/api/v1/integrations/available"),
+    ("GET", "/api/v1/confirmations"),
     ("GET", "/api/v1/calendar/events"),
 }
 # Parameterless writes whose body carries foreign identifiers.

@@ -13,6 +13,10 @@ export type ChatEvent =
   | { type: "status"; status: "retrieving" | "thinking" }
   | { type: "context"; sources: ChatSource[]; model: string | null; reason: string | null }
   | { type: "token"; content: string }
+  | { type: "tool_started"; tool: string }
+  | { type: "tool_completed"; tool: string; status: string }
+  | { type: "confirmation_required"; confirmation_id: string; tool: string; summary: string }
+  | { type: "approval_required"; approval_id: string; tool: string; summary: string }
   | { type: "done"; message_id: string; status: string }
   | { type: "error"; code: string; message: string };
 

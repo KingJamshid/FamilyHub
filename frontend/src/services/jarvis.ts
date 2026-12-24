@@ -1,6 +1,8 @@
 import type {
   Approval,
   ChatMessageRecord,
+  ConfirmationOutcome,
+  Connection,
   Conversation,
   FactItem,
   MemoryItem,
@@ -8,11 +10,13 @@ import type {
   Device,
   Guardian,
   Invitation,
+  IntegrationAvailability,
   InvitationPreview,
   Me,
   Member,
   MyMembership,
   PairingCode,
+  PendingConfirmation,
   Role,
   StoredObject,
   Task,
@@ -241,3 +245,28 @@ export const createFact = (fact: {
 }) => apiRequest<FactItem>("/api/v1/facts", { method: "POST", body: fact });
 export const deleteFact = (id: string) =>
   apiRequest<undefined>(`/api/v1/facts/${enc(id)}`, { method: "DELETE" });
+
+// --- Integrations and tool confirmations ---------------------------------------------
+
+export const listConnections = () => apiRequest<Connection[]>("/api/v1/integrations");
+export const integrationAvailability = () =>
+  apiRequest<IntegrationAvailability>("/api/v1/integrations/available");
+export const addCalendarLink = (name: string, url: string, scope: "personal" | "family") =>
+  apiRequest<Connection>("/api/v1/integrations/ical", {
+    method: "POST",
+    body: { name, url, scope },
+  });
+export const removeConnection = (id: string) =>
+  apiRequest<undefined>(`/api/v1/integrations/${enc(id)}`, { method: "DELETE" });
+export const startMicrosoft = () =>
+  apiRequest<{ authorize_url: string }>("/api/v1/integrations/microsoft/start");
+export const calendarText = (days = 7) =>
+  apiRequest<{ text: string }>(`/api/v1/calendar/events?days=${days}`);
+
+export const listConfirmations = (conversationId: string) =>
+  apiRequest<PendingConfirmation[]>(`/api/v1/confirmations?conversation_id=${enc(conversationId)}`);
+export const decideConfirmation = (id: string, confirm: boolean) =>
+  apiRequest<ConfirmationOutcome>(`/api/v1/confirmations/${enc(id)}`, {
+    method: "POST",
+    body: { confirm },
+  });
