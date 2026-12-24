@@ -57,8 +57,10 @@ export default function Layout() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
-      <header className="border-b border-slate-200 bg-white">
+    // Full-height column: the header stays put and only the page area scrolls, so pages
+    // like Chat can fill exactly the space left whatever height the header wraps to.
+    <div className="flex h-dvh flex-col bg-slate-50 font-sans text-slate-800">
+      <header className="shrink-0 border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4 px-6 py-3">
           <span className="text-lg font-semibold text-indigo-700">Jarvis</span>
           <nav className="flex flex-wrap gap-1">
@@ -88,9 +90,11 @@ export default function Layout() {
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-6 py-8">
-        <Outlet />
-      </main>
+      <div className="flex-1 overflow-y-auto">
+        <main className="mx-auto flex min-h-full w-full max-w-5xl flex-col px-6 py-8">
+          <Outlet />
+        </main>
+      </div>
     </div>
   );
 }

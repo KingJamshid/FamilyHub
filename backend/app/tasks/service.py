@@ -16,7 +16,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
@@ -175,6 +175,13 @@ async def create_list(
 
 async def ensure_default_lists(session: AsyncSession, ctx: TenantContext) -> None:
     """Idempotently create the caller's personal list and the tenant's shared list."""
+    # Pages call this on load, often twice at once (e.g. React's double effects). Without
+    # a lock both requests see "no list yet" and both create one. Lock per tenant, since
+    # the shared list is per tenant; held until this transaction commits.
+    await session.execute(
+        text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+        {"key": f"task-list-defaults:{ctx.tenant_id}"},
+    )
     if ctx.has(P.TASKS_PERSONAL_WRITE):
         mine = (
             await session.execute(

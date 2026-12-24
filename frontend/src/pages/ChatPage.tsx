@@ -259,7 +259,7 @@ export default function ChatPage() {
         : null;
 
   return (
-    <div className="grid h-[calc(100vh-9rem)] gap-4 md:grid-cols-[220px_1fr]">
+    <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-4 md:grid-cols-[220px_1fr]">
       <aside className="hidden flex-col gap-1 overflow-y-auto md:flex">
         <Button
           variant="secondary"
