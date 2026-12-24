@@ -1,5 +1,9 @@
 import type {
   Approval,
+  ChatMessageRecord,
+  Conversation,
+  FactItem,
+  MemoryItem,
   Child,
   Device,
   Guardian,
@@ -202,3 +206,38 @@ export const downloadObject = (objectId: string) =>
   apiDownload(`/api/v1/objects/${enc(objectId)}/content`);
 export const deleteObject = (objectId: string) =>
   apiRequest<undefined>(`/api/v1/objects/${enc(objectId)}`, { method: "DELETE" });
+
+// --- Conversations and memory --------------------------------------------------------
+
+export const listConversations = () => apiRequest<Conversation[]>("/api/v1/conversations");
+export const listMessages = (conversationId: string) =>
+  apiRequest<ChatMessageRecord[]>(`/api/v1/conversations/${enc(conversationId)}/messages`);
+export const deleteConversation = (conversationId: string) =>
+  apiRequest<undefined>(`/api/v1/conversations/${enc(conversationId)}`, { method: "DELETE" });
+
+export function listMemories(query?: string, scope?: string): Promise<MemoryItem[]> {
+  const params = new URLSearchParams();
+  if (query) params.set("q", query);
+  if (scope) params.set("scope", scope);
+  const qs = params.toString();
+  return apiRequest<MemoryItem[]>(`/api/v1/memories${qs ? `?${qs}` : ""}`);
+}
+export const createMemory = (content: string, scope: "personal" | "family") =>
+  apiRequest<MemoryItem>("/api/v1/memories", { method: "POST", body: { content, scope } });
+export const updateMemory = (
+  id: string,
+  changes: Partial<Pick<MemoryItem, "content" | "scope" | "is_authoritative">>,
+) => apiRequest<MemoryItem>(`/api/v1/memories/${enc(id)}`, { method: "PATCH", body: changes });
+export const deleteMemory = (id: string) =>
+  apiRequest<undefined>(`/api/v1/memories/${enc(id)}`, { method: "DELETE" });
+
+export const listFacts = (query?: string) =>
+  apiRequest<FactItem[]>(`/api/v1/facts${query ? `?q=${enc(query)}` : ""}`);
+export const createFact = (fact: {
+  subject: string;
+  attribute: string;
+  value: string;
+  scope: "personal" | "family";
+}) => apiRequest<FactItem>("/api/v1/facts", { method: "POST", body: fact });
+export const deleteFact = (id: string) =>
+  apiRequest<undefined>(`/api/v1/facts/${enc(id)}`, { method: "DELETE" });

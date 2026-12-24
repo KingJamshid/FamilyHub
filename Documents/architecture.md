@@ -59,6 +59,12 @@ Key modules:
 | `tenancy/onboarding.py` | Invitations, guardian-created child accounts, device pairing, PINs ([ADR 0005](adr/0005-child-onboarding-and-device-pairing.md)) |
 | `tasks/` | Task lists, tasks, review workflow, DST-safe recurrence |
 | `approvals/` | Guardian approvals bound to one exact action (used by Phase 4 tools) |
+| `models/` | Provider-neutral LLM/embedding interfaces, Ollama provider, fakes, model router |
+| `memory/` | Memories and facts (scoped), permission-filtered retrieval |
+| `agent/prompts.py` | Prompt assembly with trust boundaries (policy, context, untrusted content) |
+| `conversations/` | Conversation storage and the chat turn shared by every channel |
+| `api/websocket.py` | Streaming chat; first-message auth, origin check, per-message re-validation |
+| `vault/ingestion.py`, `scheduler/worker.py` | Background document indexing |
 
 - There are no module-level engines or sessions. The engine and storage are created in the app
   lifespan and stored on `app.state`.
@@ -88,7 +94,10 @@ Key modules:
 9. Task lists, tasks, history and approvals follow the same pattern as vaults: RLS hides
    personal and child lists in the database itself, and the central policy clauses add
    permission rules on top.
-10. Guard tests fail CI if any table is unclassified, if a tenant table lacks forced RLS or a
+10. AI context is built only from permission-filtered queries (memories, facts, document
+    chunks), so the model never sees data the person couldn't see themselves. Tests
+    assert on the exact prompt a fake model receives.
+11. Guard tests fail CI if any table is unclassified, if a tenant table lacks forced RLS or a
    policy, if the app role gains dangerous privileges, or if any API route isn't covered by
    the automated cross-tenant sweep.
 

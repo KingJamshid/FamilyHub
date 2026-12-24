@@ -12,7 +12,8 @@ export default defineConfig({
     // The browser only talks to the Vite origin; API calls are proxied so that
     // auth cookies stay first-party.
     proxy: {
-      "/api": apiTarget,
+      // ws: true also proxies the streaming chat WebSocket.
+      "/api": { target: apiTarget, ws: true },
       "/health": apiTarget,
       "/ready": apiTarget,
     },

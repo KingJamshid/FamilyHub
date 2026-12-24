@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import case, func, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.agent.prompts import Persona, build_messages
@@ -53,6 +53,11 @@ _REMEMBER = re.compile(
     r"\s*(?:that|:|,)?\s+(?P<content>.+)$",
     re.IGNORECASE | re.DOTALL,
 )
+
+
+# A user message and its reply can be written in the same transaction (same timestamp);
+# the user's message always comes first.
+_ROLE_ORDER = case((ConversationMessage.role == "user", 0), else_=1)
 
 
 class InvalidChatRequestError(AppError):
@@ -128,7 +133,7 @@ async def list_messages(
     rows = await session.execute(
         select(ConversationMessage)
         .where(ConversationMessage.conversation_id == conversation_id)
-        .order_by(ConversationMessage.created_at)
+        .order_by(ConversationMessage.created_at, _ROLE_ORDER)
     )
     return list(rows.scalars().all())
 
@@ -177,7 +182,7 @@ async def _history(
                 ConversationMessage.id != exclude,
                 ConversationMessage.status == "complete",
             )
-            .order_by(ConversationMessage.created_at.desc())
+            .order_by(ConversationMessage.created_at.desc(), _ROLE_ORDER.desc())
             .limit(HISTORY_MESSAGES)
         )
     ).scalars()
@@ -348,6 +353,21 @@ async def chat_turn(
                 yield {"type": "token", "content": chunk.text}
             if chunk.done:
                 usage = chunk.usage
+    except asyncio.CancelledError:
+        await asyncio.shield(
+            _finish(
+                engine,
+                ctx,
+                assistant_id,
+                text="".join(parts).strip(),
+                status="cancelled",
+                provider=choice.provider.name,
+                model=choice.model,
+                is_local=choice.provider.is_local,
+                usage=usage,
+            )
+        )
+        raise
     except ModelUnavailableError:
         logger.warning("chat_model_unavailable", model=choice.label)
         await _finish(

@@ -25,8 +25,8 @@ test("parent and child complete a chore together", async ({ browser }) => {
   await parent.getByLabel(/^Password/).fill(password);
   await parent.getByRole("button", { name: "Create account" }).click();
   await expect(parent.getByRole("heading", { name: "Choose where to work" })).toBeVisible();
-  await parent.getByLabel("Name").fill("E2E Family");
-  await parent.getByRole("button", { name: "Create" }).click();
+  await parent.getByLabel("Name", { exact: true }).fill("E2E Family");
+  await parent.getByRole("button", { name: "Create", exact: true }).click();
   await expect(
     parent.getByRole("heading", { name: /Good (morning|afternoon|evening), Pat/ }),
   ).toBeVisible();

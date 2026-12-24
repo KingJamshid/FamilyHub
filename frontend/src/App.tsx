@@ -4,10 +4,12 @@ import { Navigate, Route, Routes } from "react-router";
 import { AnonymousOnly, RequireAuth, RequireTenant } from "./components/guards";
 import Layout from "./components/Layout";
 import { LoginPage, RegisterPage } from "./pages/AuthPages";
+import ChatPage from "./pages/ChatPage";
 import ChildrenPage from "./pages/ChildrenPage";
 import DashboardPage from "./pages/DashboardPage";
 import FamilyPage from "./pages/FamilyPage";
 import { JoinPage, PairPage } from "./pages/JoinPages";
+import MemoryPage from "./pages/MemoryPage";
 import SelectTenantPage from "./pages/SelectTenantPage";
 import SettingsPage from "./pages/SettingsPage";
 import TasksPage from "./pages/TasksPage";
@@ -53,7 +55,9 @@ export default function App() {
       >
         <Route path="/select-tenant" element={<SelectTenantPage />} />
         <Route path="/dashboard" element={tenantPage(<DashboardPage />)} />
+        <Route path="/chat" element={tenantPage(<ChatPage />)} />
         <Route path="/tasks" element={tenantPage(<TasksPage />)} />
+        <Route path="/memory" element={tenantPage(<MemoryPage />)} />
         <Route path="/children" element={tenantPage(<ChildrenPage />)} />
         <Route path="/family" element={tenantPage(<FamilyPage />)} />
         <Route path="/vaults" element={tenantPage(<VaultsPage />)} />

@@ -12,8 +12,8 @@ All project documentation lives in this `Documents/` folder:
 
 Messaging: **WhatsApp is the primary channel** (BUILD_SPEC §70), with Telegram optional.
 
-**Status:** Phase 2 complete (family accounts and tasks). Phase 3 (conversations and core
-AI) is next.
+**Status:** Phase 3 complete (conversations, local AI and memory). Phase 4a (tools and
+integrations) is next.
 
 ### What works today
 
@@ -37,6 +37,13 @@ AI) is next.
   and requests needing approval.
 - **Child-friendly home screen:** big "Done" buttons and nothing that isn't theirs.
 - **Vaults:** upload, download and delete files in your own vault and the shared one.
+  Text and PDF files become searchable by Jarvis.
+- **Chat with Jarvis** using a local AI model (Ollama). Replies stream in, can be stopped,
+  and show which memories or documents were used.
+- **Memory:** say "Remember that..." (or "Remember for the family that...") in chat, or use
+  the Memory page. Memories are private, child-with-guardians, or family-wide. Exact
+  household facts (renewal dates, registrations) are stored separately so they're never
+  paraphrased. Jarvis only ever sees what the person asking is allowed to see.
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

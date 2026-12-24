@@ -217,3 +217,58 @@ export interface StoredObject {
   classification: string;
   created_at: string;
 }
+
+export interface Conversation {
+  id: string;
+  title: string;
+  channel: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ChatSource {
+  kind: "memory" | "fact" | "document";
+  id: string;
+  label: string;
+  scope: string;
+}
+
+export interface ChatMessageRecord {
+  id: string;
+  role: "user" | "assistant";
+  content: string;
+  status: "complete" | "streaming" | "cancelled" | "error";
+  model: string | null;
+  routing_reason: string | null;
+  sources: ChatSource[];
+  created_at: string;
+}
+
+export interface MemoryItem {
+  id: string;
+  content: string;
+  memory_type: string;
+  scope: "personal" | "family";
+  owner_name: string | null;
+  importance: number;
+  confidence: number;
+  source: string;
+  status: string;
+  is_authoritative: boolean;
+  has_embedding: boolean;
+  can_edit: boolean;
+  source_conversation_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FactItem {
+  id: string;
+  subject: string;
+  attribute: string;
+  value: string;
+  value_date: string | null;
+  scope: "personal" | "family";
+  can_edit: boolean;
+  updated_at: string;
+}

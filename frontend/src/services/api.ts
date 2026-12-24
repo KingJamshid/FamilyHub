@@ -23,6 +23,30 @@ let accessToken: string | null = null;
 let refreshInFlight: Promise<boolean> | null = null;
 let onSessionExpired: (() => void) | null = null;
 
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+/** Seconds until the access token expires (0 if unknown or expired). */
+function secondsLeft(token: string): number {
+  try {
+    const payload = JSON.parse(
+      atob(token.split(".")[1]?.replace(/-/g, "+").replace(/_/g, "/") ?? ""),
+    ) as {
+      exp?: number;
+    };
+    return payload.exp ? payload.exp - Date.now() / 1000 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+/** A token good for at least a minute, refreshing first if needed (for the WebSocket). */
+export async function freshAccessToken(): Promise<string | null> {
+  if (accessToken && secondsLeft(accessToken) > 60) return accessToken;
+  return (await refreshAccessToken()) ? accessToken : null;
+}
+
 export function setAccessToken(token: string | null): void {
   accessToken = token;
 }

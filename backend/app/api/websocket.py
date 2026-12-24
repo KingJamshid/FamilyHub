@@ -19,7 +19,6 @@ Security:
 """
 
 import asyncio
-import contextlib
 import json
 import uuid
 from typing import Any
@@ -39,6 +38,8 @@ logger = structlog.get_logger(__name__)
 router = APIRouter()
 
 AUTH_TIMEOUT_SECONDS = 10
+# Turns still finishing after their socket closed (kept referenced until done).
+_background: set[asyncio.Task[None]] = set()
 POLICY_VIOLATION = 1008
 
 
@@ -84,6 +85,7 @@ async def chat_socket(ws: WebSocket) -> None:
     current: asyncio.Task[None] | None = None
 
     async def run_turn(ctx: TenantContext, content: str, conversation_id: uuid.UUID | None) -> None:
+        connected = True
         try:
             async for event in chat_turn(
                 ws.app.state.engine,
@@ -93,7 +95,15 @@ async def chat_socket(ws: WebSocket) -> None:
                 conversation_id=conversation_id,
                 cancel=cancel,
             ):
-                await ws.send_json(event)
+                if not connected:
+                    continue  # keep draining so the turn is saved (as cancelled)
+                try:
+                    await ws.send_json(event)
+                except Exception:
+                    # The client went away: stop the model and let chat_turn persist the
+                    # partial reply as "cancelled" instead of abandoning it mid-stream.
+                    connected = False
+                    cancel.set()
         except AppError as exc:
             await _send_error(ws, exc.code, exc.message)
         except Exception:
@@ -134,6 +144,7 @@ async def chat_socket(ws: WebSocket) -> None:
         pass
     finally:
         cancel.set()
-        if current is not None:
-            with contextlib.suppress(Exception):
-                await asyncio.wait_for(current, timeout=5)
+        if current is not None and not current.done():
+            # Let the turn wind down and persist itself; never cancel it mid-write.
+            _background.add(current)
+            current.add_done_callback(_background.discard)

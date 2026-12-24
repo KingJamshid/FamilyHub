@@ -17,8 +17,8 @@ Run commands in PowerShell. After installing anything with `winget`, open a **ne
 | [Visual C++ runtime](#visual-c-runtime) | 14.44+ | Phase 0 (PostgreSQL install) | Yes |
 | [PostgreSQL](#postgresql) | 17 | Phase 0 | Yes |
 | [VS Code](#vs-code) + extensions | any recent | Phase 0 | Recommended |
-| [pgvector](#pgvector) | 0.8+ | Phase 3 | Yes, from Phase 3 |
-| [Ollama](#ollama) + a local model | latest | Phase 3 | Yes, from Phase 3 |
+| [pgvector](#pgvector) | 1.0 | Phase 3 | Yes |
+| [Ollama](#ollama-and-local-models) + models | latest | Phase 3 | For AI answers (Jarvis runs without it) |
 | [Microsoft Entra app registration](#microsoft-365-email-and-calendar) | n/a | Phase 4 | Only for Outlook mail/calendar |
 | [Google Cloud OAuth client](#google-calendar) | n/a | Phase 4 | Only for Google Calendar |
 | [WhatsApp number (PAYG SIM)](#whatsapp-primary-messaging-channel) | n/a | Phase 4 | Yes, for messaging Jarvis |
@@ -181,40 +181,58 @@ don't need syncing.
 
 ### pgvector
 
-pgvector is the PostgreSQL extension used for semantic memory and document search. It isn't
-bundled with the Windows installer. Choose one way to install it:
+pgvector is the PostgreSQL extension that lets Jarvis search memories and documents by
+meaning. There is no official Windows installer, so Jarvis builds the official source
+(version 1.0.0) with Microsoft's free C++ compiler:
 
-- **Build from source:** install
-  [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with
-  "Desktop development with C++", then follow the Windows instructions in the
-  [pgvector README](https://github.com/pgvector/pgvector#windows), which use `nmake /F Makefile.win`
-  from an *x64 Native Tools Command Prompt* run as Administrator.
-- **Prebuilt binary:** copy the DLL and extension files for PostgreSQL 17 into
-  `C:\Program Files\PostgreSQL\17\`.
+```powershell
+.\scripts\install-pgvector.ps1   # installs VS Build Tools if needed (~4-6 GB), builds, installs
+.\scripts\setup.ps1              # enables the extension in the Jarvis databases
+```
+
+Expect one or two admin prompts (Build Tools, and copying into `C:\Program Files\PostgreSQL`).
 
 Verify:
 
 ```powershell
-& 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h localhost -U postgres -d jarvis -c "CREATE EXTENSION IF NOT EXISTS vector; SELECT extversion FROM pg_extension WHERE extname='vector';"
+& 'C:\Program Files\PostgreSQL\17\bin\psql.exe' -h localhost -U postgres -d jarvis -Atc "SELECT extversion FROM pg_extension WHERE extname='vector';"
+# 1.0.0
 ```
 
-Setup instructions will be finalised when Phase 3 starts.
+### Ollama and local models
 
-### Ollama
-
-Ollama runs local language and embedding models. Running it natively, rather than in a container,
-gives it direct GPU access.
+Ollama runs the AI models on your own machine. Nothing leaves your PC.
 
 ```powershell
 winget install Ollama.Ollama
-ollama --version
+ollama pull qwen3:4b-instruct     # chat model, ~2.5 GB
+ollama pull nomic-embed-text      # embedding model for memory search, ~270 MB
 ```
 
-Pull a chat model and an embedding model, then set them in `backend/.env`
-(`DEFAULT_CHAT_MODEL`, `DEFAULT_EMBEDDING_MODEL`). Model choice depends on your GPU and RAM. Jarvis
-never hard-codes a model name. Recommendations will be added in Phase 3.
+Then set them in `backend/.env`:
 
-Verify: `ollama list`, and the Jarvis startup check shows `[OK] Ollama`.
+```
+DEFAULT_CHAT_MODEL=qwen3:4b-instruct
+DEFAULT_EMBEDDING_MODEL=nomic-embed-text
+```
+
+**Choosing models:**
+
+- **Chat:** on a laptop without an NVIDIA GPU, models run on the CPU, so 3-4 billion
+  parameter models are the practical size. Expect a few seconds before the first words of a
+  reply. Use an **instruct** (non-thinking) model. "Thinking" models such as the plain
+  `qwen3:4b` tag write their internal reasoning into the reply, which Jarvis must not show.
+- **Embeddings:** must produce **768-dimension** vectors, because the database column is
+  fixed at that size. `nomic-embed-text` does. Switching to a model with a different size
+  needs a migration and re-indexing.
+- With a capable NVIDIA GPU you can use larger chat models (for example 8-14B). Only
+  `DEFAULT_CHAT_MODEL` changes.
+
+Verify: `ollama list`, and the Jarvis startup check shows
+`[OK] Ollama (qwen3:4b-instruct, nomic-embed-text)`.
+
+Without Ollama, Jarvis still runs: chat explains that no model is configured, and memory
+search falls back to keyword matching.
 
 ---
 

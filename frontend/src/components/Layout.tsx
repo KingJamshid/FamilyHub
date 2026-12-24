@@ -46,9 +46,11 @@ export default function Layout() {
 
   const nav = [
     { to: "/dashboard", label: isChild ? "Home" : "Dashboard" },
+    { to: "/chat", label: "Chat" },
     { to: "/tasks", label: "Tasks" },
     ...(isGuardian ? [{ to: "/children", label: "Children" }] : []),
     ...(isChild ? [] : [{ to: "/family", label: "Members" }]),
+    { to: "/memory", label: "Memory" },
     { to: "/vaults", label: "Vaults" },
     ...(isChild ? [] : [{ to: "/settings", label: "Settings" }]),
   ];
