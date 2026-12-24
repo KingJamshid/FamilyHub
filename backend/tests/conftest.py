@@ -5,6 +5,7 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from pydantic import SecretStr
+from pydantic_settings import BaseSettings, PydanticBaseSettingsSource
 
 from app.config.settings import AppEnv, Settings
 from app.main import create_app
@@ -14,9 +15,26 @@ from app.main import create_app
 UNREACHABLE_DB = "postgresql+asyncpg://jarvis_app:x@127.0.0.1:1/jarvis"
 
 
+class IsolatedSettings(Settings):
+    """Settings built only from explicit arguments: no `.env` file, no environment variables.
+
+    Keeps unit tests deterministic on developer machines and in CI, where real values are set.
+    """
+
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> tuple[PydanticBaseSettingsSource, ...]:
+        return (init_settings,)
+
+
 def make_settings(**overrides: Any) -> Settings:
-    """Build settings that ignore any developer `.env` file."""
-    return Settings(_env_file=None, **overrides)  # pyright: ignore[reportCallIssue]
+    return IsolatedSettings(**overrides)
 
 
 @pytest.fixture
