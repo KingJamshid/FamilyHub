@@ -82,6 +82,23 @@ if (Test-Path $envFile) {
     Write-Ok 'Created backend/.env with generated secrets'
 }
 
+# Web push keys (Phase 4b). Generated once; an existing pair is kept.
+$envText = [System.IO.File]::ReadAllText($envFile)
+if ($envText -notmatch '(?m)^VAPID_PRIVATE_KEY=\S') {
+    Push-Location $BackendDir
+    try { $vapid = & $uv run python -m app.messaging.keys } finally { Pop-Location }
+    foreach ($line in $vapid) {
+        $name = $line.Split('=')[0]
+        if ($envText -match "(?m)^$name=.*$") {
+            $envText = $envText -replace "(?m)^$name=.*$", $line
+        } else {
+            $envText = $envText.TrimEnd() + "`n$line`n"
+        }
+    }
+    [System.IO.File]::WriteAllText($envFile, $envText, (New-Object System.Text.UTF8Encoding $false))
+    Write-Ok 'Generated web push (VAPID) keys'
+}
+
 if ($SkipDatabase) {
     Write-Skip 'Database bootstrap (-SkipDatabase)'
     exit 0

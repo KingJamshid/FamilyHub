@@ -51,6 +51,11 @@ calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is 
   - **Sending email and changing or deleting events always wait for you to press Confirm**
     in the chat. A child's request also needs a parent's approval.
   - Set up on the **Connections** page. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).
+- **Reminders reach you for free:** Jarvis tries WhatsApp (when free), then notifications on
+  your devices (web push), then email. It never sends anything that costs money. Turn
+  notifications on and send yourself a test in **Settings**.
+- **Link your WhatsApp number** in Settings: send the code from your phone, then approve the
+  number. The WhatsApp connection itself arrives in Phase 4b.2.
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

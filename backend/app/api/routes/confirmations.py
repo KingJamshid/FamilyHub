@@ -3,15 +3,12 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
-from sqlalchemy import insert, select
+from sqlalchemy import select
 
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.schemas import RequestModel
-from app.database.entities import ConversationMessage, ToolConfirmation
-from app.models.services import AIServices
-from app.tenancy.transactions import tenant_transaction
-from app.tools.base import ToolContext
-from app.tools.executor import decide_confirmation
+from app.conversations.service import decide_and_record
+from app.database.entities import ToolConfirmation
 
 router = APIRouter(tags=["tools"])
 
@@ -67,40 +64,12 @@ async def decide(
     ctx: CurrentTenant,
 ) -> ConfirmationOutcome:
     """Confirm or cancel a pending action. Only the member it belongs to can do this."""
-    ai: AIServices = request.app.state.ai
-    tool_ctx = ToolContext(engine, ctx, settings, ai.secrets)
-    outcome = await decide_confirmation(ai.tools, tool_ctx, confirmation_id, confirm=body.confirm)
-    if outcome.status == "cancelled":
-        message = f"Cancelled: {outcome.summary}"
-    elif outcome.status == "success":
-        message = f"Done: {outcome.summary}"
-    else:
-        message = f"That didn't work: {outcome.result.content}"
-    # Record the outcome in the conversation, so history shows what actually happened.
-    async with tenant_transaction(engine, ctx) as session:
-        conversation_id = (
-            await session.execute(
-                select(ToolConfirmation.conversation_id).where(
-                    ToolConfirmation.id == confirmation_id
-                )
-            )
-        ).scalar_one_or_none()
-        if conversation_id is not None:
-            await session.execute(
-                insert(ConversationMessage).values(
-                    id=uuid.uuid4(),
-                    tenant_id=ctx.tenant_id,
-                    conversation_id=conversation_id,
-                    role="assistant",
-                    content=message,
-                    sources=[
-                        {
-                            "kind": "tool",
-                            "id": outcome.tool,
-                            "label": outcome.tool,
-                            "scope": outcome.status,
-                        }
-                    ],
-                )
-            )
+    outcome, message = await decide_and_record(
+        engine,
+        request.app.state.ai,
+        ctx,
+        settings=settings,
+        confirmation_id=confirmation_id,
+        confirm=body.confirm,
+    )
     return ConfirmationOutcome(status=outcome.status, tool=outcome.tool, message=message)

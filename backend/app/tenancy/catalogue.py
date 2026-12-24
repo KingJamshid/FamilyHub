@@ -50,8 +50,8 @@ class P:
     CALENDAR_READ: Final = "calendar.read"
     CALENDAR_WRITE: Final = "calendar.write"
     CALENDAR_DELETE: Final = "calendar.delete"
-    TELEGRAM_READ: Final = "telegram.read"
-    TELEGRAM_SEND: Final = "telegram.send"
+    MESSAGING_READ: Final = "messaging.read"
+    MESSAGING_SEND: Final = "messaging.send"
     WEB_SEARCH: Final = "web.search"
     WEB_BROWSE: Final = "web.browse"
     HOMEASSISTANT_READ: Final = "homeassistant.read"
@@ -101,8 +101,8 @@ PERMISSIONS: Final[dict[str, tuple[str, str]]] = {
     P.CALENDAR_READ: ("calendar", "Read calendars"),
     P.CALENDAR_WRITE: ("calendar", "Create and update calendar events"),
     P.CALENDAR_DELETE: ("calendar", "Delete calendar events (confirmation required)"),
-    P.TELEGRAM_READ: ("telegram", "Read Telegram conversations"),
-    P.TELEGRAM_SEND: ("telegram", "Send Telegram messages"),
+    P.MESSAGING_READ: ("messaging", "Chat with Jarvis over WhatsApp and other messaging apps"),
+    P.MESSAGING_SEND: ("messaging", "Receive messages and reminders from Jarvis"),
     P.WEB_SEARCH: ("web", "Search the web"),
     P.WEB_BROWSE: ("web", "Fetch web pages"),
     P.HOMEASSISTANT_READ: ("homeassistant", "Read home device states"),
@@ -131,8 +131,8 @@ _ADULT_PERSONAL: Final = (
     P.CALENDAR_READ,
     P.CALENDAR_WRITE,
     P.CALENDAR_DELETE,
-    P.TELEGRAM_READ,
-    P.TELEGRAM_SEND,
+    P.MESSAGING_READ,
+    P.MESSAGING_SEND,
     P.WEB_SEARCH,
     P.WEB_BROWSE,
     P.HOMEASSISTANT_READ,

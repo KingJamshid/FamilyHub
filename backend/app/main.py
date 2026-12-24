@@ -15,6 +15,7 @@ from app.api.routes import (
     confirmations,
     health,
     integrations,
+    messaging,
     onboarding,
     roles,
     tasks,
@@ -25,6 +26,8 @@ from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
 from app.diagnostics import format_results, startup_checks
+from app.messaging.base import MessagingChannel
+from app.messaging.channels import build_channels
 from app.models.services import AIServices, build_ai_services
 from app.observability.logging import configure_logging
 from app.observability.middleware import RequestIdMiddleware
@@ -44,6 +47,7 @@ def create_app(
     *,
     run_startup_checks: bool = True,
     ai: AIServices | None = None,
+    channels: dict[str, MessagingChannel] | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, json=settings.log_json)
@@ -54,6 +58,7 @@ def create_app(
         app.state.engine = create_engine(settings)
         app.state.storage = LocalFileStorage(settings.storage_root)
         app.state.ai = ai or build_ai_services(settings)
+        app.state.channels = build_channels(settings) if channels is None else channels
         if run_startup_checks:
             results = await startup_checks(settings, app.state.engine)
             logger.info("startup_checks", report=format_results(results))
@@ -98,6 +103,7 @@ def create_app(
         chat,
         confirmations,
         integrations,
+        messaging,
     ):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     app.include_router(websocket.router)

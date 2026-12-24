@@ -38,6 +38,10 @@ SELF_SCOPED = {
     ("POST", "/api/v1/facts"),
     ("POST", "/api/v1/integrations/ical"),
     ("GET", "/api/v1/integrations/microsoft/start"),  # returns a sign-in URL for the caller
+    # Phone links, browser subscriptions and test messages belong to the caller's own user.
+    ("POST", "/api/v1/channels/whatsapp/link"),
+    ("POST", "/api/v1/push/subscriptions"),
+    ("POST", "/api/v1/notifications/test"),
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -62,6 +66,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/integrations/available"),
     ("GET", "/api/v1/confirmations"),
     ("GET", "/api/v1/calendar/events"),
+    ("GET", "/api/v1/messaging/config"),
+    ("GET", "/api/v1/channels"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -99,6 +105,8 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.fact_id is not None
     assert world.confirmation_id is not None
     assert world.connection_id is not None
+    assert world.channel_identity_id is not None
+    assert world.push_subscription_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -116,6 +124,8 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "fact_id": world.fact_id,
         "confirmation_id": world.confirmation_id,
         "connection_id": world.connection_id,
+        "identity_id": world.channel_identity_id,
+        "subscription_id": world.push_subscription_id,
     }
 
 

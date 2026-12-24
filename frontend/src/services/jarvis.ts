@@ -1,17 +1,20 @@
 import type {
   Approval,
+  ChannelIdentity,
   ChatMessageRecord,
   ConfirmationOutcome,
   Connection,
   Conversation,
   FactItem,
   MemoryItem,
+  MessagingConfig,
   Child,
   Device,
   Guardian,
   Invitation,
   IntegrationAvailability,
   InvitationPreview,
+  LinkStarted,
   Me,
   Member,
   MyMembership,
@@ -25,6 +28,7 @@ import type {
   TaskStatus,
   Tenant,
   TenantType,
+  TestDelivery,
   TokenResponse,
   User,
   Vault,
@@ -270,3 +274,24 @@ export const decideConfirmation = (id: string, confirm: boolean) =>
     method: "POST",
     body: { confirm },
   });
+
+// --- Messaging and notifications ----------------------------------------------------
+
+export const messagingConfig = () => apiRequest<MessagingConfig>("/api/v1/messaging/config");
+export const listChannels = () => apiRequest<ChannelIdentity[]>("/api/v1/channels");
+export const startWhatsAppLink = () =>
+  apiRequest<LinkStarted>("/api/v1/channels/whatsapp/link", { method: "POST" });
+export const approveChannel = (id: string) =>
+  apiRequest<ChannelIdentity>(`/api/v1/channels/${enc(id)}/approve`, { method: "POST" });
+export const unlinkChannel = (id: string) =>
+  apiRequest<undefined>(`/api/v1/channels/${enc(id)}`, { method: "DELETE" });
+export const subscribePush = (subscription: {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+  device_label?: string;
+}) =>
+  apiRequest<{ id: string }>("/api/v1/push/subscriptions", { method: "POST", body: subscription });
+export const unsubscribePush = (id: string) =>
+  apiRequest<undefined>(`/api/v1/push/subscriptions/${enc(id)}`, { method: "DELETE" });
+export const sendTestNotification = () =>
+  apiRequest<TestDelivery>("/api/v1/notifications/test", { method: "POST" });

@@ -20,6 +20,13 @@ from app.database.entities.knowledge import (
     Memory,
     UsageRecord,
 )
+from app.database.entities.messaging import (
+    ChannelIdentity,
+    ChannelLinkAttempt,
+    Delivery,
+    InboundReceipt,
+    PushSubscription,
+)
 from app.database.entities.onboarding import AccessCode, Invitation
 from app.database.entities.operations import AuditEvent, Job, JobQueueEntry
 from app.database.entities.tasks import (
@@ -48,11 +55,15 @@ __all__ = [
     "Approval",
     "AuditEvent",
     "AuthSession",
+    "ChannelIdentity",
+    "ChannelLinkAttempt",
     "Conversation",
     "ConversationMessage",
+    "Delivery",
     "DocumentChunk",
     "Fact",
     "GuardianRelationship",
+    "InboundReceipt",
     "IntegrationConnection",
     "Invitation",
     "Job",
@@ -60,6 +71,7 @@ __all__ = [
     "LoginAttempt",
     "Memory",
     "Permission",
+    "PushSubscription",
     "RefreshToken",
     "Reminder",
     "Role",

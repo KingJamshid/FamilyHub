@@ -82,6 +82,8 @@ class World:
     conversation_id: uuid.UUID | None = None
     confirmation_id: uuid.UUID | None = None
     connection_id: uuid.UUID | None = None
+    channel_identity_id: uuid.UUID | None = None
+    push_subscription_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -103,6 +105,8 @@ class World:
             self.conversation_id,
             self.confirmation_id,
             self.connection_id,
+            self.channel_identity_id,
+            self.push_subscription_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -368,6 +372,46 @@ async def _pending_confirmation(
     return confirmation_id
 
 
+ALICE_WHATSAPP = "+447700900111"
+
+
+async def _alice_channels(engine: AsyncEngine, alice: Actor) -> tuple[uuid.UUID, uuid.UUID]:
+    """Alice's linked WhatsApp number and a browser with notifications on."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.database.entities import AuthSession, ChannelIdentity, PushSubscription
+    from app.database.session import set_rls_context
+
+    async with transaction(engine) as session:
+        await set_rls_context(session, user_id=alice.user_id)
+        channel_session = AuthSession(
+            user_id=alice.user_id,
+            active_tenant_id=alice.tenant_id,
+            device_name="WhatsApp +44 •••• 0111",
+            expires_at=datetime.now(UTC) + timedelta(days=180),
+        )
+        session.add(channel_session)
+        await session.flush()
+        identity = ChannelIdentity(
+            user_id=alice.user_id,
+            channel="whatsapp",
+            address=ALICE_WHATSAPP,
+            status="active",
+            session_id=channel_session.id,
+            verified_at=datetime.now(UTC),
+        )
+        subscription = PushSubscription(
+            user_id=alice.user_id,
+            endpoint="https://push.example.com/alice-laptop",
+            p256dh="B" * 87,
+            auth="A" * 22,
+            device_label="Alice's laptop",
+        )
+        session.add_all([identity, subscription])
+        await session.flush()
+        return identity.id, subscription.id
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -430,6 +474,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         approval_id = await _request_approval(engine, dan)
         memories, fact_id, conversation_id = await _build_knowledge(client, alice, dan)
         confirmation_id = await _pending_confirmation(engine, alice, conversation_id)
+        channel_identity_id, push_subscription_id = await _alice_channels(engine, alice)
         calendar = await _post(
             client,
             alice,
@@ -495,4 +540,6 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         conversation_id=conversation_id,
         confirmation_id=confirmation_id,
         connection_id=connection_id,
+        channel_identity_id=channel_identity_id,
+        push_subscription_id=push_subscription_id,
     )

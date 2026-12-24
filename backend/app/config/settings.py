@@ -6,7 +6,7 @@ hard-coded. Secrets are typed as `SecretStr` so they are never rendered in logs 
 
 from enum import StrEnum
 from functools import lru_cache
-from typing import Self
+from typing import Literal, Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -81,6 +81,24 @@ class Settings(BaseSettings):
     microsoft_authority_tenant: str = "common"
     # Where Microsoft sends the user back after consent (the API's callback URL).
     public_api_url: str = "http://localhost:5173"
+
+    # --- Messaging and delivery (Phase 4b, ADR 0008) ---
+    # Hard block (BUILD_SPEC §70.4): while false, nothing chargeable is ever sent.
+    allow_paid_messages: bool = False
+    # "off", "cloud" (official WhatsApp Cloud API) or "personal" (linked-device bridge).
+    whatsapp_mode: Literal["off", "cloud", "personal"] = "off"
+    # Jarvis's own WhatsApp number in international format, e.g. +447700900123.
+    whatsapp_number: str = ""
+    # Web Push (VAPID). Generate with scripts/setup.ps1. Empty = push notifications off.
+    vapid_private_key: SecretStr = SecretStr("")
+    vapid_public_key: str = ""
+    vapid_subject: str = "mailto:jarvis@localhost"
+    # Email delivery (any SMTP account Jarvis may send from). Empty host = email off.
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: SecretStr = SecretStr("")
+    smtp_from: str = ""
 
     @field_validator(
         "default_chat_model", "default_reasoning_model", "default_embedding_model", mode="before"

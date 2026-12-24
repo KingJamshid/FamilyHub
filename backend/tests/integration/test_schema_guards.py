@@ -44,9 +44,17 @@ FORCED_RLS = {
     "integration_connections",
     "tool_executions",
     "tool_confirmations",
+    "deliveries",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
-USER_RLS = {"users", "user_credentials", "auth_sessions", "refresh_tokens"}
+USER_RLS = {
+    "users",
+    "user_credentials",
+    "auth_sessions",
+    "refresh_tokens",
+    "channel_identities",
+    "push_subscriptions",
+}
 # Global, read-only catalogue.
 CATALOGUE = {"tenant_types", "permissions", "role_templates", "role_template_permissions"}
 # Reviewed exceptions: no RLS, and why that is safe.
@@ -55,6 +63,8 @@ EXEMPT = {
     "job_queue": "scheduling index with identifiers only; payloads live in RLS-protected jobs",
     "access_codes": "keyed hashes of single-use codes plus identifiers; read before tenant context",
     "alembic_version": "migration bookkeeping",
+    "inbound_receipts": "provider message ids for de-duplicating webhooks; no content",
+    "channel_link_attempts": "throttling data; hash of channel and address only",
 }
 
 

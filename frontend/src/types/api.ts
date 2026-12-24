@@ -304,3 +304,33 @@ export interface ConfirmationOutcome {
   tool: string;
   message: string;
 }
+
+export interface MessagingConfig {
+  whatsapp: { mode: "off" | "cloud" | "personal"; number: string | null; running: boolean };
+  push_public_key: string | null;
+  email: boolean;
+  paid_messages_allowed: boolean;
+}
+
+export interface ChannelIdentity {
+  id: string;
+  channel: "whatsapp" | "telegram";
+  status: "pending" | "awaiting_approval" | "active";
+  address: string | null; // masked, e.g. "+44 •••• 0222"
+  verified_at: string | null;
+  link_expires_at: string | null;
+}
+
+export interface LinkStarted {
+  identity: ChannelIdentity;
+  code: string;
+  message: string;
+  number: string | null;
+  link_url: string | null;
+}
+
+export interface TestDelivery {
+  status: "sent" | "failed" | "no_free_channel";
+  channel: string | null;
+  attempts: string[];
+}

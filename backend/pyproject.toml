@@ -24,6 +24,8 @@ dependencies = [
     "icalendar>=7.3.3",
     "recurring-ical-events>=3.10.3",
     "beautifulsoup4>=4.15.0",
+    "pywebpush>=2.5.0",
+    "aiosmtplib>=5.1.5",
 ]
 
 [dependency-groups]

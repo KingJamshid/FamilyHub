@@ -27,7 +27,14 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.agent.prompts import Persona, build_messages, wrap_tool_result
 from app.api.errors import AppError, NotFoundError
 from app.config.settings import Settings
-from app.database.entities import Conversation, ConversationMessage, Tenant, UsageRecord, User
+from app.database.entities import (
+    Conversation,
+    ConversationMessage,
+    Tenant,
+    ToolConfirmation,
+    UsageRecord,
+    User,
+)
 from app.memory import service as memory_service
 from app.memory.retrieval import retrieve
 from app.models.base import ChatMessage, GenerationOptions, ModelUnavailableError, ToolCall, Usage
@@ -37,7 +44,7 @@ from app.tasks.recurrence import zone
 from app.tenancy.context import TenantContext
 from app.tenancy.transactions import tenant_transaction
 from app.tools.base import ToolContext
-from app.tools.executor import execute
+from app.tools.executor import Outcome, decide_confirmation, execute
 from app.tools.registry import specs
 
 logger = structlog.get_logger(__name__)
@@ -55,6 +62,8 @@ NO_MODEL_MESSAGE = (
 )
 CONFIRM_NOTE = "\n\nI need your go-ahead before doing that. Please confirm or cancel below."
 APPROVAL_NOTE = "\n\nA parent needs to approve that first. I've sent them a request."
+# Messaging apps have no buttons: the person replies YES or NO (see messaging/inbound.py).
+TEXT_CONFIRM_NOTE = "\n\nI need your go-ahead first. Reply YES to do it, or NO to cancel."
 MODEL_DOWN_MESSAGE = (
     "I couldn't reach the local AI model. Is Ollama running? Your message has been saved."
 )
@@ -242,6 +251,7 @@ async def chat_turn(
     content: str,
     conversation_id: uuid.UUID | None = None,
     cancel: asyncio.Event | None = None,
+    channel: str = "web",
 ) -> AsyncIterator[Event]:
     router = ai.router
     content = content.strip()
@@ -255,6 +265,7 @@ async def chat_turn(
                 tenant_id=ctx.tenant_id,
                 owner_membership_id=ctx.membership_id,
                 title=content[:60] + ("…" if len(content) > 60 else ""),
+                channel=channel,
             )
             session.add(conversation)
             await session.flush()
@@ -387,7 +398,7 @@ async def chat_turn(
                     }
                 )
                 if outcome.status == "confirmation_required":
-                    human_note = CONFIRM_NOTE
+                    human_note = CONFIRM_NOTE if channel == "web" else TEXT_CONFIRM_NOTE
                     yield {
                         "type": "confirmation_required",
                         "confirmation_id": str(outcome.confirmation_id),
@@ -460,3 +471,50 @@ async def chat_turn(
         sources=sources,
     )
     yield {"type": "done", "message_id": str(assistant_id), "status": status}
+
+
+async def decide_and_record(
+    engine: AsyncEngine,
+    ai: AIServices,
+    ctx: TenantContext,
+    *,
+    settings: Settings,
+    confirmation_id: uuid.UUID,
+    confirm: bool,
+) -> tuple[Outcome, str]:
+    """Confirm or cancel a pending action, and note the outcome in its conversation so the
+    history shows what actually happened. Shared by the web app and messaging channels."""
+    tool_ctx = ToolContext(engine, ctx, settings, ai.secrets)
+    outcome = await decide_confirmation(ai.tools, tool_ctx, confirmation_id, confirm=confirm)
+    if outcome.status == "cancelled":
+        message = f"Cancelled: {outcome.summary}"
+    elif outcome.status == "success":
+        message = f"Done: {outcome.summary}"
+    else:
+        message = f"That didn't work: {outcome.result.content}"
+    async with tenant_transaction(engine, ctx) as session:
+        conversation_id = (
+            await session.execute(
+                select(ToolConfirmation.conversation_id).where(
+                    ToolConfirmation.id == confirmation_id
+                )
+            )
+        ).scalar_one_or_none()
+        if conversation_id is not None:
+            session.add(
+                ConversationMessage(
+                    tenant_id=ctx.tenant_id,
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content=message,
+                    sources=[
+                        {
+                            "kind": "tool",
+                            "id": outcome.tool,
+                            "label": outcome.tool,
+                            "scope": outcome.status,
+                        }
+                    ],
+                )
+            )
+    return outcome, message

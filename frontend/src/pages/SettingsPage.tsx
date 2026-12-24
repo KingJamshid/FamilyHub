@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 
+import MessagingSettings from "../components/MessagingSettings";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import { getCurrentTenant } from "../services/jarvis";
 import { useAuth } from "../stores/auth";
@@ -42,6 +43,7 @@ export default function SettingsPage() {
           </dl>
         )}
       </Card>
+      <MessagingSettings />
     </div>
   );
 }
