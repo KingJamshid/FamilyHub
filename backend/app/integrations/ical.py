@@ -46,6 +46,8 @@ class CalendarEvent:
     all_day: bool
     location: str
     calendar: str
+    # Provider id for editable events (Outlook); None for read-only feeds.
+    ref: str | None = None
 
 
 async def download_feed(url: str) -> str:

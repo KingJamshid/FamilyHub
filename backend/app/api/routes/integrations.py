@@ -3,15 +3,23 @@ from datetime import date, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Query, Request, status
+from fastapi.responses import RedirectResponse
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
+from app.api.errors import PermissionDeniedError
 from app.api.schemas import RequestModel
+from app.database.entities import AuthSession
+from app.database.session import set_rls_context, transaction
+from app.integrations import microsoft
 from app.integrations import service as integrations
 from app.integrations.service import ConnectionView
 from app.models.services import AIServices
 from app.tenancy.catalogue import P
+from app.tenancy.context import UserContext, resolve_tenant_context
 from app.tenancy.permissions import require
+from app.tenancy.transactions import tenant_transaction
 from app.tools.base import ToolContext
 from app.tools.calendar import ListEventsArgs, list_events
 
@@ -99,3 +107,83 @@ async def calendar_events(
         ListEventsArgs(start_date=start, days=days),
     )
     return CalendarOut(text=result.content)
+
+
+# --- Microsoft sign-in --------------------------------------------------------------
+
+
+class AvailabilityOut(BaseModel):
+    microsoft: bool
+    web_search: bool
+    encryption: bool
+
+
+class StartOut(BaseModel):
+    authorize_url: str
+
+
+@router.get("/integrations/available")
+async def available(
+    request: Request, settings: SettingsDep, _ctx: CurrentTenant
+) -> AvailabilityOut:
+    return AvailabilityOut(
+        microsoft=microsoft.configured(settings),
+        web_search=bool(
+            settings.google_search_api_key.get_secret_value() and settings.google_search_engine_id
+        ),
+        encryption=_ai(request).secrets.available,
+    )
+
+
+@router.get("/integrations/microsoft/start")
+async def microsoft_start(request: Request, settings: SettingsDep, ctx: CurrentTenant) -> StartOut:
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    require(ctx, P.EMAIL_READ)
+    return StartOut(authorize_url=microsoft.authorization_url(settings, _ai(request).secrets, ctx))
+
+
+@router.get("/integrations/microsoft/callback", include_in_schema=False)
+async def microsoft_callback(
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Microsoft redirects the browser here. There's no bearer token on a redirect, so the
+    encrypted state identifies the member, and their session and membership are re-checked."""
+    back = f"{settings.public_app_url.rstrip('/')}/integrations"
+    box = _ai(request).secrets
+    signin = microsoft.read_state(box, state) if state else None
+    if error or not code or signin is None:
+        return RedirectResponse(f"{back}?microsoft=cancelled", status_code=303)
+    async with transaction(engine) as session:
+        await set_rls_context(session, user_id=signin.user_id)
+        live_session = (
+            await session.execute(
+                select(AuthSession.id).where(
+                    AuthSession.id == signin.session_id,
+                    AuthSession.user_id == signin.user_id,
+                    AuthSession.revoked_at.is_(None),
+                )
+            )
+        ).scalar_one_or_none()
+        ctx = (
+            await resolve_tenant_context(
+                session, UserContext(signin.user_id, signin.session_id), signin.tenant_id
+            )
+            if live_session
+            else None
+        )
+    if ctx is None or ctx.membership_id != signin.membership_id or ctx.is_child:
+        return RedirectResponse(f"{back}?microsoft=error", status_code=303)
+    try:
+        tokens = await microsoft.exchange_code(settings, code, signin.verifier)
+        account = await microsoft.account_email(tokens["access_token"])
+    except microsoft.MicrosoftError:
+        return RedirectResponse(f"{back}?microsoft=error", status_code=303)
+    async with tenant_transaction(engine, ctx) as session:
+        await integrations.save_microsoft(session, ctx, box, account=account, tokens=tokens)
+    return RedirectResponse(f"{back}?microsoft=connected", status_code=303)

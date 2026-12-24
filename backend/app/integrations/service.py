@@ -162,3 +162,60 @@ async def remove(session: AsyncSession, ctx: TenantContext, connection_id: uuid.
         resource_id=connection_id,
         metadata={"kind": connection.kind},
     )
+
+
+# --- Microsoft ----------------------------------------------------------------------
+
+
+async def microsoft_connection(
+    session: AsyncSession, ctx: TenantContext
+) -> IntegrationConnection | None:
+    """The member's own Microsoft connection (Microsoft accounts are always personal)."""
+    return (
+        await session.execute(
+            select(IntegrationConnection).where(
+                IntegrationConnection.tenant_id == ctx.tenant_id,
+                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.kind == "microsoft",
+                IntegrationConnection.status.in_(("active", "error")),
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def save_microsoft(
+    session: AsyncSession,
+    ctx: TenantContext,
+    box: SecretBox,
+    *,
+    account: str,
+    tokens: dict[str, Any],
+) -> IntegrationConnection:
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    connection = await microsoft_connection(session, ctx)
+    if connection is None:
+        connection = IntegrationConnection(
+            id=uuid.uuid4(),
+            tenant_id=ctx.tenant_id,
+            owner_membership_id=ctx.membership_id,
+            visibility="private",
+            kind="microsoft",
+            display_name="Microsoft",
+            created_by_membership_id=ctx.membership_id,
+        )
+        session.add(connection)
+    connection.config = {"account": account}
+    connection.display_name = f"Microsoft ({account})"[:120]
+    connection.secret_ciphertext = box.seal(ctx.tenant_id, connection.id, tokens)
+    connection.status, connection.last_error = "active", None
+    await session.flush()
+    await record(
+        session,
+        ctx,
+        "integration.connected",
+        resource_type="integration",
+        resource_id=connection.id,
+        metadata={"kind": "microsoft"},
+    )
+    return connection

@@ -20,6 +20,7 @@ Run commands in PowerShell. After installing anything with `winget`, open a **ne
 | [pgvector](#pgvector) | 1.0 | Phase 3 | Yes |
 | [Ollama](#ollama-and-local-models) + models | latest | Phase 3 | For AI answers (Jarvis runs without it) |
 | [Microsoft Entra app registration](#microsoft-365-email-and-calendar) | n/a | Phase 4 | Only for Outlook mail/calendar |
+| [Google search key](#google-web-search) | n/a | Phase 4 | Only for web search |
 | [Google Cloud OAuth client](#google-calendar) | n/a | Phase 4 | Only for Google Calendar |
 | [WhatsApp number (PAYG SIM)](#whatsapp-primary-messaging-channel) | n/a | Phase 4 | Yes, for messaging Jarvis |
 | [Public HTTPS tunnel](#public-https-for-webhooks) | n/a | Phase 4 | Yes, for WhatsApp webhooks |
@@ -241,11 +242,79 @@ search falls back to keyword matching.
 None of these are needed until the matching integration is built. Credentials go in `backend/.env`
 for development and are encrypted at rest when connected per family. They're never committed.
 
+### Encryption key for connections
+
+`INTEGRATION_ENCRYPTION_KEYS` encrypts every stored credential (Outlook tokens, private calendar
+links). `scripts/setup.ps1` generates one. To make one by hand:
+
+```powershell
+cd backend
+uv run python -c "from app.integrations.secrets import generate_key; print(generate_key())"
+```
+
+To rotate, put the new key first and keep the old one after a comma until connections are
+re-saved. Losing every key means people have to reconnect their accounts.
+
+### iPhone (iCloud) calendar
+
+Read-only for now. No setup is needed in `.env`. Each person shares a calendar link:
+
+1. On the iPhone, open **Calendar**, tap **Calendars**, then the **(i)** next to a calendar.
+2. Turn on **Public Calendar** and tap **Share Link**. Copy the `webcal://` link.
+3. In Jarvis, go to **Integrations**, choose **Add calendar link** and paste it. Pick
+   **Just me** or **Whole family** (parents only).
+
+Anyone holding a public link can read that calendar, so Jarvis encrypts it and never shows it again.
+Turning off **Public Calendar** on the phone revokes it. Write access through iCloud CalDAV is
+planned for Phase 4b.
+
+### Google web search
+
+Uses the free Google Programmable Search JSON API (100 queries a day).
+
+1. Create a search engine at <https://programmablesearchengine.google.com>. Under **What to
+   search**, choose **Search the entire web**. Copy the **Search engine ID**.
+2. In the [Google Cloud Console](https://console.cloud.google.com), create a project, enable the
+   **Custom Search API** and create an **API key** under **APIs & Services > Credentials**.
+   Restrict the key to the Custom Search API.
+3. Set `GOOGLE_SEARCH_API_KEY` and `GOOGLE_SEARCH_ENGINE_ID` in `backend/.env` and restart the API.
+
+Leaving them empty turns web search off. Jarvis can still open web pages you link to. Children's
+searches always use SafeSearch.
+
 ### Microsoft 365 email and calendar
 
-Requires an app registration in the [Microsoft Entra admin centre](https://entra.microsoft.com)
-(free with a Microsoft account). It provides `MICROSOFT_CLIENT_ID` and `MICROSOFT_CLIENT_SECRET`.
-The exact redirect URIs and API permissions will be documented in Phase 4.
+Covers Outlook.com, Hotmail, Live and work or school Microsoft 365 accounts. You need a free app
+registration in the [Microsoft Entra admin centre](https://entra.microsoft.com). Sign in with any
+Microsoft account.
+
+1. Go to **Identity > Applications > App registrations > New registration**.
+   - **Name:** `Jarvis (home)`.
+   - **Supported account types:** *Accounts in any organizational directory and personal
+     Microsoft accounts*.
+   - **Redirect URI:** platform **Web**, value
+     `http://localhost:5173/api/v1/integrations/microsoft/callback`.
+2. Register it, then copy the **Application (client) ID** into `MICROSOFT_CLIENT_ID`.
+3. Under **Certificates & secrets > New client secret**, copy the secret **Value** (not the ID)
+   into `MICROSOFT_CLIENT_SECRET`. Diarise its expiry date (maximum 24 months).
+4. Under **API permissions > Add a permission > Microsoft Graph > Delegated permissions**, add:
+   `offline_access`, `openid`, `email`, `User.Read`, `Mail.ReadWrite`, `Mail.Send` and
+   `Calendars.ReadWrite`. No admin consent is needed for personal accounts.
+5. Restart the API. Each adult then goes to **Integrations > Connect Microsoft** and signs in.
+
+`PUBLIC_API_URL` (default `http://localhost:5173`) must match the redirect URI's origin. If you
+serve Jarvis at another address, add that redirect URI to the registration too.
+
+What Jarvis does with it:
+
+- Each person connects their own account. It's always private to them, and children can't
+  connect one.
+- It can search, read and draft email, and add events to the person's calendar, without asking.
+- **Sending an email, or changing or deleting an event, always waits for the person to press
+  Confirm.** A child's request also needs a parent's approval.
+- Tokens are encrypted in the database and refreshed on the server. To disconnect, remove the
+  connection in Jarvis. To revoke access completely, also remove the app at
+  <https://account.live.com/consent/Manage> (personal accounts).
 
 ### Google Calendar
 

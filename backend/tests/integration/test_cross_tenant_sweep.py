@@ -37,6 +37,7 @@ SELF_SCOPED = {
     ("POST", "/api/v1/memories"),
     ("POST", "/api/v1/facts"),
     ("POST", "/api/v1/integrations/ical"),
+    ("GET", "/api/v1/integrations/microsoft/start"),  # returns a sign-in URL for the caller
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -58,6 +59,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/memories"),
     ("GET", "/api/v1/facts"),
     ("GET", "/api/v1/integrations"),
+    ("GET", "/api/v1/integrations/available"),
     ("GET", "/api/v1/calendar/events"),
 }
 # Parameterless writes whose body carries foreign identifiers.

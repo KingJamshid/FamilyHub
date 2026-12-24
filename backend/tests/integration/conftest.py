@@ -109,6 +109,11 @@ def settings(db_urls: tuple[str, str], storage_root: Path) -> Settings:
         storage_root=str(storage_root),
         log_json=True,
         run_background_worker=False,
+        # A dummy Microsoft app; Graph and sign-in are simulated in tests.
+        microsoft_client_id="test-client-id",
+        microsoft_client_secret=SecretStr("test-client-secret"),
+        public_api_url="http://test",
+        public_app_url="http://test",
     )
 
 
