@@ -1,0 +1,4 @@
+# Reviewed false positives. Each entry must name why it is safe.
+# Fake JWT secret used only by the test suite (commit b5dbb6a); since replaced by a
+# per-run random value. Never a real credential.
+b5dbb6ac3ffd2b173747399ed394c558eb5113c8:backend/tests/integration/conftest.py:generic-api-key:31

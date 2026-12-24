@@ -571,6 +571,8 @@ def _install_security() -> None:
     for table, privileges in _GRANTS.items():
         op.execute(f"GRANT {privileges} ON {table} TO {APP_ROLE}")
     op.execute(f"GRANT UPDATE ({_USER_UPDATE_COLUMNS}) ON users TO {APP_ROLE}")
+    # Read-only, so the API's readiness check can confirm the schema is at head.
+    op.execute(f"GRANT SELECT ON alembic_version TO {APP_ROLE}")
 
     # Pre-authentication lookups. Owned by the migration role, which is not subject to
     # the (non-forced) identity-table policies. They return only what sign-in needs.

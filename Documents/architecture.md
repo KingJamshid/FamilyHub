@@ -33,35 +33,58 @@ bypass RLS.
 ## Backend layering
 
 ```
-api/routes      HTTP/WebSocket adapters only: parse, call a service, shape the response
+api/routes      HTTP adapters only: parse, call a service, shape the response
+   │            (dependencies.py: one transaction per request, user, tenant context)
    │
-services        business rules, permission checks (take an immutable TenantContext)
+services        business rules and permission checks; every function takes an
+   │            immutable TenantContext. SQL lives here and goes through the central
+   │            policy clauses in tenancy/policies.py (there is no separate repository
+   │            layer yet; add one when a module's queries grow)
    │
-repositories    all SQL; always tenant- and visibility-filtered
-   │
-database        engine, per-request transaction, RLS context
+database        entities, engine, per-transaction RLS context (database/session.py)
 ```
 
-- There are no module-level engines or sessions. The engine is created in the app lifespan and
-  stored on `app.state`.
+Key modules:
+
+| Module | Responsibility |
+| --- | --- |
+| `auth/` | Passwords (Argon2id), tokens, sign-in/refresh/logout, tenant switch |
+| `tenancy/context.py` | `UserContext` / `TenantContext`, resolved and re-validated per request |
+| `tenancy/catalogue.py` | Permission keys and role templates (seeded by migration) |
+| `tenancy/policies.py` | The single SQL definition of who can read/write a vault |
+| `tenancy/service.py` | Provisioning, members, roles, guardians, escalation rules |
+| `vault/` | Vaults, uploads/downloads, tenant-prefixed object storage |
+| `audit/` | Append-only audit trail; denials recorded out-of-band |
+| `scheduler/jobs.py` | Job envelope; re-validates the initiator before running |
+
+- There are no module-level engines or sessions. The engine and storage are created in the app
+  lifespan and stored on `app.state`.
+- Each request uses one transaction, committed before the response is sent
+  (FastAPI `Depends(scope="function")`).
 - Errors are structured (`{"error": {"code", "message"}}`). Internals are logged, never returned.
   A resource the caller cannot access returns 404, the same as one that does not exist.
+  403 is used only for actions on resources the caller can already see.
 - Logs are JSON via structlog. A `request_id` is bound per request, and secret-looking keys are
   redacted.
 
 ## Tenant isolation design (implemented in Phase 1)
 
-1. Authenticate the access token to get the user, session and active tenant.
+1. Verify the access token (user and session only) and load the session row, which holds the
+   server-side active tenant (see [ADR 0003](adr/0003-authentication-and-sessions.md)).
 2. Per request, open one transaction and `set_config('app.user_id', ..., true)`.
 3. Re-validate the active membership in the database on every request.
-4. `set_config('app.tenant_id', ..., true)`, then build a frozen `TenantContext`.
-5. RLS policies compare `tenant_id` with `current_setting('app.tenant_id', true)`. If no context is
-   set, the comparison is NULL and no rows are returned (fail closed).
-6. Settings are transaction-local, and pooled connections are also reset on return, so context
-   cannot leak between requests.
+4. Set `app.tenant_id` and `app.membership_id`, then build a frozen `TenantContext`.
+5. RLS policies compare `tenant_id` with `app_current_tenant()`. If no context is set, the
+   function returns NULL and no rows match (fail closed). Personal vaults also have
+   user-level policies (owner, explicit guardian, or explicit share).
+6. Settings are transaction-local (`is_local => true`), so PostgreSQL discards them at
+   COMMIT/ROLLBACK. A test reuses a single pooled connection to prove nothing leaks.
 7. Composite foreign keys `(tenant_id, parent_id)` stop a row from referencing another tenant's
    parent row.
 8. Request models forbid unknown fields, and none of them accepts `tenant_id`.
+9. Guard tests fail CI if any table is unclassified, if a tenant table lacks forced RLS or a
+   policy, if the app role gains dangerous privileges, or if any API route isn't covered by
+   the automated cross-tenant sweep.
 
 See [ADR 0002](adr/0002-tenant-isolation.md).
 

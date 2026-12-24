@@ -10,7 +10,20 @@ All project documentation lives in this `Documents/` folder:
 - [architecture.md](architecture.md): how the spec is being implemented
 - [adr/](adr/): architecture decision records
 
-**Status:** Phase 0 (repository, tooling, CI). Phase 1 (identity, tenancy, security) is next.
+**Status:** Phase 1 complete (identity, tenancy and security foundation). Phase 2 (family
+accounts and tasks) is next.
+
+### What works today
+
+- Register, sign in and out, with silent session refresh.
+- Create a family, couple, individual or business. You become its owner.
+- Belong to several, and switch between them from the header.
+- See members and roles. Owners can change members' roles.
+- Personal and shared vaults with file upload/download, through the API
+  (the vault UI arrives later).
+- Every action is audited (`GET /api/v1/audit` for owners).
+
+Inviting other adults and creating children's accounts arrive in Phase 2.
 
 ## Stack
 

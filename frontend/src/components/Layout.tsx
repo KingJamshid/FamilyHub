@@ -1,0 +1,88 @@
+import { useState } from "react";
+import { NavLink, Outlet, useNavigate } from "react-router";
+
+import { useAuth } from "../stores/auth";
+
+const NAV = [
+  { to: "/dashboard", label: "Dashboard" },
+  { to: "/family", label: "Members" },
+  { to: "/settings", label: "Settings" },
+];
+
+function TenantSwitcher() {
+  const { me, activeMembership, selectTenant } = useAuth();
+  const navigate = useNavigate();
+  const [busy, setBusy] = useState(false);
+  if (!me) return null;
+
+  return (
+    <select
+      aria-label="Active family or organisation"
+      className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-sm"
+      value={activeMembership?.membership_id ?? ""}
+      disabled={busy}
+      onChange={(event) => {
+        const value = event.target.value;
+        if (value === "__new") {
+          navigate("/select-tenant");
+          return;
+        }
+        setBusy(true);
+        void selectTenant(value)
+          .then(() => navigate("/dashboard"))
+          .finally(() => setBusy(false));
+      }}
+    >
+      {!activeMembership && <option value="">Select…</option>}
+      {me.memberships.map((m) => (
+        <option key={m.membership_id} value={m.membership_id}>
+          {m.tenant_name}
+        </option>
+      ))}
+      <option value="__new">+ New or other…</option>
+    </select>
+  );
+}
+
+export default function Layout() {
+  const { me, signOut } = useAuth();
+  const navigate = useNavigate();
+
+  return (
+    <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
+      <header className="border-b border-slate-200 bg-white">
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4 px-6 py-3">
+          <span className="text-lg font-semibold text-indigo-700">Jarvis</span>
+          <nav className="flex gap-1">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                className={({ isActive }) =>
+                  `rounded-md px-3 py-1.5 text-sm ${
+                    isActive ? "bg-indigo-50 font-medium text-indigo-700" : "hover:bg-slate-100"
+                  }`
+                }
+              >
+                {item.label}
+              </NavLink>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3">
+            <TenantSwitcher />
+            <span className="hidden text-sm text-slate-500 sm:inline">{me?.user.display_name}</span>
+            <button
+              className="text-sm text-slate-500 hover:text-slate-800"
+              onClick={() => void signOut().then(() => navigate("/login"))}
+            >
+              Sign out
+            </button>
+          </div>
+        </div>
+      </header>
+      <main className="mx-auto max-w-5xl px-6 py-8">
+        <Outlet />
+      </main>
+    </div>
+  );
+}

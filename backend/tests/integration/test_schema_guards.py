@@ -131,6 +131,29 @@ async def test_audit_log_is_append_only_for_app_role(owner_engine: AsyncEngine) 
     }
 
 
+async def test_app_role_can_only_read_migration_version(owner_engine: AsyncEngine) -> None:
+    async with owner_engine.connect() as conn:
+        privileges = {
+            p: (
+                await conn.execute(
+                    text(f"SELECT has_table_privilege('jarvis_app', 'alembic_version', '{p}')")
+                )
+            ).scalar_one()
+            for p in ("SELECT", "INSERT", "UPDATE", "DELETE")
+        }
+    assert privileges == {"SELECT": True, "INSERT": False, "UPDATE": False, "DELETE": False}
+
+
+async def test_readiness_checks_pass_as_app_role(app_engine: AsyncEngine) -> None:
+    from app.diagnostics import CheckStatus, readiness_checks
+
+    results = await readiness_checks(app_engine)
+    assert {r.name: r.status for r in results} == {
+        "PostgreSQL": CheckStatus.OK,
+        "Database migrations": CheckStatus.OK,
+    }
+
+
 async def test_app_role_cannot_change_own_user_status(owner_engine: AsyncEngine) -> None:
     async with owner_engine.connect() as conn:
         can_update_status = (

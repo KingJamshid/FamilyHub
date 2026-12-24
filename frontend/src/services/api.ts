@@ -1,0 +1,98 @@
+// Minimal API client.
+//
+// The access token is held in memory only (never localStorage), so page scripts that
+// survive a reload can't steal it. The refresh token is an httpOnly cookie the browser
+// sends only to /api/v1/auth; on a 401 we refresh once and retry.
+//
+// The frontend makes no access-control decisions. It renders what the server returns.
+
+import type { ApiErrorBody, TokenResponse } from "../types/api";
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+let accessToken: string | null = null;
+let refreshInFlight: Promise<boolean> | null = null;
+let onSessionExpired: (() => void) | null = null;
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+}
+
+export function setSessionExpiredHandler(handler: (() => void) | null): void {
+  onSessionExpired = handler;
+}
+
+async function toApiError(response: Response): Promise<ApiError> {
+  try {
+    const body = (await response.json()) as ApiErrorBody;
+    return new ApiError(response.status, body.error.code, body.error.message);
+  } catch {
+    return new ApiError(response.status, "HTTP_ERROR", `Request failed (${response.status})`);
+  }
+}
+
+/** Exchange the refresh cookie for a new access token. Concurrent callers share one call. */
+export function refreshAccessToken(): Promise<boolean> {
+  refreshInFlight ??= (async () => {
+    try {
+      const response = await fetch("/api/v1/auth/refresh", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      if (!response.ok) {
+        accessToken = null;
+        return false;
+      }
+      const body = (await response.json()) as TokenResponse;
+      accessToken = body.access_token;
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+interface RequestOptions {
+  method?: string;
+  body?: unknown;
+  /** Skip the automatic refresh-and-retry (used by auth endpoints themselves). */
+  noRetry?: boolean;
+}
+
+export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  const send = () => {
+    const headers: Record<string, string> = {};
+    if (accessToken) headers["Authorization"] = `Bearer ${accessToken}`;
+    if (options.body !== undefined) headers["Content-Type"] = "application/json";
+    return fetch(path, {
+      method: options.method ?? "GET",
+      headers,
+      credentials: "same-origin",
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+  };
+
+  let response = await send();
+  if (response.status === 401 && !options.noRetry) {
+    if (await refreshAccessToken()) {
+      response = await send();
+    } else {
+      onSessionExpired?.();
+    }
+  }
+  if (!response.ok) throw await toApiError(response);
+  if (response.status === 204) return undefined as T; // callers type 204s as undefined
+  return (await response.json()) as T;
+}

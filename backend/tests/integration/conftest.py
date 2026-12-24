@@ -7,6 +7,7 @@ truncation and schema introspection.
 """
 
 import asyncio
+import secrets
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -28,7 +29,8 @@ from tests.integration.world import World, build_world
 
 BACKEND_DIR = Path(__file__).resolve().parents[2]
 CATALOGUE_TABLES = {"tenant_types", "permissions", "role_templates", "role_template_permissions"}
-TEST_JWT_SECRET = "integration-test-secret-0123456789abcdef"
+# Random per test run: no secret-looking literal is ever committed.
+TEST_JWT_SECRET = secrets.token_urlsafe(32)
 
 
 class _TestDatabaseConfig(BaseSettings):
