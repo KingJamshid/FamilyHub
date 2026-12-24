@@ -2,7 +2,7 @@
 
 ## Comprehensive Build Specification for Claude Code
 
-**Document version:** 2.0\
+**Document version:** 2.1 (adds Section 70: messaging channels)\
 **Development platform:** Windows-first (Docker Compose for local
 development)\
 **Primary developer:** .NET/Python developer\
@@ -15,6 +15,11 @@ development)\
 one
 
 ------------------------------------------------------------------------
+
+> **Reading note (December 2026):** Sections 67, 68 and 70 take precedence over earlier
+> sections. In particular, **Section 70 makes WhatsApp the primary messaging channel**.
+> Wherever earlier sections say "Telegram", read "the primary messaging channel"; Telegram
+> is now an optional secondary channel.
 
 # 1. Executive Summary
 
@@ -4040,3 +4045,105 @@ rules, approvals, integrations, audit and security.
 The first delivery goal is a secure, useful family Jarvis. The
 architecture must make it possible to offer the same platform to other
 families and businesses without rebuilding the foundations.
+
+------------------------------------------------------------------------
+
+# 70. Messaging Channels --- Decision of December 2026
+
+This section takes precedence over every earlier mention of Telegram (including
+Sections 3, 11, 20, 36, 48, 50, the Telegram parts of Section 66, and 68.14).
+
+## 70.1 Decision
+
+-   **WhatsApp is the primary messaging channel** for talking to Jarvis.
+-   Jarvis will have its own WhatsApp number, from a dedicated pay-as-you-go SIM.
+-   **Telegram becomes an optional secondary channel.** It is not required for the MVP.
+-   The web app remains a first-class interface.
+
+## 70.2 Deferred decision: how Jarvis connects to WhatsApp
+
+Whether Jarvis uses the official WhatsApp Business Platform (Cloud API) or another
+connection method is **deliberately deferred to when the channel is implemented**. That
+choice will be recorded in its own ADR, after reviewing at that time:
+
+-   terms of service and the risk of the number being banned;
+-   costs (see 70.4);
+-   what proactive messaging, group chats and calls are possible;
+-   reliability and maintenance.
+
+The design in this section must work for either option.
+
+## 70.3 Channel-agnostic design (required)
+
+-   All channels (WhatsApp, web, voice, optional Telegram, future channels) plug into
+    one **conversation service** through a common `MessagingChannel` interface.
+    PostgreSQL remains the system of record; channels are transport only (the storage
+    rules in Sections 8 and 66 are unchanged).
+-   Each channel adapter declares its **capabilities**. For example:
+    -   can receive text, voice, images, documents;
+    -   can reply within a conversation;
+    -   **can send proactive (Jarvis-initiated) messages at no cost**, and under what
+        conditions (such as only within a time window after the user's last message);
+    -   supports group chats;
+    -   supports calls.
+-   The notification/delivery layer chooses a channel per message from these
+    capabilities, the user's preferences and tenant policy. It must never assume a
+    particular channel.
+-   Inbound messages are verified (webhook signature or equivalent) before processing,
+    and all inbound content is untrusted (Section 43).
+
+## 70.4 No paid messages
+
+-   **Jarvis must not incur per-message charges.** A platform setting
+    `allow_paid_messages` defaults to `false`. While it is false, the code refuses to send
+    any message the channel would charge for. This is a hard technical block, not a
+    guideline.
+-   If a proactive message (reminder, briefing, notification) cannot be sent for free on
+    the user's preferred channel, it falls back to a **free delivery channel**:
+    1.  the primary channel, if free delivery is currently possible;
+    2.  web push notifications from the Jarvis web app (installable to the phone home
+        screen);
+    3.  email;
+    4.  the optional Telegram channel, if the user has connected it.
+-   Every send records channel, outcome and cost (expected to be zero) in the usage
+    records (Section 68.13).
+
+## 70.5 Identity and tenant mapping
+
+-   A WhatsApp phone number is linked to a Jarvis user only after verification. For
+    example, the user requests a link in the web app and confirms with a one-time code
+    sent over WhatsApp.
+-   An unlinked number receives no tenant data.
+-   One Jarvis number serves all tenants. The authenticated user's server-side active
+    tenant and membership determine context exactly as for the web app (Section 68.8).
+    A user in several tenants switches tenant explicitly. The tenant is never inferred
+    from message content or chosen by the LLM.
+-   A private chat operates in the user's personal scope. Group chats, if the chosen
+    connection supports them, must not grant blanket family access (Section 66 rules
+    still apply).
+-   Children may only link a WhatsApp number if tenant/guardian policy allows it and
+    the platform's age requirements are met.
+
+## 70.6 Voice and calls
+
+-   Inbound voice notes follow the voice pipeline (faster-whisper, then the agent, then
+    a text or Piper TTS reply) and are persisted like any other message.
+-   Calling Jarvis, or Jarvis calling a user (over WhatsApp or ordinary phone calls on
+    the SIM), is a **later investigation**. It remains outside the MVP, consistent with
+    Section 68.14.
+
+## 70.7 Permissions
+
+The channel-specific `telegram.read` / `telegram.send` permissions will be replaced by
+channel-neutral `messaging.read` / `messaging.send` (with a migration) when the
+messaging channel is implemented.
+
+## 70.8 Phase placement
+
+The messaging work stays in **Phase 4** (Section 68.14), replacing "Telegram interface
+and identity mapping" with:
+
+-   the `MessagingChannel` abstraction and the capability model;
+-   the WhatsApp adapter and number linking;
+-   the free-delivery fallback (web push, email) and the paid-message block;
+-   the optional Telegram adapter.

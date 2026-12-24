@@ -99,4 +99,5 @@ See [ADR 0002](adr/0002-tenant-isolation.md).
 | §4/§39 Docker Compose | Native Windows services instead (developer decision; see [ADR 0001](adr/0001-native-windows-development.md)) |
 | §30 DPAPI vs §68.7 central secrets | `KeyProvider` abstraction: env var in dev, KMS/secret manager in production (Phase 4) |
 | "Jev" fast model | Generic configurable "fast model" slot in the router |
+| Telegram as primary channel (§20, §66) | WhatsApp is primary, Telegram optional; channel-agnostic design with a hard no-paid-messages rule (BUILD_SPEC §70, [ADR 0004](adr/0004-whatsapp-primary-messaging-channel.md)) |
 | §63/§64 Copilot instructions | Superseded by §68.17/§68.18 |

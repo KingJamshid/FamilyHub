@@ -10,6 +10,8 @@ All project documentation lives in this `Documents/` folder:
 - [architecture.md](architecture.md): how the spec is being implemented
 - [adr/](adr/): architecture decision records
 
+Messaging: **WhatsApp is the primary channel** (BUILD_SPEC §70), with Telegram optional.
+
 **Status:** Phase 1 complete (identity, tenancy and security foundation). Phase 2 (family
 accounts and tasks) is next.
 

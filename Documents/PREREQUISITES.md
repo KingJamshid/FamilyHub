@@ -21,7 +21,9 @@ Run commands in PowerShell. After installing anything with `winget`, open a **ne
 | [Ollama](#ollama) + a local model | latest | Phase 3 | Yes, from Phase 3 |
 | [Microsoft Entra app registration](#microsoft-365-email-and-calendar) | n/a | Phase 4 | Only for Outlook mail/calendar |
 | [Google Cloud OAuth client](#google-calendar) | n/a | Phase 4 | Only for Google Calendar |
-| [Telegram bot](#telegram) | n/a | Phase 4 | Only for Telegram |
+| [WhatsApp number (PAYG SIM)](#whatsapp-primary-messaging-channel) | n/a | Phase 4 | Yes, for messaging Jarvis |
+| [Public HTTPS tunnel](#public-https-for-webhooks) | n/a | Phase 4 | Yes, for WhatsApp webhooks |
+| [Telegram bot](#telegram-optional) | n/a | Phase 4 | Optional secondary channel |
 | [FFmpeg](#voice-ffmpeg-faster-whisper-piper) | latest | Phase 5 | Only for voice |
 | [Home Assistant](#home-assistant) | n/a | Phase 5 | Only for home control |
 
@@ -221,11 +223,41 @@ The exact redirect URIs and API permissions will be documented in Phase 4.
 Requires an OAuth client in the [Google Cloud Console](https://console.cloud.google.com) (free).
 Details will be documented in Phase 4.
 
-### Telegram
+### WhatsApp (primary messaging channel)
 
-Create a bot with [@BotFather](https://t.me/BotFather) in Telegram (free). It gives you
-`TELEGRAM_BOT_TOKEN`. Receiving messages through a webhook needs a public HTTPS URL. A tunnel can
-provide one in development; details will be documented in Phase 4.
+WhatsApp is Jarvis's main messaging channel (BUILD_SPEC §70,
+[ADR 0004](adr/0004-whatsapp-primary-messaging-channel.md)).
+
+- **A dedicated pay-as-you-go SIM.** Its number becomes Jarvis's WhatsApp number. Don't
+  use your personal number: once a number is connected to Jarvis it generally can't be used
+  in the normal WhatsApp app at the same time.
+- **Keep the SIM active.** UK networks can disconnect and recycle pay-as-you-go numbers
+  that go unused for several months. Top it up and use it occasionally, and note the
+  network's inactivity rules. Losing the number means losing Jarvis's WhatsApp identity.
+- **Keep the SIM somewhere you can receive a text.** Connecting (and later re-verifying)
+  the number uses an SMS or voice code.
+- **How Jarvis connects** (the official WhatsApp Business Platform, which needs a free Meta
+  Business account, or another method) will be decided and documented when Phase 4
+  starts.
+- **No paid messages.** Jarvis is built to refuse any message WhatsApp would charge for.
+  Reminders that can't go out free on WhatsApp arrive as web push notifications or email.
+
+### Public HTTPS for webhooks
+
+WhatsApp delivers incoming messages to a public HTTPS address. In development, a free
+tunnel such as Cloudflare Tunnel (`winget install Cloudflare.cloudflared`) exposes only
+the webhook endpoint without opening your router. Details will be documented in Phase 4.
+
+### Web push and email (free reminder delivery)
+
+Proactive reminders use web push from the Jarvis web app, installed to your phone's home
+screen. Generating its keys needs no accounts. Email delivery needs an SMTP account;
+a free tier is enough. Details will be documented in Phase 4.
+
+### Telegram (optional)
+
+Telegram is an optional secondary channel, useful for example for family group chats.
+Create a bot with [@BotFather](https://t.me/BotFather) (free) to get `TELEGRAM_BOT_TOKEN`.
 
 ---
 
@@ -233,7 +265,7 @@ provide one in development; details will be documented in Phase 4.
 
 ### Voice: FFmpeg, faster-whisper, Piper
 
-- **FFmpeg** converts audio formats, including Telegram voice notes:
+- **FFmpeg** converts audio formats, including WhatsApp voice notes:
   `winget install Gyan.FFmpeg`, then check with `ffmpeg -version`.
 - **faster-whisper** (speech-to-text) and **Piper** (text-to-speech) install as Python
   dependencies or downloaded voice models. Details will be documented in Phase 5.
