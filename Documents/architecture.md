@@ -1,6 +1,6 @@
 # Jarvis architecture
 
-This document records how [BUILD_SPEC.md](../BUILD_SPEC.md) is being implemented. Where the
+This document records how [BUILD_SPEC.md](BUILD_SPEC.md) is being implemented. Where the
 spec contradicts itself, the resolutions are listed at the end. Sections 67 and 68 of the spec take
 precedence over earlier sections.
 
