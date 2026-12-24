@@ -14,6 +14,7 @@ from app.api.routes import (
     chat,
     confirmations,
     health,
+    integrations,
     onboarding,
     roles,
     tasks,
@@ -87,7 +88,17 @@ def create_app(
     app.add_middleware(RequestIdMiddleware)
 
     app.include_router(health.router)
-    for module in (auth, onboarding, tenants, roles, tasks, vaults, chat, confirmations):
+    for module in (
+        auth,
+        onboarding,
+        tenants,
+        roles,
+        tasks,
+        vaults,
+        chat,
+        confirmations,
+        integrations,
+    ):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     app.include_router(websocket.router)
     return app

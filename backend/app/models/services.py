@@ -18,9 +18,10 @@ class AIServices:
 
 
 def default_tools() -> ToolRegistry:
-    from app.tools.web import WEB_FETCH, WEB_SEARCH  # local: tools import model types
+    from app.tools.calendar import CALENDAR_LIST  # local: tools import model types
+    from app.tools.web import WEB_FETCH, WEB_SEARCH
 
-    return ToolRegistry([WEB_SEARCH, WEB_FETCH])
+    return ToolRegistry([WEB_SEARCH, WEB_FETCH, CALENDAR_LIST])
 
 
 def build_ai_services(settings: Settings) -> AIServices:

@@ -81,6 +81,7 @@ class World:
     fact_id: uuid.UUID | None = None
     conversation_id: uuid.UUID | None = None
     confirmation_id: uuid.UUID | None = None
+    connection_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -101,6 +102,7 @@ class World:
             self.fact_id,
             self.conversation_id,
             self.confirmation_id,
+            self.connection_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -428,6 +430,17 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         approval_id = await _request_approval(engine, dan)
         memories, fact_id, conversation_id = await _build_knowledge(client, alice, dan)
         confirmation_id = await _pending_confirmation(engine, alice, conversation_id)
+        calendar = await _post(
+            client,
+            alice,
+            "/api/v1/integrations/ical",
+            {
+                "name": "Smith school",
+                "url": "https://school.example.com/smith.ics",
+                "scope": "family",
+            },
+        )
+        connection_id = uuid.UUID(calendar["id"])
 
         # Family B and Business C
         await create_tenant(client, frank, "Jones Family", "family")
@@ -481,4 +494,5 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         fact_id=fact_id,
         conversation_id=conversation_id,
         confirmation_id=confirmation_id,
+        connection_id=connection_id,
     )

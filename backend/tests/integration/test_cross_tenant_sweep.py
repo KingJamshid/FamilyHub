@@ -36,6 +36,7 @@ SELF_SCOPED = {
     # Create knowledge in the caller's own tenant; carry no foreign identifiers.
     ("POST", "/api/v1/memories"),
     ("POST", "/api/v1/facts"),
+    ("POST", "/api/v1/integrations/ical"),
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -56,6 +57,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/conversations"),
     ("GET", "/api/v1/memories"),
     ("GET", "/api/v1/facts"),
+    ("GET", "/api/v1/integrations"),
+    ("GET", "/api/v1/calendar/events"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -92,6 +95,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.conversation_id is not None
     assert world.fact_id is not None
     assert world.confirmation_id is not None
+    assert world.connection_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -108,6 +112,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "memory_id": world.memories["family"],
         "fact_id": world.fact_id,
         "confirmation_id": world.confirmation_id,
+        "connection_id": world.connection_id,
     }
 
 
@@ -244,6 +249,7 @@ def _leaks(body: str, world: World) -> set[str]:
         "18-25 July",
         "dinosaurs",
         "Nissan Leaf",
+        "Smith school",
     }
     return {n for n in needles if n in body}
 

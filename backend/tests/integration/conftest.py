@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from alembic import command
 from app.config.settings import AppEnv, Settings
 from app.database.base import Base
+from app.integrations.secrets import SecretBox, generate_key
 from app.main import create_app
 from app.models.base import ChatMessage
 from app.models.fake import FakeEmbedder, FakeLLM
@@ -132,7 +133,8 @@ def fake_ai(fake_llm: FakeLLM) -> AIServices:
         embedder=FakeEmbedder(768),
         embedding_model="fake-embed",
     )
-    return AIServices(router=router)
+    # Tools are swapped in per test; credentials get a real (per-run) encryption key.
+    return AIServices(router=router, secrets=SecretBox([generate_key()]))
 
 
 @pytest.fixture(scope="session")

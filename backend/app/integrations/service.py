@@ -1,0 +1,164 @@
+"""Managing integration connections (BUILD_SPEC §21-22, §35, §68.4).
+
+* Members connect their own accounts and feeds ("personal" scope, private to them).
+* Family-wide connections (e.g. the school calendar) need `admin.integrations`.
+* Children can't connect integrations (§68.4) but can read family-wide calendars.
+* Credentials are sealed with the tenant- and connection-bound SecretBox and are never
+  returned by the API.
+"""
+
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+from urllib.parse import urlsplit
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.errors import AppError, NotFoundError, PermissionDeniedError
+from app.audit.service import record
+from app.database.entities import IntegrationConnection
+from app.integrations import ical
+from app.integrations.secrets import SecretBox, SecretMismatchError
+from app.tenancy.catalogue import P
+from app.tenancy.context import TenantContext
+from app.tenancy.permissions import require
+
+
+class InvalidIntegrationError(AppError):
+    code = "INVALID_REQUEST"
+
+
+@dataclass(frozen=True, slots=True)
+class ConnectionView:
+    connection: IntegrationConnection
+    can_manage: bool
+
+
+def _scope(ctx: TenantContext, scope: str) -> tuple[uuid.UUID | None, str]:
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    if scope == "family":
+        require(ctx, P.ADMIN_INTEGRATIONS)
+        return None, "family_shared"
+    if scope == "personal":
+        return ctx.membership_id, "private"
+    raise InvalidIntegrationError("Scope must be 'personal' or 'family'.")
+
+
+def _can_manage(ctx: TenantContext, c: IntegrationConnection) -> bool:
+    if c.visibility == "family_shared":
+        return ctx.has(P.ADMIN_INTEGRATIONS)
+    return c.owner_membership_id == ctx.membership_id
+
+
+def visible_clause(ctx: TenantContext) -> Any:
+    return (IntegrationConnection.tenant_id == ctx.tenant_id) & or_(
+        IntegrationConnection.owner_membership_id == ctx.membership_id,
+        IntegrationConnection.visibility == "family_shared",
+    )
+
+
+async def list_connections(session: AsyncSession, ctx: TenantContext) -> list[ConnectionView]:
+    rows = (
+        await session.execute(
+            select(IntegrationConnection)
+            .where(visible_clause(ctx), IntegrationConnection.status != "revoked")
+            .order_by(IntegrationConnection.kind, IntegrationConnection.display_name)
+        )
+    ).scalars()
+    return [ConnectionView(c, _can_manage(ctx, c)) for c in rows]
+
+
+async def active_connections(
+    session: AsyncSession, ctx: TenantContext, kind: str
+) -> list[IntegrationConnection]:
+    return list(
+        (
+            await session.execute(
+                select(IntegrationConnection).where(
+                    visible_clause(ctx),
+                    IntegrationConnection.kind == kind,
+                    IntegrationConnection.status.in_(("active", "error")),
+                )
+            )
+        ).scalars()
+    )
+
+
+def open_secret(box: SecretBox, connection: IntegrationConnection) -> dict[str, Any] | None:
+    if connection.secret_ciphertext is None:
+        return None
+    try:
+        return box.open(connection.tenant_id, connection.id, connection.secret_ciphertext)
+    except SecretMismatchError:
+        return None
+
+
+async def add_ical(
+    session: AsyncSession,
+    ctx: TenantContext,
+    box: SecretBox,
+    *,
+    name: str,
+    url: str,
+    scope: str,
+) -> IntegrationConnection:
+    require(ctx, P.CALENDAR_READ)
+    owner, visibility = _scope(ctx, scope)
+    try:
+        normalised = ical.normalise_feed_url(url)
+    except ical.FeedError as exc:
+        raise InvalidIntegrationError(str(exc)) from exc
+    connection_id = uuid.uuid4()
+    connection = IntegrationConnection(
+        id=connection_id,
+        tenant_id=ctx.tenant_id,
+        owner_membership_id=owner,
+        visibility=visibility,
+        kind="ical",
+        display_name=name.strip()[:120] or "Calendar",
+        # Only the host is kept in clear, for display; the full link is a secret.
+        config={"host": urlsplit(normalised).hostname},
+        secret_ciphertext=box.seal(ctx.tenant_id, connection_id, {"url": normalised}),
+        created_by_membership_id=ctx.membership_id,
+    )
+    session.add(connection)
+    await session.flush()
+    await record(
+        session,
+        ctx,
+        "integration.connected",
+        resource_type="integration",
+        resource_id=connection_id,
+        metadata={"kind": "ical", "scope": scope},
+    )
+    return connection
+
+
+async def remove(session: AsyncSession, ctx: TenantContext, connection_id: uuid.UUID) -> None:
+    connection = (
+        await session.execute(
+            select(IntegrationConnection).where(
+                IntegrationConnection.id == connection_id, visible_clause(ctx)
+            )
+        )
+    ).scalar_one_or_none()
+    if connection is None:
+        raise NotFoundError
+    if not _can_manage(ctx, connection):
+        raise PermissionDeniedError
+    # Revoke: drop the credential immediately, keep the row for the audit trail.
+    connection.status = "revoked"
+    connection.secret_ciphertext = None
+    connection.updated_at = datetime.now(UTC)
+    ical.forget(ctx.tenant_id, connection.id)
+    await record(
+        session,
+        ctx,
+        "integration.revoked",
+        resource_type="integration",
+        resource_id=connection_id,
+        metadata={"kind": connection.kind},
+    )
