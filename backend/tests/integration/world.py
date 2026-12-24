@@ -14,6 +14,7 @@ content names its owner, so tests can prove exactly which bytes are reachable.
 
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
 import httpx
 from fastapi import FastAPI
@@ -71,6 +72,10 @@ class World:
     guardian_links: list[uuid.UUID] = field(default_factory=list[uuid.UUID])
     pending_invitation_id: uuid.UUID | None = None
     dan_device_session_id: uuid.UUID | None = None
+    # Tasks: list ids by label, task ids by title, and one pending approval.
+    lists: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
+    tasks: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
+    approval_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -87,6 +92,9 @@ class World:
             *self.guardian_links,
             self.pending_invitation_id,
             self.dan_device_session_id,
+            self.approval_id,
+            *self.lists.values(),
+            *self.tasks.values(),
         }
         for actor in (self.alice, self.dan, self.eve):
             ids |= {actor.user_id, actor.membership_id}
@@ -198,6 +206,92 @@ async def _roles(client: httpx.AsyncClient, actor: Actor) -> dict[str, uuid.UUID
     return {r["key"]: uuid.UUID(r["id"]) for r in response.json()}
 
 
+async def _post(client: httpx.AsyncClient, actor: Actor, path: str, body: object) -> dict[str, Any]:
+    response = await client.post(path, json=body, headers=actor.headers)
+    assert response.status_code in (200, 201, 204), response.text
+    return response.json() if response.content else {}
+
+
+async def _lists_by_owner(client: httpx.AsyncClient, actor: Actor) -> dict[str, uuid.UUID]:
+    """Visible lists keyed by owner membership id ("family" for the shared list)."""
+    response = await client.get("/api/v1/task-lists", headers=actor.headers)
+    keyed: dict[str, uuid.UUID] = {}
+    for lst in response.json():
+        key = "family" if lst["visibility"] == "family_shared" else str(lst["owner_membership_id"])
+        keyed[key] = uuid.UUID(lst["id"])
+    return keyed
+
+
+async def _build_tasks(
+    client: httpx.AsyncClient, alice: Actor, bob: Actor, dan: Actor, eve: Actor
+) -> tuple[dict[str, uuid.UUID], dict[str, uuid.UUID]]:
+    """Family A tasks.
+
+    Family jobs (family_shared): "Take the bins out" (assigned to bob)
+    alice's private list:        "Buy bob a present"
+    bob's private list:          "Bob private errand"
+    dan's list:                  "Tidy bedroom" (alice-assigned, needs review),
+                                 "Dan secret plan" (dan's own)
+    eve's list:                  "Eve homework" (alice-assigned)
+    """
+    for actor in (alice, bob):
+        await _post(client, actor, "/api/v1/task-lists/defaults", {})
+    tasks: dict[str, uuid.UUID] = {}
+    # Assigning to a child without a list puts the task in the child's own list.
+    for child, title in ((dan, "Tidy bedroom"), (eve, "Eve homework")):
+        created = await _post(
+            client,
+            alice,
+            "/api/v1/tasks",
+            {"title": title, "assignee_membership_id": str(child.membership_id)},
+        )
+        tasks[title] = uuid.UUID(created["id"])
+    for actor in (dan, eve):
+        await _post(client, actor, "/api/v1/task-lists/defaults", {})
+
+    alice_lists = await _lists_by_owner(client, alice)
+    bob_lists = await _lists_by_owner(client, bob)
+    lists = {
+        "family": alice_lists["family"],
+        "alice": alice_lists[str(alice.membership_id)],
+        "bob": bob_lists[str(bob.membership_id)],
+        "dan": alice_lists[str(dan.membership_id)],
+        "eve": alice_lists[str(eve.membership_id)],
+    }
+    for actor, list_key, title, extra in (
+        (alice, "family", "Take the bins out", {"assignee_membership_id": str(bob.membership_id)}),
+        (alice, "alice", "Buy bob a present", {}),
+        (bob, "bob", "Bob private errand", {}),
+        (dan, "dan", "Dan secret plan", {}),
+    ):
+        created = await _post(
+            client,
+            actor,
+            "/api/v1/tasks",
+            {"list_id": str(lists[list_key]), "title": title, **extra},
+        )
+        tasks[title] = uuid.UUID(created["id"])
+    return lists, tasks
+
+
+async def _request_approval(engine: AsyncEngine, child: Actor) -> uuid.UUID:
+    from app.approvals import service as approvals
+
+    async with transaction(engine) as session:
+        ctx = await resolve_tenant_context(
+            session, UserContext(child.user_id, child.session_id), child.tenant_id
+        )
+        assert ctx is not None
+        approval = await approvals.request_approval(
+            session,
+            ctx,
+            action_type="email.send",
+            payload={"to": "teacher@example.com", "subject": "Homework"},
+            summary="Send an email to teacher@example.com",
+        )
+        return approval.id
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -256,6 +350,9 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
             settings, paired.json()["access_token"]
         ).session_id
 
+        lists, tasks = await _build_tasks(client, alice, bob, dan, eve)
+        approval_id = await _request_approval(engine, dan)
+
         # Family B and Business C
         await create_tenant(client, frank, "Jones Family", "family")
         await create_tenant(client, bob_c, "Acme Ltd", "business")
@@ -301,4 +398,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         guardian_links=links,
         pending_invitation_id=pending_invitation_id,
         dan_device_session_id=dan_device_session_id,
+        lists=lists,
+        tasks=tasks,
+        approval_id=approval_id,
     )

@@ -29,6 +29,12 @@ FORCED_RLS = {
     "audit_events",
     "jobs",
     "invitations",
+    "task_lists",
+    "task_list_members",
+    "tasks",
+    "task_events",
+    "reminders",
+    "approvals",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {"users", "user_credentials", "auth_sessions", "refresh_tokens"}

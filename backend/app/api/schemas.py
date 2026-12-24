@@ -280,3 +280,138 @@ class DeviceOut(ResponseModel):
     device_name: str
     created_at: datetime
     last_seen_at: datetime
+
+
+# --- My membership ------------------------------------------------------------------
+
+
+class MyMembershipOut(BaseModel):
+    """The caller's own role in the active tenant (for tailoring the UI only)."""
+
+    membership_id: uuid.UUID
+    tenant_id: uuid.UUID
+    tenant_type: str
+    role_key: str
+    is_owner: bool
+    is_child: bool
+    permissions: list[str]
+    guardian_of: list[uuid.UUID]
+
+
+# --- Tasks --------------------------------------------------------------------------
+
+
+class CreateTaskListRequest(RequestModel):
+    name: str = Field(min_length=1, max_length=120)
+    category: str = Field(pattern=r"^(personal|family|shared|team|project)$")
+    for_child_membership_id: uuid.UUID | None = None
+    member_ids: list[uuid.UUID] = Field(default_factory=list[uuid.UUID], max_length=50)
+    color: str | None = Field(default=None, max_length=20)
+    icon: str | None = Field(default=None, max_length=40)
+
+
+class TaskListOut(BaseModel):
+    id: uuid.UUID
+    name: str
+    category: str
+    visibility: str
+    owner_membership_id: uuid.UUID | None
+    owner_name: str | None
+    can_write: bool
+    color: str | None
+    icon: str | None
+
+
+class CreateTaskRequest(RequestModel):
+    list_id: uuid.UUID | None = None
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=5000)
+    assignee_membership_id: uuid.UUID | None = None
+    priority: str = Field(default="normal", pattern=r"^(low|normal|high|urgent)$")
+    due_at: datetime | None = None
+    starts_at: datetime | None = None
+    recurrence_rule: str | None = Field(default=None, max_length=200)
+    requires_review: bool | None = None
+    parent_task_id: uuid.UUID | None = None
+    remind_minutes_before: int | None = Field(default=None, ge=0, le=60 * 24 * 14)
+
+
+class UpdateTaskRequest(RequestModel):
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+    assignee_membership_id: uuid.UUID | None = None
+    priority: str | None = Field(default=None, pattern=r"^(low|normal|high|urgent)$")
+    due_at: datetime | None = None
+    starts_at: datetime | None = None
+    recurrence_rule: str | None = Field(default=None, max_length=200)
+    requires_review: bool | None = None
+
+
+class TaskStatusRequest(RequestModel):
+    status: str = Field(
+        pattern=r"^(inbox|not_started|in_progress|waiting|completed|cancelled|archived)$"
+    )
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class TaskReviewRequest(RequestModel):
+    approve: bool
+    note: str | None = Field(default=None, max_length=2000)
+
+
+class TaskNoteRequest(RequestModel):
+    note: str = Field(min_length=1, max_length=2000)
+
+
+class TaskOut(BaseModel):
+    id: uuid.UUID
+    task_list_id: uuid.UUID
+    list_name: str
+    title: str
+    description: str
+    status: str
+    priority: str
+    created_by_membership_id: uuid.UUID
+    assignee_membership_id: uuid.UUID | None
+    assignee_name: str | None
+    due_at: datetime | None
+    starts_at: datetime | None
+    completed_at: datetime | None
+    recurrence_rule: str | None
+    requires_review: bool
+    reviewed_at: datetime | None
+    source: str
+    parent_task_id: uuid.UUID | None
+    can_edit: bool
+    can_change_status: bool
+    can_review: bool
+
+
+class TaskEventOut(BaseModel):
+    id: uuid.UUID
+    event_type: str
+    from_status: str | None
+    to_status: str | None
+    note: str | None
+    membership_id: uuid.UUID
+    member_name: str
+    created_at: datetime
+
+
+# --- Approvals ----------------------------------------------------------------------
+
+
+class ApprovalOut(ResponseModel):
+    id: uuid.UUID
+    requested_by_membership_id: uuid.UUID
+    action_type: str
+    summary: str
+    status: str
+    decided_by_membership_id: uuid.UUID | None
+    decided_at: datetime | None
+    expires_at: datetime
+    created_at: datetime
+
+
+class ApprovalDecisionRequest(RequestModel):
+    approve: bool

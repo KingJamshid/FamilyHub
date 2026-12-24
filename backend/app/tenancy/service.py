@@ -15,6 +15,7 @@ import re
 import secrets
 import uuid
 from dataclasses import dataclass
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import delete, func, insert, select
 from sqlalchemy.exc import IntegrityError
@@ -82,6 +83,15 @@ class RoleRow:
     permissions: frozenset[str]
 
 
+def _validate_timezone(name: str | None) -> None:
+    if name is None:
+        return
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise InvalidRequestError("Unknown time zone.") from exc
+
+
 def _slugify(name: str) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:60] or "tenant"
     return f"{base}-{secrets.token_hex(3)}"
@@ -101,6 +111,7 @@ async def provision_tenant(
 ) -> tuple[Tenant, TenantMembership]:
     if tenant_type not in TENANT_TYPES:
         raise InvalidRequestError("Unknown tenant type.")
+    _validate_timezone(timezone)
 
     tenant_id = uuid.uuid4()
     # The new tenant's ID is generated here and becomes the RLS context, so even
@@ -553,6 +564,7 @@ async def update_current_tenant(
 ) -> Tenant:
     require(ctx, P.TENANT_MANAGE)
     allowed = {"name", "timezone", "locale", "currency", "assistant_name"}
+    _validate_timezone(changes.get("timezone"))
     tenant = await get_current_tenant(session, ctx)
     for field_name, value in changes.items():
         if field_name in allowed:

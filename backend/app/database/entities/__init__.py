@@ -9,6 +9,14 @@ from app.database.entities.identity import (
 )
 from app.database.entities.onboarding import AccessCode, Invitation
 from app.database.entities.operations import AuditEvent, Job, JobQueueEntry
+from app.database.entities.tasks import (
+    Approval,
+    Reminder,
+    Task,
+    TaskEvent,
+    TaskList,
+    TaskListMember,
+)
 from app.database.entities.tenancy import (
     GuardianRelationship,
     Permission,
@@ -24,6 +32,7 @@ from app.database.entities.vaults import StoredObject, Vault, VaultMember
 
 __all__ = [
     "AccessCode",
+    "Approval",
     "AuditEvent",
     "AuthSession",
     "GuardianRelationship",
@@ -33,11 +42,16 @@ __all__ = [
     "LoginAttempt",
     "Permission",
     "RefreshToken",
+    "Reminder",
     "Role",
     "RolePermission",
     "RoleTemplate",
     "RoleTemplatePermission",
     "StoredObject",
+    "Task",
+    "TaskEvent",
+    "TaskList",
+    "TaskListMember",
     "Tenant",
     "TenantMembership",
     "TenantType",

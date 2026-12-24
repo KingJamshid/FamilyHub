@@ -20,6 +20,8 @@ class AppError(Exception):
     status_code: int = status.HTTP_400_BAD_REQUEST
     code: str = "BAD_REQUEST"
     message: str = "The request could not be processed."
+    # Optional, safe-to-share structured details (never internals).
+    details: Any = None
 
     def __init__(self, message: str | None = None) -> None:
         super().__init__(message or self.message)
@@ -75,7 +77,9 @@ _HTTP_CODES = {
 async def _app_error_handler(_request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, AppError):
         raise exc
-    return JSONResponse(status_code=exc.status_code, content=error_body(exc.code, exc.message))
+    return JSONResponse(
+        status_code=exc.status_code, content=error_body(exc.code, exc.message, exc.details)
+    )
 
 
 async def _http_error_handler(_request: Request, exc: Exception) -> JSONResponse:
