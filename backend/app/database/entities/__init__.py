@@ -7,6 +7,14 @@ from app.database.entities.identity import (
     User,
     UserCredential,
 )
+from app.database.entities.knowledge import (
+    Conversation,
+    ConversationMessage,
+    DocumentChunk,
+    Fact,
+    Memory,
+    UsageRecord,
+)
 from app.database.entities.onboarding import AccessCode, Invitation
 from app.database.entities.operations import AuditEvent, Job, JobQueueEntry
 from app.database.entities.tasks import (
@@ -35,11 +43,16 @@ __all__ = [
     "Approval",
     "AuditEvent",
     "AuthSession",
+    "Conversation",
+    "ConversationMessage",
+    "DocumentChunk",
+    "Fact",
     "GuardianRelationship",
     "Invitation",
     "Job",
     "JobQueueEntry",
     "LoginAttempt",
+    "Memory",
     "Permission",
     "RefreshToken",
     "Reminder",
@@ -55,6 +68,7 @@ __all__ = [
     "Tenant",
     "TenantMembership",
     "TenantType",
+    "UsageRecord",
     "User",
     "UserCredential",
     "Vault",

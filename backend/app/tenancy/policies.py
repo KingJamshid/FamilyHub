@@ -8,9 +8,17 @@ PostgreSQL RLS independently enforces tenant isolation and personal-vault privac
 defence in depth; this layer adds permission-aware rules on top.
 """
 
-from sqlalchemy import ColumnElement, and_, exists, false, or_, select
+from sqlalchemy import ColumnElement, and_, exists, false, func, or_, select
 
-from app.database.entities import Task, TaskList, TaskListMember, Vault, VaultMember
+from app.database.entities import (
+    Fact,
+    Memory,
+    Task,
+    TaskList,
+    TaskListMember,
+    Vault,
+    VaultMember,
+)
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
 
@@ -140,3 +148,32 @@ def task_read_clause(ctx: TenantContext) -> ColumnElement[bool]:
     if ctx.guardian_of:
         rules.append(Task.assignee_membership_id.in_(ctx.guardian_of))
     return and_(Task.tenant_id == ctx.tenant_id, or_(*rules))
+
+
+# --- Memories and facts -------------------------------------------------------------
+
+
+def _knowledge_read(ctx: TenantContext, model: type[Memory] | type[Fact]) -> ColumnElement[bool]:
+    rules: list[ColumnElement[bool]] = []
+    if ctx.has(P.MEMORY_PERSONAL_READ):
+        rules.append(model.owner_membership_id == ctx.membership_id)
+    if ctx.has(P.MEMORY_FAMILY_READ):
+        rules.append(model.visibility == "family_shared")
+    if ctx.guardian_of:
+        rules.append(
+            and_(model.visibility == "guardians", model.owner_membership_id.in_(ctx.guardian_of))
+        )
+    return and_(model.tenant_id == ctx.tenant_id, or_(*rules) if rules else false())
+
+
+def memory_read_clause(ctx: TenantContext) -> ColumnElement[bool]:
+    """Active, unexpired memories this member may see. Applied before any retrieval."""
+    return and_(
+        _knowledge_read(ctx, Memory),
+        Memory.status == "active",
+        or_(Memory.expires_at.is_(None), Memory.expires_at > func.now()),
+    )
+
+
+def fact_read_clause(ctx: TenantContext) -> ColumnElement[bool]:
+    return _knowledge_read(ctx, Fact)

@@ -84,14 +84,40 @@ async def check_migrations(engine: AsyncEngine) -> CheckResult:
 
 
 async def check_ollama(settings: Settings) -> CheckResult:
-    # Local AI is not required until Phase 3, so this check is informational only.
+    # Non-critical: Jarvis runs without AI (chat explains that no model is available).
     try:
         async with httpx.AsyncClient(timeout=2.0) as client:
             response = await client.get(f"{settings.ollama_base_url}/api/tags")
             response.raise_for_status()
     except httpx.HTTPError:
-        return CheckResult("Ollama", CheckStatus.SKIP, "not reachable (optional)", critical=False)
-    return CheckResult("Ollama", CheckStatus.OK, critical=False)
+        return CheckResult("Ollama", CheckStatus.SKIP, "not reachable", critical=False)
+    installed: set[str] = set()
+    for model in response.json().get("models", []):
+        name = str(model.get("name", ""))
+        installed |= {name, name.removesuffix(":latest")}
+    wanted = {
+        "chat": settings.default_chat_model,
+        "embedding": settings.default_embedding_model,
+    }
+    missing = [f"{k} model {v}" for k, v in wanted.items() if v and v not in installed]
+    unset = [k for k, v in wanted.items() if not v]
+    if missing:
+        return CheckResult(
+            "Ollama", CheckStatus.FAIL, "not pulled: " + ", ".join(missing), critical=False
+        )
+    if unset:
+        return CheckResult(
+            "Ollama",
+            CheckStatus.SKIP,
+            "no " + " or ".join(unset) + " model configured",
+            critical=False,
+        )
+    return CheckResult(
+        "Ollama",
+        CheckStatus.OK,
+        f"{settings.default_chat_model}, {settings.default_embedding_model}",
+        critical=False,
+    )
 
 
 async def readiness_checks(engine: AsyncEngine) -> list[CheckResult]:

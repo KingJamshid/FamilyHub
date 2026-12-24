@@ -33,6 +33,9 @@ SELF_SCOPED = {
     # Creates a child inside the caller's own tenant; carries no identifiers.
     ("POST", "/api/v1/children"),
     ("POST", "/api/v1/task-lists/defaults"),
+    # Create knowledge in the caller's own tenant; carry no foreign identifiers.
+    ("POST", "/api/v1/memories"),
+    ("POST", "/api/v1/facts"),
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -50,6 +53,9 @@ LIST_ROUTES = {
     ("GET", "/api/v1/task-lists"),
     ("GET", "/api/v1/tasks"),
     ("GET", "/api/v1/approvals"),
+    ("GET", "/api/v1/conversations"),
+    ("GET", "/api/v1/memories"),
+    ("GET", "/api/v1/facts"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -59,6 +65,7 @@ BODY_ROUTES = {
     ("POST", "/api/v1/invitations"),
     ("POST", "/api/v1/tasks"),
     ("POST", "/api/v1/task-lists"),
+    ("POST", "/api/v1/chat"),
 }
 
 
@@ -82,6 +89,8 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.pending_invitation_id is not None
     assert world.dan_device_session_id is not None
     assert world.approval_id is not None
+    assert world.conversation_id is not None
+    assert world.fact_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -94,6 +103,9 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "list_id": world.lists["family"],
         "task_id": world.tasks["Tidy bedroom"],
         "approval_id": world.approval_id,
+        "conversation_id": world.conversation_id,
+        "memory_id": world.memories["family"],
+        "fact_id": world.fact_id,
     }
 
 
@@ -102,6 +114,12 @@ def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
         return {"json": {"role_id": str(world.b.roles["adult_member"])}}
     if path.endswith("/permissions") and method == "PUT":
         return {"json": {"permissions": []}}
+    if path.startswith("/api/v1/conversations/") and method == "PATCH":
+        return {"json": {"title": "hijacked"}}
+    if path.startswith("/api/v1/memories/") and method == "PATCH":
+        return {"json": {"content": "hijacked memory"}}
+    if path.startswith("/api/v1/facts/") and method == "PATCH":
+        return {"json": {"value": "hijacked"}}
     if path == "/api/v1/tasks/{task_id}" and method == "PATCH":
         return {"json": {"title": "hijacked"}}
     if path.endswith("/status"):
@@ -185,6 +203,11 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
             json={"title": "intruder", "assignee_membership_id": str(world.dan.membership_id)},
             headers=frank.headers,
         )
+        chat = await client.post(
+            "/api/v1/chat",
+            json={"conversation_id": str(world.conversation_id), "content": "Hi"},
+            headers=frank.headers,
+        )
         child_list = await client.post(
             "/api/v1/task-lists",
             json={
@@ -199,6 +222,7 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
     assert invitation.status_code == 404
     assert task.status_code == 404
     assert assign.status_code == 404
+    assert chat.status_code == 404
     # frank isn't dan's guardian: refused before anything is looked up.
     assert child_list.status_code == 403
 
@@ -212,6 +236,10 @@ def _leaks(body: str, world: World) -> set[str]:
         "alice-private",
         "a-shared",
         *world.tasks,
+        "Project X",
+        "18-25 July",
+        "dinosaurs",
+        "Nissan Leaf",
     }
     return {n for n in needles if n in body}
 

@@ -2,7 +2,7 @@
 
 ## Comprehensive Build Specification for Claude Code
 
-**Document version:** 2.2 (adds Section 70: messaging channels; Section 71: child onboarding)\
+**Document version:** 2.3 (adds Sections 70 messaging, 71 child onboarding, 72 integrations and MCP)\
 **Development platform:** Windows-first (Docker Compose for local
 development)\
 **Primary developer:** .NET/Python developer\
@@ -16,7 +16,7 @@ one
 
 ------------------------------------------------------------------------
 
-> **Reading note (December 2026):** Sections 67, 68, 70 and 71 take precedence over earlier
+> **Reading note (December 2026):** Sections 67, 68 and 70-72 take precedence over earlier
 > sections. In particular, **Section 70 makes WhatsApp the primary messaging channel**.
 > Wherever earlier sections say "Telegram", read "the primary messaging channel"; Telegram
 > is now an optional secondary channel.
@@ -4197,3 +4197,65 @@ Automated sending comes with the Phase 4 delivery channels.
     for, and only while that membership is active.
 -   A second "approve this device" confirmation on the guardian's phone is a possible
     later enhancement; it is not required for the MVP.
+
+------------------------------------------------------------------------
+
+# 72. Integrations and MCP --- Decision of December 2026
+
+This section adds integration sources the earlier sections did not mention, and decides
+how the Model Context Protocol (MCP) is used. It refines Sections 11, 21, 22, 23 and
+68.10.
+
+## 72.1 Built-in integrations for core sources
+
+Core sources are implemented as **built-in Jarvis tools and channels**, not via MCP:
+
+-   Email: Microsoft Graph (Section 21) **and generic IMAP/SMTP** (works with most
+    providers using an app password). Sending and deleting always require confirmation.
+-   Calendars: **iCal (.ics) subscription links (read-only)** as the first calendar
+    source, plus Microsoft Graph and Google Calendar (Section 22).
+-   WhatsApp (Section 70), web search/fetch, reminders and scheduled tasks.
+
+Reasons: per-tenant credentials and isolation; Jarvis itself defines each tool's risk
+and confirmation rules; WhatsApp is an inbound channel, not a tool; background sync and
+proactive work need direct access; our code is tested and audited.
+
+## 72.2 MCP as a plug-in mechanism (Jarvis as MCP client)
+
+-   An owner/admin may connect an MCP server to their tenant. Its tools enter the same
+    tool registry and pass through the same permission checks, approvals, audit and
+    untrusted-content handling as built-in tools.
+-   Each discovered tool is **disabled until explicitly enabled** and assigned a risk
+    level and required permission by an authorised member.
+-   MCP connections and their credentials are tenant-owned and encrypted; they are never
+    shared across tenants.
+-   Child members get no MCP tools unless a guardian allows each one.
+-   Tool definitions in Jarvis use an MCP-compatible shape (name, description, JSON
+    input schema) so tools can be imported, and later exported.
+-   Phase placement: **Phase 4b**, after the built-in tool framework is proven.
+
+## 72.3 Home Assistant
+
+-   Home Assistant is integrated through **its own official MCP server**, per family
+    instance, which already limits the AI to entities "exposed to Assist".
+-   Jarvis adds its own layer: device risk classes (locks, alarms, garage doors and large
+    heating changes always need confirmation), a guardian-approved device allowlist for
+    children, audit of every control action, and untrusted handling of device names and
+    states.
+-   Proactive home alerts use Home Assistant's event (WebSocket) API, because MCP is
+    request/response only.
+-   Phase placement: **Phase 5**.
+
+## 72.4 Jarvis as an MCP server
+
+Exposing Jarvis data to other AI apps over MCP requires per-user OAuth so a client only
+ever sees what that user may see. It is deferred to **Phase 5 or later**.
+
+## 72.5 Revised phase plan
+
+-   Phase 3: conversations, local AI, memory, retrieval (unchanged).
+-   Phase 4a: tool framework, web search, iCal, Microsoft 365 mail and calendar,
+    IMAP/SMTP, Google Calendar.
+-   Phase 4b: WhatsApp, reminders and scheduled tasks with free delivery, MCP client.
+-   Phase 5: voice, Home Assistant, optional cloud models, advanced document ingestion,
+    Jarvis as an MCP server.

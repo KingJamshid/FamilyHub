@@ -1,0 +1,181 @@
+"""Permission-filtered retrieval (BUILD_SPEC §15, §67.3).
+
+Every query composes the central access clauses, so filtering happens in PostgreSQL
+before results exist in Python, let alone in a prompt. RLS enforces the same
+boundaries underneath. We never retrieve broadly and ask the model to decide what it
+may see.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass, field
+
+from sqlalchemy import or_, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.database.entities import DocumentChunk, Fact, Memory, StoredObject, Vault
+from app.memory.service import embed_text
+from app.models.router import ModelRouter
+from app.tenancy.context import TenantContext
+from app.tenancy.policies import fact_read_clause, memory_read_clause, vault_read_clause
+
+MAX_MEMORIES = 8
+MAX_FACTS = 10
+MAX_CHUNKS = 4
+# Cosine distance cut-offs (0 = identical). Loose enough for paraphrases.
+MEMORY_MAX_DISTANCE = 0.75
+CHUNK_MAX_DISTANCE = 0.75
+
+_STOPWORDS = {
+    "what",
+    "when",
+    "where",
+    "which",
+    "who",
+    "whom",
+    "whose",
+    "why",
+    "how",
+    "the",
+    "and",
+    "for",
+    "are",
+    "was",
+    "were",
+    "is",
+    "our",
+    "your",
+    "you",
+    "with",
+    "that",
+    "this",
+    "have",
+    "has",
+    "does",
+    "did",
+    "about",
+    "tell",
+    "please",
+    "jarvis",
+    "can",
+    "could",
+    "would",
+}
+
+
+def keywords(text: str) -> list[str]:
+    words = re.findall(r"[a-zA-Z0-9]+", text.lower())
+    return [w for w in words if len(w) >= 3 and w not in _STOPWORDS][:8]
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    kind: str  # "memory" | "fact" | "document"
+    id: uuid.UUID
+    label: str
+    text: str
+    scope: str
+
+    def as_json(self) -> dict[str, str]:
+        return {"kind": self.kind, "id": str(self.id), "label": self.label, "scope": self.scope}
+
+
+@dataclass
+class RetrievedContext:
+    memories: list[Source] = field(default_factory=list[Source])
+    facts: list[Source] = field(default_factory=list[Source])
+    documents: list[Source] = field(default_factory=list[Source])
+
+    @property
+    def sources(self) -> list[Source]:
+        return [*self.facts, *self.memories, *self.documents]
+
+
+def _scope(visibility: str) -> str:
+    return "family" if visibility == "family_shared" else "personal"
+
+
+async def retrieve(
+    session: AsyncSession, ctx: TenantContext, router: ModelRouter, query: str
+) -> RetrievedContext:
+    result = RetrievedContext()
+    terms = keywords(query)
+    vector, _model = await embed_text(router, query)
+
+    # Memories: semantic when embeddings exist, plus keyword matches either way.
+    seen: set[uuid.UUID] = set()
+    if vector is not None:
+        distance = Memory.embedding.cosine_distance(vector)
+        rows = (
+            await session.execute(
+                select(Memory)
+                .where(memory_read_clause(ctx), Memory.embedding.is_not(None))
+                .where(distance < MEMORY_MAX_DISTANCE)
+                .order_by(distance)
+                .limit(MAX_MEMORIES)
+            )
+        ).scalars()
+        for m in rows:
+            seen.add(m.id)
+            result.memories.append(
+                Source("memory", m.id, m.content[:60], m.content, _scope(m.visibility))
+            )
+    if terms and len(result.memories) < MAX_MEMORIES:
+        rows = (
+            await session.execute(
+                select(Memory)
+                .where(memory_read_clause(ctx))
+                .where(or_(*(Memory.content.ilike(f"%{t}%") for t in terms)))
+                .order_by(Memory.importance.desc(), Memory.updated_at.desc())
+                .limit(MAX_MEMORIES)
+            )
+        ).scalars()
+        for m in rows:
+            if m.id not in seen and len(result.memories) < MAX_MEMORIES:
+                seen.add(m.id)
+                result.memories.append(
+                    Source("memory", m.id, m.content[:60], m.content, _scope(m.visibility))
+                )
+
+    # Facts: exact, structured lookup by keyword.
+    if terms:
+        facts = (
+            await session.execute(
+                select(Fact)
+                .where(fact_read_clause(ctx))
+                .where(
+                    or_(
+                        *(Fact.subject.ilike(f"%{t}%") for t in terms),
+                        *(Fact.attribute.ilike(f"%{t}%") for t in terms),
+                    )
+                )
+                .limit(MAX_FACTS)
+            )
+        ).scalars()
+        for f in facts:
+            text = f"{f.subject} - {f.attribute}: {f.value}"
+            result.facts.append(Source("fact", f.id, text[:60], text, _scope(f.visibility)))
+
+    # Document passages from vaults the member can read (and only live documents).
+    if vector is not None:
+        distance = DocumentChunk.embedding.cosine_distance(vector)
+        rows = (
+            await session.execute(
+                select(DocumentChunk, StoredObject.filename)
+                .join(StoredObject, StoredObject.id == DocumentChunk.stored_object_id)
+                .join(Vault, Vault.id == StoredObject.vault_id)
+                .where(
+                    vault_read_clause(ctx),
+                    StoredObject.deleted_at.is_(None),
+                    DocumentChunk.embedding.is_not(None),
+                    distance < CHUNK_MAX_DISTANCE,
+                )
+                .order_by(distance)
+                .limit(MAX_CHUNKS)
+            )
+        ).all()
+        for chunk, filename in rows:
+            result.documents.append(
+                Source("document", chunk.stored_object_id, filename, chunk.content, "document")
+            )
+    return result

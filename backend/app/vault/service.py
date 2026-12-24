@@ -11,14 +11,16 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
-from app.database.entities import StoredObject, TenantMembership, User, Vault
+from app.database.entities import DocumentChunk, StoredObject, TenantMembership, User, Vault
+from app.scheduler.jobs import enqueue
 from app.tenancy.context import TenantContext
 from app.tenancy.policies import vault_read_clause, vault_write_clause
+from app.vault.ingestion import INGEST_JOB, is_ingestible
 from app.vault.storage import ObjectStorage, key_belongs_to_tenant, object_key
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
@@ -119,6 +121,9 @@ async def upload_object(
     try:
         session.add(stored)
         await session.flush()
+        if is_ingestible(stored.content_type):
+            # Indexed in the background, in the uploader's tenant context.
+            await enqueue(session, ctx, INGEST_JOB, {"object_id": str(object_id)})
         await record(
             session,
             ctx,
@@ -178,6 +183,9 @@ async def delete_object(
     view = await get_vault(session, ctx, vault.id)
     if not view.can_write:
         raise PermissionDeniedError
+    # Derived data goes with the document, so no answer can come from a deleted file.
+    # Delete the chunks first: once the document is marked deleted, RLS hides them.
+    await session.execute(delete(DocumentChunk).where(DocumentChunk.stored_object_id == object_id))
     stored.deleted_at = datetime.now(UTC)
     await session.flush()
     await storage.delete(stored.storage_key)

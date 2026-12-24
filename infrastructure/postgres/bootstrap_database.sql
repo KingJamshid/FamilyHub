@@ -12,5 +12,8 @@ ALTER SCHEMA public OWNER TO jarvis_owner;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 GRANT USAGE ON SCHEMA public TO jarvis_app;
 
--- Extensions that need superuser to install. pgvector is added in Phase 3.
+-- Extensions that need superuser to install.
 CREATE EXTENSION IF NOT EXISTS citext;
+-- pgvector (semantic memory search). On Windows it must be built/installed first;
+-- see Documents/PREREQUISITES.md.
+CREATE EXTENSION IF NOT EXISTS vector;

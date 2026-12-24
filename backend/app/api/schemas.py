@@ -5,7 +5,7 @@ server derives itself) supplied by a client is rejected with 422.
 """
 
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -416,3 +416,105 @@ class ApprovalOut(ResponseModel):
 
 class ApprovalDecisionRequest(RequestModel):
     approve: bool
+
+
+# --- Conversations and memory -------------------------------------------------------
+
+
+class ConversationOut(ResponseModel):
+    id: uuid.UUID
+    title: str
+    channel: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class RenameConversationRequest(RequestModel):
+    title: str = Field(min_length=1, max_length=200)
+
+
+class ChatSourceOut(BaseModel):
+    kind: str
+    id: str
+    label: str
+    scope: str
+
+
+class MessageOut(ResponseModel):
+    id: uuid.UUID
+    role: str
+    content: str
+    status: str
+    model: str | None
+    routing_reason: str | None
+    sources: list[ChatSourceOut]
+    created_at: datetime
+
+
+class ChatRequest(RequestModel):
+    conversation_id: uuid.UUID | None = None
+    content: str = Field(min_length=1, max_length=8000)
+
+
+class ChatResponse(BaseModel):
+    conversation_id: uuid.UUID
+    message: MessageOut
+
+
+class MemoryOut(BaseModel):
+    id: uuid.UUID
+    content: str
+    memory_type: str
+    scope: str
+    owner_name: str | None
+    importance: int
+    confidence: float
+    source: str
+    status: str
+    is_authoritative: bool
+    has_embedding: bool
+    can_edit: bool
+    source_conversation_id: uuid.UUID | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class CreateMemoryRequest(RequestModel):
+    content: str = Field(min_length=3, max_length=2000)
+    scope: str = Field(default="personal", pattern=r"^(personal|family)$")
+    memory_type: str = Field(default="context", max_length=20)
+    importance: int = Field(default=3, ge=1, le=5)
+
+
+class UpdateMemoryRequest(RequestModel):
+    content: str | None = Field(default=None, min_length=3, max_length=2000)
+    scope: str | None = Field(default=None, pattern=r"^(personal|family)$")
+    memory_type: str | None = Field(default=None, max_length=20)
+    importance: int | None = Field(default=None, ge=1, le=5)
+    is_authoritative: bool | None = None
+
+
+class FactOut(BaseModel):
+    id: uuid.UUID
+    subject: str
+    attribute: str
+    value: str
+    value_date: date | None
+    scope: str
+    can_edit: bool
+    updated_at: datetime
+
+
+class CreateFactRequest(RequestModel):
+    subject: str = Field(min_length=1, max_length=200)
+    attribute: str = Field(min_length=1, max_length=200)
+    value: str = Field(min_length=1, max_length=2000)
+    value_date: date | None = None
+    scope: str = Field(default="family", pattern=r"^(personal|family)$")
+
+
+class UpdateFactRequest(RequestModel):
+    subject: str | None = Field(default=None, min_length=1, max_length=200)
+    attribute: str | None = Field(default=None, min_length=1, max_length=200)
+    value: str | None = Field(default=None, min_length=1, max_length=2000)
+    value_date: date | None = None

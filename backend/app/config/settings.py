@@ -8,7 +8,7 @@ from enum import StrEnum
 from functools import lru_cache
 from typing import Self
 
-from pydantic import Field, SecretStr, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _DEV_PLACEHOLDER = "change-me"
@@ -54,13 +54,26 @@ class Settings(BaseSettings):
     public_app_url: str = "http://localhost:5173"
 
     ollama_base_url: str = "http://localhost:11434"
+    # Local models are configuration, never hard-coded. Empty means "not configured".
     default_chat_model: str | None = None
     default_reasoning_model: str | None = None
     default_embedding_model: str | None = None
+    # Fixed by the database column (vector(768)); changing it needs a re-embedding migration.
+    embedding_dimensions: int = 768
+    ollama_timeout_seconds: float = 180.0
+    # Background worker for document ingestion and other jobs (in-process for now).
+    run_background_worker: bool = True
 
     allow_cloud_models: bool = False
 
     storage_root: str = "./var/storage"
+
+    @field_validator(
+        "default_chat_model", "default_reasoning_model", "default_embedding_model", mode="before"
+    )
+    @classmethod
+    def _blank_is_unset(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @property
     def is_production(self) -> bool:

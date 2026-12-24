@@ -76,6 +76,10 @@ class World:
     lists: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
     tasks: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
     approval_id: uuid.UUID | None = None
+    # Knowledge: memories by label, one family fact, alice's conversation.
+    memories: dict[str, uuid.UUID] = field(default_factory=dict[str, uuid.UUID])
+    fact_id: uuid.UUID | None = None
+    conversation_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -93,6 +97,9 @@ class World:
             self.pending_invitation_id,
             self.dan_device_session_id,
             self.approval_id,
+            self.fact_id,
+            self.conversation_id,
+            *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
         }
@@ -292,6 +299,37 @@ async def _request_approval(engine: AsyncEngine, child: Actor) -> uuid.UUID:
         return approval.id
 
 
+async def _build_knowledge(
+    client: httpx.AsyncClient, alice: Actor, dan: Actor
+) -> tuple[dict[str, uuid.UUID], uuid.UUID, uuid.UUID]:
+    """Family A knowledge (BUILD_SPEC §52 demo):
+
+    alice private memory: "I am working on Project X"
+    family memory:        "Our holiday is 18-25 July"
+    dan's memory:         "Dan likes dinosaurs"  (visible to dan and his guardian alice)
+    family fact:          Nissan Leaf - insurance renewal: 14 March
+    alice's conversation: one exchange
+    """
+    memories: dict[str, uuid.UUID] = {}
+    for actor, label, content, scope in (
+        (alice, "alice-private", "I am working on Project X", "personal"),
+        (alice, "family", "Our holiday is 18-25 July", "family"),
+        (dan, "dan", "Dan likes dinosaurs", "personal"),
+    ):
+        created = await _post(
+            client, actor, "/api/v1/memories", {"content": content, "scope": scope}
+        )
+        memories[label] = uuid.UUID(created["id"])
+    fact = await _post(
+        client,
+        alice,
+        "/api/v1/facts",
+        {"subject": "Nissan Leaf", "attribute": "insurance renewal", "value": "14 March"},
+    )
+    chat = await _post(client, alice, "/api/v1/chat", {"content": "Hello Jarvis"})
+    return memories, uuid.UUID(fact["id"]), uuid.UUID(chat["conversation_id"])
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -352,6 +390,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
 
         lists, tasks = await _build_tasks(client, alice, bob, dan, eve)
         approval_id = await _request_approval(engine, dan)
+        memories, fact_id, conversation_id = await _build_knowledge(client, alice, dan)
 
         # Family B and Business C
         await create_tenant(client, frank, "Jones Family", "family")
@@ -401,4 +440,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         lists=lists,
         tasks=tasks,
         approval_id=approval_id,
+        memories=memories,
+        fact_id=fact_id,
+        conversation_id=conversation_id,
     )

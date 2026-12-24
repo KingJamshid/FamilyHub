@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
@@ -6,15 +7,20 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from app.api import websocket
 from app.api.errors import PermissionDeniedError, error_body, register_error_handlers
-from app.api.routes import auth, health, onboarding, roles, tasks, tenants, vaults
+from app.api.routes import auth, chat, health, onboarding, roles, tasks, tenants, vaults
 from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
 from app.diagnostics import format_results, startup_checks
+from app.models.services import AIServices, build_ai_services
 from app.observability.logging import configure_logging
 from app.observability.middleware import RequestIdMiddleware
+from app.scheduler.worker import stop as stop_worker
+from app.scheduler.worker import worker_loop
 from app.tenancy.context import TenantContext
+from app.vault.ingestion import INGEST_JOB, ingest_handler
 from app.vault.storage import LocalFileStorage
 
 logger = structlog.get_logger(__name__)
@@ -22,7 +28,12 @@ logger = structlog.get_logger(__name__)
 API_V1_PREFIX = "/api/v1"
 
 
-def create_app(settings: Settings | None = None, *, run_startup_checks: bool = True) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    run_startup_checks: bool = True,
+    ai: AIServices | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level, json=settings.log_json)
 
@@ -31,12 +42,18 @@ def create_app(settings: Settings | None = None, *, run_startup_checks: bool = T
         app.state.settings = settings
         app.state.engine = create_engine(settings)
         app.state.storage = LocalFileStorage(settings.storage_root)
+        app.state.ai = ai or build_ai_services(settings)
         if run_startup_checks:
             results = await startup_checks(settings, app.state.engine)
             logger.info("startup_checks", report=format_results(results))
+        worker = None
+        if settings.run_background_worker:
+            handlers = {INGEST_JOB: ingest_handler(app.state.storage, app.state.ai.router)}
+            worker = asyncio.create_task(worker_loop(app.state.engine, handlers))
         try:
             yield
         finally:
+            await stop_worker(worker)
             await app.state.engine.dispose()
 
     app = FastAPI(
@@ -60,8 +77,9 @@ def create_app(settings: Settings | None = None, *, run_startup_checks: bool = T
     app.add_middleware(RequestIdMiddleware)
 
     app.include_router(health.router)
-    for module in (auth, onboarding, tenants, roles, tasks, vaults):
+    for module in (auth, onboarding, tenants, roles, tasks, vaults, chat):
         app.include_router(module.router, prefix=API_V1_PREFIX)
+    app.include_router(websocket.router)
     return app
 
 

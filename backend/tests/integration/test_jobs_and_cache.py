@@ -33,7 +33,16 @@ async def _enqueue(engine: AsyncEngine, actor: Actor, payload: dict[str, Any]) -
         return await jobs.enqueue(session, ctx, "test.echo", payload)
 
 
-async def test_job_runs_as_its_initiator(world: World, app_engine: AsyncEngine) -> None:
+async def _drain_queue(owner_engine: AsyncEngine) -> None:
+    """The world's uploads queue document-indexing jobs; set them aside for these tests."""
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("UPDATE job_queue SET state = 'done'"))
+
+
+async def test_job_runs_as_its_initiator(
+    world: World, app_engine: AsyncEngine, owner_engine: AsyncEngine
+) -> None:
+    await _drain_queue(owner_engine)
     seen: list[TenantContext] = []
 
     async def handler(_session: AsyncSession, ctx: TenantContext, payload: dict[str, Any]) -> None:
@@ -50,8 +59,9 @@ async def test_job_runs_as_its_initiator(world: World, app_engine: AsyncEngine) 
 
 
 async def test_job_is_rejected_after_membership_removal(
-    world: World, app_engine: AsyncEngine
+    world: World, app_engine: AsyncEngine, owner_engine: AsyncEngine
 ) -> None:
+    await _drain_queue(owner_engine)
     called = False
 
     async def handler(

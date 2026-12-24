@@ -35,6 +35,12 @@ FORCED_RLS = {
     "task_events",
     "reminders",
     "approvals",
+    "conversations",
+    "conversation_messages",
+    "memories",
+    "facts",
+    "document_chunks",
+    "usage_records",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {"users", "user_credentials", "auth_sessions", "refresh_tokens"}

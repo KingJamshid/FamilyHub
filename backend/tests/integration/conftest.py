@@ -8,7 +8,7 @@ truncation and schema introspection.
 
 import asyncio
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from pathlib import Path
 
 import httpx
@@ -24,6 +24,10 @@ from alembic import command
 from app.config.settings import AppEnv, Settings
 from app.database.base import Base
 from app.main import create_app
+from app.models.base import ChatMessage
+from app.models.fake import FakeEmbedder, FakeLLM
+from app.models.router import ModelRouter
+from app.models.services import AIServices
 from tests.conftest import make_settings
 from tests.integration.world import World, build_world
 
@@ -103,12 +107,37 @@ def settings(db_urls: tuple[str, str], storage_root: Path) -> Settings:
         cookie_secure=False,
         storage_root=str(storage_root),
         log_json=True,
+        run_background_worker=False,
     )
 
 
+def echo_context(messages: Sequence[ChatMessage]) -> str:
+    """Fake model reply: repeats the memories/facts it was given, so tests can see them."""
+    context = "\n".join(m.content for m in messages if m.role == "system")
+    found = [line[2:] for line in context.splitlines() if line.startswith("- ")]
+    return " | ".join(found) if found else "I can't access or disclose that information."
+
+
 @pytest.fixture(scope="session")
-async def app(settings: Settings, migrated: None) -> AsyncIterator[FastAPI]:
-    application = create_app(settings, run_startup_checks=False)
+def fake_llm() -> FakeLLM:
+    return FakeLLM(echo_context)
+
+
+@pytest.fixture(scope="session")
+def fake_ai(fake_llm: FakeLLM) -> AIServices:
+    router = ModelRouter(
+        local_llm=fake_llm,
+        chat_model="fake-chat",
+        reasoning_model=None,
+        embedder=FakeEmbedder(768),
+        embedding_model="fake-embed",
+    )
+    return AIServices(router=router)
+
+
+@pytest.fixture(scope="session")
+async def app(settings: Settings, migrated: None, fake_ai: AIServices) -> AsyncIterator[FastAPI]:
+    application = create_app(settings, run_startup_checks=False, ai=fake_ai)
     async with application.router.lifespan_context(application):
         yield application
 
@@ -136,3 +165,14 @@ async def world_ro(app: FastAPI, owner_engine: AsyncEngine, app_engine: AsyncEng
     """A shared world for read-only test modules (built once per module)."""
     await truncate_all(owner_engine)
     return await build_world(app, app_engine)
+
+
+async def owner_count(owner_engine: AsyncEngine, table: str, where: str, **params: object) -> int:
+    """Count rows as the schema owner, bypassing FORCE RLS inside one test transaction only."""
+    async with owner_engine.begin() as conn:
+        await conn.execute(text(f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY"))
+        count = (
+            await conn.execute(text(f"SELECT count(*) FROM {table} WHERE {where}"), params)
+        ).scalar_one()
+        await conn.execute(text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
+    return int(count)
