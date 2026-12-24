@@ -1,10 +1,10 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import App from "./App";
-import AuthProvider from "./components/AuthProvider";
+import AppProviders from "./AppProviders";
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });
@@ -34,14 +34,13 @@ const ME = {
 
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  // Same provider tree as main.tsx; only the router differs.
   return render(
-    <QueryClientProvider client={client}>
+    <AppProviders client={client}>
       <MemoryRouter initialEntries={[path]}>
-        <AuthProvider>
-          <App />
-        </AuthProvider>
+        <App />
       </MemoryRouter>
-    </QueryClientProvider>,
+    </AppProviders>,
   );
 }
 
