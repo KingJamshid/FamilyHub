@@ -56,7 +56,7 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -107,7 +107,7 @@ jobs:
           export INTEGRATION_ENCRYPTION_KEYS="$(uv run python -c 'from app.integrations.secrets import generate_key; print(generate_key())')"
           nohup uv run uvicorn app.main:create_app --factory --host 127.0.0.1 --port 8000 > ../api.log 2>&1 &
           for i in $(seq 1 30); do curl -sf http://127.0.0.1:8000/ready && break; sleep 1; done
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -145,7 +145,7 @@ jobs:
       - name: Python dependency audit
         working-directory: backend
         run: uv export --locked --no-hashes --format requirements-txt > /tmp/req.txt && uvx pip-audit -r /tmp/req.txt
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
       - name: npm dependency audit
