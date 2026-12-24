@@ -4,15 +4,17 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react
 import { refreshAccessToken, setSessionExpiredHandler } from "../services/api";
 import * as jarvis from "../services/jarvis";
 import { AuthContext, type AuthState, type AuthStatus } from "../stores/auth";
-import type { Me, TenantType } from "../types/api";
+import type { Me, MyMembership, TenantType } from "../types/api";
 
 export default function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [me, setMe] = useState<Me | null>(null);
+  const [membership, setMembership] = useState<MyMembership | null>(null);
 
   const reload = useCallback(async () => {
     const next = await jarvis.getMe();
+    setMembership(next.active_tenant_id ? await jarvis.getMyMembership() : null);
     setMe(next);
     setStatus("authenticated");
   }, []);
@@ -21,6 +23,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
     // Drop every cached response so nothing from this session can be shown to the next.
     queryClient.clear();
     setMe(null);
+    setMembership(null);
     setStatus("anonymous");
   }, [queryClient]);
 
@@ -44,14 +47,19 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
   const value = useMemo<AuthState>(() => {
     const activeMembership =
       me?.memberships.find((m) => m.tenant_id === me.active_tenant_id) ?? null;
+    const freshStart = async () => {
+      queryClient.clear();
+      await reload();
+    };
     return {
       status,
       me,
       activeMembership,
+      membership,
+      can: (permission) => membership?.permissions.includes(permission) ?? false,
       signIn: async (identifier, password) => {
         await jarvis.login(identifier, password);
-        queryClient.clear();
-        await reload();
+        await freshStart();
       },
       signOut: async () => {
         await jarvis.logout();
@@ -60,22 +68,24 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
       register: async (email, password, displayName) => {
         await jarvis.register(email, password, displayName);
         await jarvis.login(email, password);
-        await reload();
+        await freshStart();
+      },
+      pairDevice: async (code, deviceName, pin) => {
+        await jarvis.pairDevice(code, deviceName, pin);
+        await freshStart();
       },
       selectTenant: async (membershipId) => {
         await jarvis.switchTenant(membershipId);
         // Tenant data must never be served from another tenant's cache.
-        queryClient.clear();
-        await reload();
+        await freshStart();
       },
       createTenant: async (name: string, tenantType: TenantType) => {
         await jarvis.createTenant(name, tenantType);
-        queryClient.clear();
-        await reload();
+        await freshStart();
       },
       reload,
     };
-  }, [status, me, queryClient, reload, resetToAnonymous]);
+  }, [status, me, membership, queryClient, reload, resetToAnonymous]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

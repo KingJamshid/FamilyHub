@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
-from app.database.entities import StoredObject, Vault
+from app.database.entities import StoredObject, TenantMembership, User, Vault
 from app.tenancy.context import TenantContext
 from app.tenancy.policies import vault_read_clause, vault_write_clause
 from app.vault.storage import ObjectStorage, key_belongs_to_tenant, object_key
@@ -35,23 +35,25 @@ class VaultView:
     vault: Vault
     can_write: bool
     is_mine: bool
+    owner_name: str | None = None
 
 
 async def list_vaults(session: AsyncSession, ctx: TenantContext) -> list[VaultView]:
     readable = (
-        (
-            await session.execute(
-                select(Vault).where(vault_read_clause(ctx)).order_by(Vault.vault_type, Vault.name)
-            )
+        await session.execute(
+            select(Vault, User.display_name)
+            .outerjoin(TenantMembership, TenantMembership.id == Vault.owner_membership_id)
+            .outerjoin(User, User.id == TenantMembership.user_id)
+            .where(vault_read_clause(ctx))
+            .order_by(Vault.vault_type, Vault.name)
         )
-        .scalars()
-        .all()
-    )
+    ).all()
     writable = set(
         (await session.execute(select(Vault.id).where(vault_write_clause(ctx)))).scalars()
     )
     return [
-        VaultView(v, v.id in writable, v.owner_membership_id == ctx.membership_id) for v in readable
+        VaultView(v, v.id in writable, v.owner_membership_id == ctx.membership_id, owner)
+        for v, owner in readable
     ]
 
 

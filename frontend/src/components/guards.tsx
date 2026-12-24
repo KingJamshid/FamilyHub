@@ -23,7 +23,11 @@ export function RequireTenant({ children }: { children: ReactNode }) {
 
 export function AnonymousOnly({ children }: { children: ReactNode }) {
   const { status } = useAuth();
+  const location = useLocation();
   if (status === "loading") return <Spinner />;
-  if (status === "authenticated") return <Navigate to="/dashboard" replace />;
+  if (status === "authenticated") {
+    const from = (location.state as { from?: { pathname: string; search: string } } | null)?.from;
+    return <Navigate to={from ? `${from.pathname}${from.search}` : "/dashboard"} replace />;
+  }
   return children;
 }

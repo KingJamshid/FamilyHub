@@ -1,5 +1,5 @@
 import { type FormEvent, useState } from "react";
-import { Link, useNavigate } from "react-router";
+import { Link } from "react-router";
 
 import { Button, Card, ErrorText, Field } from "../components/ui";
 import { useAuth } from "../stores/auth";
@@ -20,7 +20,6 @@ function AuthShell({ title, children }: { title: string; children: React.ReactNo
 
 export function LoginPage() {
   const { signIn } = useAuth();
-  const navigate = useNavigate();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<unknown>(null);
@@ -32,7 +31,7 @@ export function LoginPage() {
     setError(null);
     try {
       await signIn(identifier, password);
-      navigate("/dashboard");
+      // AnonymousOnly redirects to wherever the user was headed.
     } catch (err) {
       setError(err);
     } finally {
@@ -45,7 +44,7 @@ export function LoginPage() {
       <form className="space-y-4" onSubmit={(e) => void onSubmit(e)}>
         <Field
           id="identifier"
-          label="Email"
+          label="Email or username"
           autoComplete="username"
           value={identifier}
           onChange={(e) => setIdentifier(e.target.value)}
@@ -53,7 +52,7 @@ export function LoginPage() {
         />
         <Field
           id="password"
-          label="Password"
+          label="Password or PIN"
           type="password"
           autoComplete="current-password"
           value={password}
@@ -66,6 +65,11 @@ export function LoginPage() {
         </Button>
       </form>
       <p className="mt-4 text-center text-sm text-slate-500">
+        <Link className="text-indigo-600 hover:underline" to="/pair">
+          I'm joining my family (child's device)
+        </Link>
+      </p>
+      <p className="mt-2 text-center text-sm text-slate-500">
         New here?{" "}
         <Link className="text-indigo-600 hover:underline" to="/register">
           Create an account
@@ -77,7 +81,6 @@ export function LoginPage() {
 
 export function RegisterPage() {
   const { register } = useAuth();
-  const navigate = useNavigate();
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -90,7 +93,7 @@ export function RegisterPage() {
     setError(null);
     try {
       await register(email, password, displayName);
-      navigate("/select-tenant");
+      // AnonymousOnly sends them on (to an invitation, if they came from one).
     } catch (err) {
       setError(err);
     } finally {

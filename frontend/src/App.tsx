@@ -1,12 +1,19 @@
+import type { ReactNode } from "react";
 import { Navigate, Route, Routes } from "react-router";
 
 import { AnonymousOnly, RequireAuth, RequireTenant } from "./components/guards";
 import Layout from "./components/Layout";
 import { LoginPage, RegisterPage } from "./pages/AuthPages";
+import ChildrenPage from "./pages/ChildrenPage";
 import DashboardPage from "./pages/DashboardPage";
 import FamilyPage from "./pages/FamilyPage";
+import { JoinPage, PairPage } from "./pages/JoinPages";
 import SelectTenantPage from "./pages/SelectTenantPage";
 import SettingsPage from "./pages/SettingsPage";
+import TasksPage from "./pages/TasksPage";
+import VaultsPage from "./pages/VaultsPage";
+
+const tenantPage = (page: ReactNode) => <RequireTenant>{page}</RequireTenant>;
 
 export default function App() {
   return (
@@ -28,6 +35,16 @@ export default function App() {
         }
       />
       <Route
+        path="/pair"
+        element={
+          <AnonymousOnly>
+            <PairPage />
+          </AnonymousOnly>
+        }
+      />
+      {/* Handles its own signed-out state so the invitation link survives sign-in. */}
+      <Route path="/join" element={<JoinPage />} />
+      <Route
         element={
           <RequireAuth>
             <Layout />
@@ -35,30 +52,12 @@ export default function App() {
         }
       >
         <Route path="/select-tenant" element={<SelectTenantPage />} />
-        <Route
-          path="/dashboard"
-          element={
-            <RequireTenant>
-              <DashboardPage />
-            </RequireTenant>
-          }
-        />
-        <Route
-          path="/family"
-          element={
-            <RequireTenant>
-              <FamilyPage />
-            </RequireTenant>
-          }
-        />
-        <Route
-          path="/settings"
-          element={
-            <RequireTenant>
-              <SettingsPage />
-            </RequireTenant>
-          }
-        />
+        <Route path="/dashboard" element={tenantPage(<DashboardPage />)} />
+        <Route path="/tasks" element={tenantPage(<TasksPage />)} />
+        <Route path="/children" element={tenantPage(<ChildrenPage />)} />
+        <Route path="/family" element={tenantPage(<FamilyPage />)} />
+        <Route path="/vaults" element={tenantPage(<VaultsPage />)} />
+        <Route path="/settings" element={tenantPage(<SettingsPage />)} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />
     </Routes>

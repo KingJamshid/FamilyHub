@@ -18,6 +18,8 @@ htmlcov/
 # Node / frontend
 node_modules/
 frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
 *.tsbuildinfo
 
 # Local runtime data (uploaded files, logs)

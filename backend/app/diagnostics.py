@@ -65,7 +65,10 @@ def expected_migration_heads() -> set[str]:
 
 
 async def check_migrations(engine: AsyncEngine) -> CheckResult:
-    heads = expected_migration_heads()
+    try:
+        heads = expected_migration_heads()
+    except Exception as exc:
+        return CheckResult("Database migrations", CheckStatus.FAIL, type(exc).__name__)
     if not heads:
         return CheckResult("Database migrations", CheckStatus.SKIP, "no migrations defined yet")
     try:

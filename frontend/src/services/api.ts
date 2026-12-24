@@ -96,3 +96,32 @@ export async function apiRequest<T>(path: string, options: RequestOptions = {}):
   if (response.status === 204) return undefined as T; // callers type 204s as undefined
   return (await response.json()) as T;
 }
+
+function authHeaders(): Record<string, string> {
+  return accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+}
+
+async function withAuthRetry(send: () => Promise<Response>): Promise<Response> {
+  let response = await send();
+  if (response.status === 401 && (await refreshAccessToken())) {
+    response = await send();
+  }
+  if (!response.ok) throw await toApiError(response);
+  return response;
+}
+
+/** Upload a file as multipart form data. */
+export async function apiUpload<T>(path: string, file: File): Promise<T> {
+  const response = await withAuthRetry(() => {
+    const form = new FormData();
+    form.append("file", file);
+    return fetch(path, { method: "POST", headers: authHeaders(), body: form });
+  });
+  return (await response.json()) as T;
+}
+
+/** Download a protected file (the bearer token can't ride on a plain link). */
+export async function apiDownload(path: string): Promise<Blob> {
+  const response = await withAuthRetry(() => fetch(path, { headers: authHeaders() }));
+  return response.blob();
+}

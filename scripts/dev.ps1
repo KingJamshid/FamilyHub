@@ -15,7 +15,7 @@ if (-not (Test-Path (Join-Path $BackendDir '.env'))) {
 }
 
 Write-Step "Starting API on http://localhost:$ApiPort (new window)"
-$apiCommand = "Set-Location '$BackendDir'; & '$uv' run uvicorn app.main:create_app --factory --reload --host 127.0.0.1 --port $ApiPort"
+$apiCommand = "Set-Location '$BackendDir'; & '$uv' run uvicorn app.main:create_app --factory --reload --reload-dir app --timeout-graceful-shutdown 3 --host 127.0.0.1 --port $ApiPort"
 Start-Process powershell -ArgumentList '-NoExit', '-Command', $apiCommand | Out-Null
 
 Write-Step 'Starting frontend on http://localhost:5173'

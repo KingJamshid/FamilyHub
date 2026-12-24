@@ -56,6 +56,9 @@ Key modules:
 | `vault/` | Vaults, uploads/downloads, tenant-prefixed object storage |
 | `audit/` | Append-only audit trail; denials recorded out-of-band |
 | `scheduler/jobs.py` | Job envelope; re-validates the initiator before running |
+| `tenancy/onboarding.py` | Invitations, guardian-created child accounts, device pairing, PINs ([ADR 0005](adr/0005-child-onboarding-and-device-pairing.md)) |
+| `tasks/` | Task lists, tasks, review workflow, DST-safe recurrence |
+| `approvals/` | Guardian approvals bound to one exact action (used by Phase 4 tools) |
 
 - There are no module-level engines or sessions. The engine and storage are created in the app
   lifespan and stored on `app.state`.
@@ -82,11 +85,23 @@ Key modules:
 7. Composite foreign keys `(tenant_id, parent_id)` stop a row from referencing another tenant's
    parent row.
 8. Request models forbid unknown fields, and none of them accepts `tenant_id`.
-9. Guard tests fail CI if any table is unclassified, if a tenant table lacks forced RLS or a
+9. Task lists, tasks, history and approvals follow the same pattern as vaults: RLS hides
+   personal and child lists in the database itself, and the central policy clauses add
+   permission rules on top.
+10. Guard tests fail CI if any table is unclassified, if a tenant table lacks forced RLS or a
    policy, if the app role gains dangerous privileges, or if any API route isn't covered by
    the automated cross-tenant sweep.
 
 See [ADR 0002](adr/0002-tenant-isolation.md).
+
+## Testing layers
+
+| Layer | What it proves | Where |
+| --- | --- | --- |
+| Unit | Settings, logging redaction, recurrence maths | `backend/tests/*.py` |
+| Integration (real PostgreSQL) | RLS guards, auth attacks, escalation rules, per-actor access matrices, cross-tenant sweep of every route, §68.15 acceptance scenarios | `backend/tests/integration/` |
+| Frontend unit | API client (token refresh), routing and guards | `frontend/src/**/*.test.ts(x)` |
+| Browser (Playwright) | The real app in Chromium: parent/child chore journey, no blank pages | `frontend/e2e/` (CI job `e2e`) |
 
 ## Spec conflict resolutions
 

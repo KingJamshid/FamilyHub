@@ -177,6 +177,7 @@ class VaultOut(BaseModel):
     visibility: str
     is_mine: bool
     can_write: bool
+    owner_name: str | None = None
     created_at: datetime
 
 

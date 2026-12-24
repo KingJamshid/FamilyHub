@@ -73,6 +73,7 @@ export interface Vault {
   visibility: string;
   is_mine: boolean;
   can_write: boolean;
+  owner_name: string | null;
   created_at: string;
 }
 
@@ -80,4 +81,139 @@ export interface TokenResponse {
   access_token: string;
   token_type: string;
   expires_in: number;
+}
+
+export interface MyMembership {
+  membership_id: string;
+  tenant_id: string;
+  tenant_type: TenantType;
+  role_key: string;
+  is_owner: boolean;
+  is_child: boolean;
+  permissions: string[];
+  guardian_of: string[];
+}
+
+export interface Invitation {
+  id: string;
+  email: string;
+  role_id: string;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface InvitationPreview {
+  tenant_name: string;
+  tenant_type: TenantType;
+  role_name: string;
+  is_child_role: boolean;
+  invited_by: string;
+  email: string;
+}
+
+export interface Child {
+  membership_id: string;
+  user_id: string;
+  display_name: string;
+  username: string;
+}
+
+export interface PairingCode {
+  code: string;
+  pair_url: string;
+  expires_at: string;
+}
+
+export interface Device {
+  session_id: string;
+  device_name: string;
+  created_at: string;
+  last_seen_at: string;
+}
+
+export interface Guardian {
+  id: string;
+  guardian_membership_id: string;
+  child_membership_id: string;
+  created_at: string;
+}
+
+export interface TaskList {
+  id: string;
+  name: string;
+  category: "personal" | "family" | "shared" | "team" | "project";
+  visibility: string;
+  owner_membership_id: string | null;
+  owner_name: string | null;
+  can_write: boolean;
+  color: string | null;
+  icon: string | null;
+}
+
+export type TaskStatus =
+  | "inbox"
+  | "not_started"
+  | "in_progress"
+  | "waiting"
+  | "needs_review"
+  | "completed"
+  | "cancelled"
+  | "archived";
+
+export interface Task {
+  id: string;
+  task_list_id: string;
+  list_name: string;
+  title: string;
+  description: string;
+  status: TaskStatus;
+  priority: "low" | "normal" | "high" | "urgent";
+  created_by_membership_id: string;
+  assignee_membership_id: string | null;
+  assignee_name: string | null;
+  due_at: string | null;
+  starts_at: string | null;
+  completed_at: string | null;
+  recurrence_rule: string | null;
+  requires_review: boolean;
+  reviewed_at: string | null;
+  source: string;
+  parent_task_id: string | null;
+  can_edit: boolean;
+  can_change_status: boolean;
+  can_review: boolean;
+}
+
+export interface TaskEvent {
+  id: string;
+  event_type: string;
+  from_status: string | null;
+  to_status: string | null;
+  note: string | null;
+  membership_id: string;
+  member_name: string;
+  created_at: string;
+}
+
+export interface Approval {
+  id: string;
+  requested_by_membership_id: string;
+  action_type: string;
+  summary: string;
+  status: "pending" | "approved" | "rejected" | "consumed";
+  decided_by_membership_id: string | null;
+  decided_at: string | null;
+  expires_at: string;
+  created_at: string;
+}
+
+export interface StoredObject {
+  id: string;
+  vault_id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  sha256: string;
+  classification: string;
+  created_at: string;
 }

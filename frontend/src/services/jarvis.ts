@@ -1,14 +1,31 @@
 import type {
+  Approval,
+  Child,
+  Device,
+  Guardian,
+  Invitation,
+  InvitationPreview,
   Me,
   Member,
+  MyMembership,
+  PairingCode,
   Role,
+  StoredObject,
+  Task,
+  TaskEvent,
+  TaskList,
+  TaskStatus,
   Tenant,
   TenantType,
   TokenResponse,
   User,
   Vault,
 } from "../types/api";
-import { apiRequest, setAccessToken } from "./api";
+import { apiDownload, apiRequest, apiUpload, setAccessToken } from "./api";
+
+const enc = encodeURIComponent;
+
+// --- Auth -------------------------------------------------------------------------------
 
 export async function login(identifier: string, password: string): Promise<void> {
   const tokens = await apiRequest<TokenResponse>("/api/v1/auth/login", {
@@ -35,6 +52,15 @@ export async function logout(): Promise<void> {
   }
 }
 
+export async function pairDevice(code: string, deviceName: string, pin?: string): Promise<void> {
+  const tokens = await apiRequest<TokenResponse>("/api/v1/auth/pair", {
+    method: "POST",
+    body: pin ? { code, device_name: deviceName, pin } : { code, device_name: deviceName },
+    noRetry: true,
+  });
+  setAccessToken(tokens.access_token);
+}
+
 export const getMe = () => apiRequest<Me>("/api/v1/auth/me");
 
 export const switchTenant = (membershipId: string) =>
@@ -43,19 +69,136 @@ export const switchTenant = (membershipId: string) =>
     body: { membership_id: membershipId },
   });
 
+// --- Tenants and members ------------------------------------------------------------
+
 export const createTenant = (name: string, tenantType: TenantType) =>
   apiRequest<{ tenant: Tenant; membership_id: string }>("/api/v1/tenants", {
     method: "POST",
-    body: { name, tenant_type: tenantType },
+    // The browser's time zone, so reminders and repeats follow local time.
+    body: {
+      name,
+      tenant_type: tenantType,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    },
   });
 
 export const getCurrentTenant = () => apiRequest<Tenant>("/api/v1/tenants/current");
+export const getMyMembership = () => apiRequest<MyMembership>("/api/v1/tenants/current/me");
 export const listMembers = () => apiRequest<Member[]>("/api/v1/tenants/current/members");
 export const listRoles = () => apiRequest<Role[]>("/api/v1/roles");
-export const listVaults = () => apiRequest<Vault[]>("/api/v1/vaults");
+export const listGuardians = () => apiRequest<Guardian[]>("/api/v1/guardians");
 
 export const changeMemberRole = (membershipId: string, roleId: string) =>
-  apiRequest<undefined>(`/api/v1/tenants/current/members/${encodeURIComponent(membershipId)}`, {
+  apiRequest<undefined>(`/api/v1/tenants/current/members/${enc(membershipId)}`, {
     method: "PATCH",
     body: { role_id: roleId },
   });
+
+// --- Invitations and children -------------------------------------------------------
+
+export const createInvitation = (email: string, roleId: string) =>
+  apiRequest<{ invitation: Invitation; invite_url: string }>("/api/v1/invitations", {
+    method: "POST",
+    body: { email, role_id: roleId },
+  });
+export const listInvitations = () => apiRequest<Invitation[]>("/api/v1/invitations");
+export const revokeInvitation = (id: string) =>
+  apiRequest<undefined>(`/api/v1/invitations/${enc(id)}`, { method: "DELETE" });
+export const previewInvitation = (token: string) =>
+  apiRequest<InvitationPreview>("/api/v1/invitations/preview", {
+    method: "POST",
+    body: { token },
+  });
+export const acceptInvitation = (token: string) =>
+  apiRequest<{ membership_id: string; tenant_id: string }>("/api/v1/invitations/accept", {
+    method: "POST",
+    body: { token },
+  });
+
+export const createChild = (displayName: string, pin?: string) =>
+  apiRequest<Child>("/api/v1/children", {
+    method: "POST",
+    body: pin ? { display_name: displayName, pin } : { display_name: displayName },
+  });
+export const issuePairingCode = (childId: string) =>
+  apiRequest<PairingCode>(`/api/v1/children/${enc(childId)}/pairing-codes`, { method: "POST" });
+export const listDevices = (childId: string) =>
+  apiRequest<Device[]>(`/api/v1/children/${enc(childId)}/devices`);
+export const revokeDevice = (childId: string, sessionId: string) =>
+  apiRequest<undefined>(`/api/v1/children/${enc(childId)}/devices/${enc(sessionId)}`, {
+    method: "DELETE",
+  });
+export const setChildPin = (childId: string, pin: string) =>
+  apiRequest<undefined>(`/api/v1/children/${enc(childId)}/pin`, {
+    method: "PUT",
+    body: { pin },
+  });
+
+// --- Tasks --------------------------------------------------------------------------
+
+export const listTaskLists = () => apiRequest<TaskList[]>("/api/v1/task-lists");
+export const ensureDefaultLists = () =>
+  apiRequest<undefined>("/api/v1/task-lists/defaults", { method: "POST" });
+export const createTaskList = (name: string, category: TaskList["category"]) =>
+  apiRequest<TaskList>("/api/v1/task-lists", { method: "POST", body: { name, category } });
+
+export interface TaskQuery {
+  listId?: string;
+  assigneeId?: string;
+  status?: TaskStatus[];
+  includeClosed?: boolean;
+}
+
+export function listTasks(query: TaskQuery = {}): Promise<Task[]> {
+  const params = new URLSearchParams();
+  if (query.listId) params.set("list_id", query.listId);
+  if (query.assigneeId) params.set("assignee_id", query.assigneeId);
+  for (const s of query.status ?? []) params.append("status", s);
+  if (query.includeClosed) params.set("include_closed", "true");
+  const qs = params.toString();
+  return apiRequest<Task[]>(`/api/v1/tasks${qs ? `?${qs}` : ""}`);
+}
+
+export interface NewTask {
+  list_id?: string;
+  title: string;
+  assignee_membership_id?: string;
+  due_at?: string;
+  recurrence_rule?: string;
+  requires_review?: boolean;
+}
+
+export const createTask = (task: NewTask) =>
+  apiRequest<Task>("/api/v1/tasks", { method: "POST", body: task });
+export const setTaskStatus = (taskId: string, status: TaskStatus, note?: string) =>
+  apiRequest<Task>(`/api/v1/tasks/${enc(taskId)}/status`, {
+    method: "POST",
+    body: note ? { status, note } : { status },
+  });
+export const reviewTask = (taskId: string, approve: boolean) =>
+  apiRequest<Task>(`/api/v1/tasks/${enc(taskId)}/review`, { method: "POST", body: { approve } });
+export const addTaskNote = (taskId: string, note: string) =>
+  apiRequest<undefined>(`/api/v1/tasks/${enc(taskId)}/notes`, { method: "POST", body: { note } });
+export const taskHistory = (taskId: string) =>
+  apiRequest<TaskEvent[]>(`/api/v1/tasks/${enc(taskId)}/history`);
+
+// --- Approvals ----------------------------------------------------------------------
+
+export const listApprovals = () => apiRequest<Approval[]>("/api/v1/approvals");
+export const decideApproval = (id: string, approve: boolean) =>
+  apiRequest<Approval>(`/api/v1/approvals/${enc(id)}/decision`, {
+    method: "POST",
+    body: { approve },
+  });
+
+// --- Vaults -------------------------------------------------------------------------
+
+export const listVaults = () => apiRequest<Vault[]>("/api/v1/vaults");
+export const listObjects = (vaultId: string) =>
+  apiRequest<StoredObject[]>(`/api/v1/vaults/${enc(vaultId)}/objects`);
+export const uploadObject = (vaultId: string, file: File) =>
+  apiUpload<StoredObject>(`/api/v1/vaults/${enc(vaultId)}/objects`, file);
+export const downloadObject = (objectId: string) =>
+  apiDownload(`/api/v1/objects/${enc(objectId)}/content`);
+export const deleteObject = (objectId: string) =>
+  apiRequest<undefined>(`/api/v1/objects/${enc(objectId)}`, { method: "DELETE" });

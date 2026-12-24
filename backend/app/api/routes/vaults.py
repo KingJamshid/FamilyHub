@@ -22,6 +22,7 @@ def _vault_out(view: VaultView) -> VaultOut:
         visibility=v.visibility,
         is_mine=view.is_mine,
         can_write=view.can_write,
+        owner_name=view.owner_name,
         created_at=v.created_at,
     )
 

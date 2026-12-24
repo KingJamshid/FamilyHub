@@ -149,6 +149,17 @@ winget install Microsoft.VisualStudioCode
 Opening the repo prompts you to install the recommended extensions, listed in
 `.vscode/extensions.json`: Python, Pylance, Ruff, ESLint, Prettier and Tailwind CSS.
 
+### Browser test runner (optional)
+
+The browser smoke tests use Playwright's Chromium, a separate download of about 150 MB.
+They aren't needed to run Jarvis.
+
+```powershell
+cd frontend
+npx playwright install chromium
+npm run e2e        # with .\scripts\dev.ps1 running
+```
+
 ### PowerShell script execution
 
 If `.\scripts\setup.ps1` is blocked, allow locally created scripts once:

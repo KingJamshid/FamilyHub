@@ -12,20 +12,32 @@ All project documentation lives in this `Documents/` folder:
 
 Messaging: **WhatsApp is the primary channel** (BUILD_SPEC §70), with Telegram optional.
 
-**Status:** Phase 1 complete (identity, tenancy and security foundation). Phase 2 (family
-accounts and tasks) is next.
+**Status:** Phase 2 complete (family accounts and tasks). Phase 3 (conversations and core
+AI) is next.
 
 ### What works today
 
-- Register, sign in and out, with silent session refresh.
-- Create a family, couple, individual or business. You become its owner.
-- Belong to several, and switch between them from the header.
-- See members and roles. Owners can change members' roles.
-- Personal and shared vaults with file upload/download, through the API
-  (the vault UI arrives later).
+- **Accounts:**
+  - Register, sign in and out, with silent session refresh.
+  - Create a family, couple, individual or business, belong to several, and switch from
+    the header.
+- **Bringing the family in:**
+  - Invite an adult with a link that works once, only for their email.
+  - Add a child, then set up their device with a 6-digit code or QR code. The child picks
+    a PIN.
+  - Parents can see and sign out a child's devices, and reset their PIN.
+- **Tasks:**
+  - Personal lists (private), family lists (shared), and children's lists, which are visible
+    to the child and their guardians but not to siblings.
+  - Assign chores, with due dates and repeats (daily/weekly/monthly, correct across clock
+    changes).
+  - The child ticks a chore off, and the parent approves it or sends it back. Notes and
+    history are kept.
+- **Children page** for parents: what's waiting to be checked, what each child is doing,
+  and requests needing approval.
+- **Child-friendly home screen:** big "Done" buttons and nothing that isn't theirs.
+- **Vaults:** upload, download and delete files in your own vault and the shared one.
 - Every action is audited (`GET /api/v1/audit` for owners).
-
-Inviting other adults and creating children's accounts arrive in Phase 2.
 
 ## Stack
 
@@ -101,6 +113,10 @@ On startup the API logs its diagnostics:
 .\scripts\test.ps1                 # everything
 .\scripts\test.ps1 -BackendOnly
 .\scripts\reset-db.ps1 -Target test -Yes   # drop and recreate jarvis_test
+
+# Browser tests (real Chromium), run while .\scripts\dev.ps1 is running.
+# One-off setup: cd frontend; npx playwright install chromium
+cd frontend; npm run e2e
 ```
 
 ## Manual commands

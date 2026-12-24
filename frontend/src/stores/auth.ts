@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 
-import type { Me, Membership, TenantType } from "../types/api";
+import type { Me, Membership, MyMembership, TenantType } from "../types/api";
 
 export type AuthStatus = "loading" | "anonymous" | "authenticated";
 
@@ -8,9 +8,13 @@ export interface AuthState {
   status: AuthStatus;
   me: Me | null;
   activeMembership: Membership | null;
+  /** The caller's role in the active tenant. Used only to tailor the UI. */
+  membership: MyMembership | null;
+  can: (permission: string) => boolean;
   signIn: (identifier: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   register: (email: string, password: string, displayName: string) => Promise<void>;
+  pairDevice: (code: string, deviceName: string, pin?: string) => Promise<void>;
   selectTenant: (membershipId: string) => Promise<void>;
   createTenant: (name: string, tenantType: TenantType) => Promise<void>;
   reload: () => Promise<void>;

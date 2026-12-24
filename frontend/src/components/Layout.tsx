@@ -3,12 +3,6 @@ import { NavLink, Outlet, useNavigate } from "react-router";
 
 import { useAuth } from "../stores/auth";
 
-const NAV = [
-  { to: "/dashboard", label: "Dashboard" },
-  { to: "/family", label: "Members" },
-  { to: "/settings", label: "Settings" },
-];
-
 function TenantSwitcher() {
   const { me, activeMembership, selectTenant } = useAuth();
   const navigate = useNavigate();
@@ -45,16 +39,27 @@ function TenantSwitcher() {
 }
 
 export default function Layout() {
-  const { me, signOut } = useAuth();
+  const { me, membership, signOut } = useAuth();
   const navigate = useNavigate();
+  const isChild = Boolean(membership?.is_child);
+  const isGuardian = (membership?.guardian_of.length ?? 0) > 0;
+
+  const nav = [
+    { to: "/dashboard", label: isChild ? "Home" : "Dashboard" },
+    { to: "/tasks", label: "Tasks" },
+    ...(isGuardian ? [{ to: "/children", label: "Children" }] : []),
+    ...(isChild ? [] : [{ to: "/family", label: "Members" }]),
+    { to: "/vaults", label: "Vaults" },
+    ...(isChild ? [] : [{ to: "/settings", label: "Settings" }]),
+  ];
 
   return (
     <div className="min-h-screen bg-slate-50 font-sans text-slate-800">
       <header className="border-b border-slate-200 bg-white">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-4 px-6 py-3">
           <span className="text-lg font-semibold text-indigo-700">Jarvis</span>
-          <nav className="flex gap-1">
-            {NAV.map((item) => (
+          <nav className="flex flex-wrap gap-1">
+            {nav.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -69,7 +74,7 @@ export default function Layout() {
             ))}
           </nav>
           <div className="ml-auto flex items-center gap-3">
-            <TenantSwitcher />
+            {!isChild && <TenantSwitcher />}
             <span className="hidden text-sm text-slate-500 sm:inline">{me?.user.display_name}</span>
             <button
               className="text-sm text-slate-500 hover:text-slate-800"

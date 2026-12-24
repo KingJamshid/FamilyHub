@@ -32,6 +32,17 @@ const ME = {
   active_tenant_id: "t1",
 };
 
+const MY_MEMBERSHIP = {
+  membership_id: "m1",
+  tenant_id: "t1",
+  tenant_type: "family",
+  role_key: "owner",
+  is_owner: true,
+  is_child: false,
+  permissions: ["tenant.read", "tasks.assign"],
+  guardian_of: [],
+};
+
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   // Same provider tree as main.tsx; only the router differs.
@@ -66,6 +77,7 @@ describe("App routing", () => {
           );
         }
         if (url === "/api/v1/auth/me") return Promise.resolve(json(200, ME));
+        if (url === "/api/v1/tenants/current/me") return Promise.resolve(json(200, MY_MEMBERSHIP));
         return Promise.resolve(json(200, []));
       }),
     );
