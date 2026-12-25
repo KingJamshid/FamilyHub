@@ -261,3 +261,82 @@ def test_webcal_links_become_https() -> None:
     assert ical.normalise_feed_url("webcal://p01.icloud.com/x") == "https://p01.icloud.com/x"
     with pytest.raises(ical.FeedError):
         ical.normalise_feed_url("http://example.com/x.ics")
+
+
+# A busy club calendar: a daily session, plus one regatta months away.
+CLUB_URL = "https://club.example.com/rowing.ics"
+CLUB = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:daily-1
+DTSTART;TZID=Europe/London:20261201T070000
+DTEND;TZID=Europe/London:20261201T080000
+RRULE:FREQ=DAILY
+SUMMARY:Lila row pick up boat club
+END:VEVENT
+BEGIN:VEVENT
+UID:regatta-1
+DTSTART;TZID=Europe/London:20270320T090000
+DTEND;TZID=Europe/London:20270320T170000
+SUMMARY:Lila rowing regatta
+LOCATION:Dorney Lake
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+@pytest.mark.usefixtures("calendars")
+async def test_searching_finds_events_months_ahead(
+    world: World, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    downloads: list[str] = []
+
+    async def counting_download(url: str) -> str:
+        downloads.append(url)
+        return FEEDS.get(url, CLUB)
+
+    monkeypatch.setattr(ical, "download_feed", counting_download)
+    async with world.client() as client:
+        assert (await _add(client, world.alice, "Club", CLUB_URL)).status_code == 201
+        outputs: list[str] = []
+        for query in ("Lila regatta", "rowing"):
+            fake_llm.tool_script = _search_call(query)
+            response = await client.post(
+                "/api/v1/chat",
+                json={"content": "When is Lila rowing next?"},
+                headers=world.alice.headers,
+            )
+            assert response.status_code == 200, response.text
+            outputs.append(next(m.content for m in fake_llm.prompts[-1] if m.role == "tool"))
+    regatta, rowing = outputs
+    # 100+ daily sessions come first, but the search filters before capping results.
+    assert "Sat 20 Mar 09:00-17:00: Lila rowing regatta @ Dorney Lake [Club]" in regatta
+    assert "boat club" not in regatta
+    # "rowing" also finds "row", soonest first, at most 15 results.
+    assert "Mon 28 Dec 07:00-08:00: Lila row pick up boat club" in rowing
+    assert rowing.count("\n- ") == 15
+    # The big feed was downloaded (and parsed) once, not once per question.
+    assert downloads.count(CLUB_URL) == 1
+
+
+def _search_call(query: str) -> Any:
+    def script(_m: Sequence[ChatMessage], _t: Sequence[ToolSpec]) -> list[ToolCall] | None:
+        if any(m.role == "tool" for m in _m):
+            return None
+        return [ToolCall("calendar_list", {"start_date": "2026-12-28", "query": query})]
+
+    return script
+
+
+def test_search_matches_whole_word_starts() -> None:
+    from datetime import UTC, datetime
+
+    def event(title: str, location: str = "") -> ical.CalendarEvent:
+        now = datetime(2027, 1, 1, tzinfo=UTC)
+        return ical.CalendarEvent(title, now, now, False, location, "Test")
+
+    assert ical.matches(event("Lila row pick up"), "rowing")
+    assert ical.matches(event("Swim"), "swims")
+    assert ical.matches(event("Regatta", "Dorney Lake"), "lila dorney") is False
+    assert ical.matches(event("Lila regatta", "Dorney Lake"), "lila dorney")
+    assert not ical.matches(event("Pick up tomorrow"), "rowing")

@@ -4,13 +4,15 @@ The fake model records every prompt, so these tests assert on exactly what reach
 model. That proves permission filtering happens before the model, not inside it.
 """
 
+from collections.abc import Sequence
 from typing import Any
 
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.models.base import ModelUnavailableError
+from app.conversations.service import EMPTY_REPLY_MESSAGE
+from app.models.base import ChatMessage, ModelUnavailableError
 from app.models.fake import FakeLLM
 from app.models.services import AIServices
 from tests.integration.conftest import owner_count
@@ -191,3 +193,16 @@ async def test_model_outage_is_reported_and_message_kept(
     assert reply["message"]["status"] == "error"
     assert "couldn't reach the local AI model" in reply["message"]["content"]
     assert messages[0]["content"] == "Hello?"
+
+
+async def test_an_empty_model_reply_is_never_shown_as_blank(
+    world: World, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def blank(_messages: Sequence[ChatMessage]) -> str:
+        return "   "
+
+    monkeypatch.setattr(fake_llm, "reply", blank)
+    async with world.client() as client:
+        reply = await _chat(client, world.bob, "Can you see the calendar?")
+    assert reply["message"]["status"] == "complete"
+    assert reply["message"]["content"] == EMPTY_REPLY_MESSAGE

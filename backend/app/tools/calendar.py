@@ -4,6 +4,7 @@ Only calendars the member can see are consulted: their own connections plus fami
 ones (RLS enforces the same). Microsoft calendars join this tool in Phase 4a.3.
 """
 
+import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
@@ -23,14 +24,32 @@ from app.tools.email import graph_client, has_microsoft
 
 logger = structlog.get_logger(__name__)
 
+MAX_LIST_DAYS = 31
+MAX_SEARCH_DAYS = 366
+DEFAULT_SEARCH_DAYS = 180
+MAX_SEARCH_RESULTS = 15
+
 
 class ListEventsArgs(ToolArgs):
     start_date: date | None = Field(
         default=None, description="First day to show (YYYY-MM-DD). Defaults to today."
     )
-    days: int = Field(default=1, ge=1, le=31, description="How many days to include")
+    days: int | None = Field(
+        default=None,
+        ge=1,
+        le=MAX_SEARCH_DAYS,
+        description=(
+            "How many days to include. Defaults to 1, or to 180 when searching. Up to 31 for"
+            " a full listing, up to 366 with a query."
+        ),
+    )
     query: str | None = Field(
-        default=None, max_length=100, description="Optional words to filter event titles"
+        default=None,
+        max_length=100,
+        description=(
+            "Words to search for in event titles and places, e.g. 'Lila rowing' or"
+            " 'dentist'. Use this for 'when is ... next' questions."
+        ),
     )
 
 
@@ -119,7 +138,10 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
     if not feeds and not outlook:
         return ToolResult(True, "No calendars are connected yet.")
     first = args.start_date or datetime.now(tz).date()
-    window_start, window_end = ical.day_window(first, args.days, tz)
+    query = (args.query or "").strip() or None
+    # Searching looks well ahead; a full listing is kept to a month.
+    days = (args.days or DEFAULT_SEARCH_DAYS) if query else min(args.days or 1, MAX_LIST_DAYS)
+    window_start, window_end = ical.day_window(first, days, tz)
     events: list[ical.CalendarEvent] = []
     problems: list[str] = []
     if outlook:
@@ -129,9 +151,18 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
             problems.append(f"Outlook: {exc.message}")
     for feed in feeds:
         try:
-            text = await ical.feed_text(tool_ctx.ctx.tenant_id, feed.connection.id, feed.url)
-            events += ical.events_between(
-                text, window_start, window_end, feed.connection.display_name, tz
+            calendar = await ical.load_calendar(
+                tool_ctx.ctx.tenant_id, feed.connection.id, feed.url
+            )
+            # Expanding recurrences is CPU work; keep it off the event loop.
+            events += await asyncio.to_thread(
+                ical.events_between,
+                calendar,
+                window_start,
+                window_end,
+                feed.connection.display_name,
+                tz,
+                query=query,
             )
             status, error = "active", None
         except ical.FeedError as exc:
@@ -143,14 +174,16 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
                 .where(IntegrationConnection.id == feed.connection.id)
                 .values(status=status, last_error=error, last_synced_at=datetime.now(tz))
             )
-    if args.query:
-        needle = args.query.lower()
-        events = [e for e in events if needle in e.title.lower()]
     events.sort(key=lambda e: e.start)
-    span = f"{window_start:%a %d %b}" + (
-        f" to {window_end.date():%a %d %b}" if args.days > 1 else ""
-    )
-    lines = [f"Events for {span}:"] + ([_format(e, tz) for e in events] or ["(nothing scheduled)"])
+    last_day = window_end.date() - timedelta(days=1)
+    span = f"{window_start:%a %d %b %Y}" + (f" to {last_day:%a %d %b %Y}" if days > 1 else "")
+    if query:
+        events = [e for e in events if ical.matches(e, query)][:MAX_SEARCH_RESULTS]
+        header = f"Events matching “{query}” from {span} (soonest first):"
+        empty = "(no matching events)"
+    else:
+        header, empty = f"Events for {span}:", "(nothing scheduled)"
+    lines = [header] + ([_format(e, tz) for e in events] or [empty])
     if problems:
         lines.append("Couldn't read: " + "; ".join(problems))
     return ToolResult(True, "\n".join(lines))
@@ -160,8 +193,11 @@ CALENDAR_LIST = ToolDefinition(
     name="calendar.list",
     version=1,
     description=(
-        "List calendar events for a day or a range of days from the person's connected"
-        " calendars and family calendars. Use for questions like 'what's on tomorrow'."
+        "Look up the family's calendars (the person's own and the shared family ones)."
+        " Use it for ANY question about plans, events, activities or when or where"
+        " something happens: 'what's on tomorrow' (start_date, days) or 'when is Lila"
+        " rowing next' (query='Lila rowing'). Never say you don't know a date before"
+        " checking here."
     ),
     input_model=ListEventsArgs,
     handler=list_events,
@@ -170,7 +206,13 @@ CALENDAR_LIST = ToolDefinition(
     autonomous=True,
     data_scopes=("calendar",),
     available=_has_calendars,
-    summarise=lambda a: f"Check the calendar ({a.days} day{'s' if a.days > 1 else ''})",
+    # Big family feeds take a few seconds to download and parse on first use.
+    timeout_seconds=60,
+    summarise=lambda a: (
+        f"Search the calendar for “{a.query}”"
+        if a.query
+        else f"Check the calendar ({a.days or 1} day{'s' if (a.days or 1) > 1 else ''})"
+    ),
 )
 
 

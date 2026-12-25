@@ -5,6 +5,8 @@ stored encrypted like passwords. Fetching reuses the web tool's SSRF protection,
 the feed content is untrusted (event titles and descriptions can contain anything).
 """
 
+import asyncio
+import re
 import time
 import uuid
 from dataclasses import dataclass
@@ -74,22 +76,52 @@ async def download_feed(url: str) -> str:
     raise FeedError("The calendar redirected too many times.")
 
 
-_cache: dict[tuple[uuid.UUID, uuid.UUID], tuple[float, str]] = {}
+def parse_feed(text: str) -> Calendar:
+    try:
+        return Calendar.from_ical(text)
+    except ValueError as exc:
+        raise FeedError("That doesn't look like a calendar feed.") from exc
 
 
-async def feed_text(tenant_id: uuid.UUID, connection_id: uuid.UUID, url: str) -> str:
-    # Keyed by tenant *and* connection: cached data never crosses tenants (§47).
+# Parsed calendars, keyed by tenant *and* connection so cached data never crosses
+# tenants (§47). Real family calendars can hold thousands of events (several MB), and
+# parsing one takes seconds, so it is done once per CACHE_SECONDS, in a worker thread.
+_cache: dict[tuple[uuid.UUID, uuid.UUID], tuple[float, Calendar]] = {}
+_loading: dict[tuple[uuid.UUID, uuid.UUID], asyncio.Lock] = {}
+
+
+async def load_calendar(tenant_id: uuid.UUID, connection_id: uuid.UUID, url: str) -> Calendar:
     key = (tenant_id, connection_id)
-    cached = _cache.get(key)
-    if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
-        return cached[1]
-    text = await download_feed(url)
-    _cache[key] = (time.monotonic(), text)
-    return text
+    async with _loading.setdefault(key, asyncio.Lock()):  # one download per feed at a time
+        cached = _cache.get(key)
+        if cached and time.monotonic() - cached[0] < CACHE_SECONDS:
+            return cached[1]
+        text = await download_feed(url)
+        calendar = await asyncio.to_thread(parse_feed, text)
+        _cache[key] = (time.monotonic(), calendar)
+        return calendar
 
 
 def forget(tenant_id: uuid.UUID, connection_id: uuid.UUID) -> None:
     _cache.pop((tenant_id, connection_id), None)
+
+
+def _stem(word: str) -> str:
+    """Crude English stem so 'rowing' finds 'Lila row pick up' and 'swims' finds 'swim'."""
+    for suffix in ("ing", "es", "ed", "s"):
+        if word.endswith(suffix) and len(word) - len(suffix) >= 3:
+            return word[: -len(suffix)]
+    return word
+
+
+_WORD = re.compile(r"\w+")
+
+
+def matches(event: "CalendarEvent", query: str) -> bool:
+    """Every query word (or its stem) starts some word of the title or location, so
+    'rowing' matches 'Lila row pick up' but not 'tomorrow'."""
+    words = _WORD.findall(f"{event.title} {event.location}".lower())
+    return all(any(w.startswith(_stem(q)) for w in words) for q in _WORD.findall(query.lower()))
 
 
 def _as_datetime(value: date | datetime, tz: tzinfo) -> datetime:
@@ -99,12 +131,17 @@ def _as_datetime(value: date | datetime, tz: tzinfo) -> datetime:
 
 
 def events_between(
-    text: str, start: datetime, end: datetime, calendar_name: str, tz: tzinfo
+    source: Calendar | str,
+    start: datetime,
+    end: datetime,
+    calendar_name: str,
+    tz: tzinfo,
+    *,
+    query: str | None = None,
 ) -> list[CalendarEvent]:
-    try:
-        calendar = Calendar.from_ical(text)
-    except ValueError as exc:
-        raise FeedError("That doesn't look like a calendar feed.") from exc
+    """Events in the window (recurrences expanded), filtered *before* the cap is applied.
+    CPU-heavy on big calendars: call it via asyncio.to_thread."""
+    calendar = parse_feed(source) if isinstance(source, str) else source
     raw_events = cast(list[Any], recurring_ical_events.of(calendar).between(start, end))
     events: list[CalendarEvent] = []
     for component in raw_events:
@@ -125,6 +162,8 @@ def events_between(
                 calendar=calendar_name,
             )
         )
+    if query:
+        events = [e for e in events if matches(e, query)]
     events.sort(key=lambda e: e.start)
     return events[:MAX_EVENTS]
 

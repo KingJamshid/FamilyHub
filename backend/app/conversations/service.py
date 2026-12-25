@@ -67,6 +67,7 @@ TEXT_CONFIRM_NOTE = "\n\nI need your go-ahead first. Reply YES to do it, or NO t
 MODEL_DOWN_MESSAGE = (
     "I couldn't reach the local AI model. Is Ollama running? Your message has been saved."
 )
+EMPTY_REPLY_MESSAGE = "Sorry, I didn't come up with an answer to that. Could you ask again?"
 
 _REMEMBER = re.compile(
     r"^\s*(?:please\s+)?remember(?P<family>\s+for\s+(?:the\s+)?(?:family|everyone|us\s+all))?"
@@ -457,12 +458,18 @@ async def chat_turn(
         yield {"type": "done", "message_id": str(assistant_id), "status": "error"}
         return
 
-    # 3. Persist the result.
+    # 3. Persist the result. Small local models occasionally return nothing at all;
+    # never leave the person looking at an empty bubble.
+    reply = "".join(parts).strip()
+    if not reply and status == "complete":
+        logger.warning("chat_empty_reply", model=choice.label)
+        reply = EMPTY_REPLY_MESSAGE
+        yield {"type": "token", "content": reply}
     await _finish(
         engine,
         ctx,
         assistant_id,
-        text="".join(parts).strip(),
+        text=reply,
         status=status,
         provider=choice.provider.name,
         model=choice.model,
