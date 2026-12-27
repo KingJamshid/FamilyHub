@@ -12,6 +12,9 @@
 //   JARVIS_API_URL          default http://127.0.0.1:8000
 //   BRIDGE_PORT             default 3010 (listens on 127.0.0.1 only)
 //   AUTH_DIR                default ./auth (the linked-device session; keep it private)
+//   JARVIS_MANAGED          "1" when Jarvis runs the bridge itself (Connections page): the
+//                           QR code and status are reported as JARVIS-STATUS lines on
+//                           stdout instead of being drawn in the terminal
 
 import { createServer } from "node:http";
 
@@ -32,6 +35,12 @@ const PORT = Number(process.env.BRIDGE_PORT ?? 3010);
 const AUTH_DIR = process.env.AUTH_DIR ?? "./auth";
 const MAX_BODY = 64 * 1024;
 const MAX_AUDIO = 10 * 1024 * 1024;
+const MANAGED = process.env.JARVIS_MANAGED === "1";
+
+// One machine-readable line per status change, for Jarvis when it runs the bridge.
+function status(state, extra = {}) {
+  if (MANAGED) console.log(`JARVIS-STATUS ${JSON.stringify({ state, ...extra })}`);
+}
 
 if (SECRET.length < 32) {
   console.error("Set WHATSAPP_BRIDGE_SECRET (at least 32 characters, same as backend/.env).");
@@ -88,20 +97,26 @@ async function connect() {
   sock.ev.on("creds.update", saveCreds);
   sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
     if (qr) {
-      console.log("Scan with the Jarvis phone: WhatsApp > Settings > Linked devices > Link a device");
-      qrcode.generate(qr, { small: true });
+      status("waiting_for_scan", { qr });
+      if (!MANAGED) {
+        console.log("Scan with the Jarvis phone: WhatsApp > Settings > Linked devices > Link a device");
+        qrcode.generate(qr, { small: true });
+      }
     }
     if (connection === "open") {
       connected = true;
+      status("connected", { number: sock?.user?.id?.split(":")[0]?.split("@")[0] ?? "" });
       console.log("WhatsApp connected.");
     }
     if (connection === "close") {
       connected = false;
       const code = lastDisconnect?.error?.output?.statusCode;
       if (code === DisconnectReason.loggedOut) {
+        status("logged_out");
         console.error(`Logged out. Delete ${AUTH_DIR} and start again to re-link.`);
         process.exit(1);
       }
+      status("reconnecting");
       setTimeout(connect, 3000); // reconnect
     }
   });
