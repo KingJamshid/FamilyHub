@@ -127,6 +127,22 @@ async def check_url(url: str) -> None:
         raise BlockedAddressError("That address is on a private network and can't be fetched.")
 
 
+async def check_host(host: str, port: int, allowed_ports: tuple[int, ...]) -> None:
+    """Like check_url, for non-web services (IMAP, SMTP): public addresses and the
+    expected ports only."""
+    if port not in allowed_ports:
+        raise BlockedAddressError(f"Port {port} isn't allowed here.")
+    if not host or any(c in host for c in "/@: \\"):
+        raise BlockedAddressError("That isn't a server name.")
+    try:
+        infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    except socket.gaierror as exc:
+        raise BlockedAddressError("That server couldn't be found.") from exc
+    addresses = {str(info[4][0]) for info in infos}
+    if not addresses or not all(_is_public(a) for a in addresses):
+        raise BlockedAddressError("That server is on a private network.")
+
+
 def _page_text(html: str) -> tuple[str, str]:
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(["script", "style", "noscript", "svg", "nav", "footer", "form"]):

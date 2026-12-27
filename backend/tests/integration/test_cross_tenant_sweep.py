@@ -38,6 +38,7 @@ SELF_SCOPED = {
     ("POST", "/api/v1/facts"),
     ("POST", "/api/v1/integrations/ical"),
     ("POST", "/api/v1/integrations/caldav"),  # the caller's own account; no foreign ids
+    ("POST", "/api/v1/integrations/imap"),
     ("GET", "/api/v1/integrations/microsoft/start"),  # returns a sign-in URL for the caller
     # Phone links, browser subscriptions and test messages belong to the caller's own user.
     ("POST", "/api/v1/channels/whatsapp/link"),

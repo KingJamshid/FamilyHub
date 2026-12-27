@@ -333,6 +333,24 @@ What Jarvis does with it:
   connection in Jarvis. To revoke access completely, also remove the app at
   <https://account.live.com/consent/Manage> (personal accounts).
 
+### Other email accounts (Gmail, iCloud Mail, Yahoo, Fastmail…)
+
+No `.env` setup is needed. Each person connects their own account under **Connections >
+Other email** with their address and an **app password**:
+
+- **Gmail:** turn on 2-Step Verification, then create an app password at
+  <https://myaccount.google.com/apppasswords>.
+- **iCloud Mail:** create an app-specific password at <https://account.apple.com> (Sign-In
+  and Security).
+- **Yahoo:** use Account security > Generate app password.
+- **Other providers:** enter the IMAP and SMTP server names when asked.
+
+Jarvis signs in to both servers to check the password, then stores it encrypted. It uses
+encrypted connections only (IMAP on port 993; SMTP on port 465 or 587), and only to public
+server addresses. Jarvis can search, read and draft email, and always asks before sending.
+The account is private to its owner. For Outlook.com and Hotmail, use **Connect Microsoft**
+instead, because Microsoft no longer accepts app passwords for most of those accounts.
+
 ### Google Calendar
 
 Requires an OAuth client in the [Google Cloud Console](https://console.cloud.google.com) (free).

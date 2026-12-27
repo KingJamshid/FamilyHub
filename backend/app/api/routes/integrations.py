@@ -1,11 +1,12 @@
 import uuid
+from dataclasses import asdict
 from datetime import date, datetime
 from typing import Annotated, Any
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import RedirectResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
@@ -13,9 +14,9 @@ from app.api.errors import PermissionDeniedError
 from app.api.schemas import RequestModel
 from app.database.entities import AuthSession
 from app.database.session import set_rls_context, transaction
-from app.integrations import caldav, microsoft
+from app.integrations import caldav, mail, microsoft
 from app.integrations import service as integrations
-from app.integrations.service import ConnectionView
+from app.integrations.service import ConnectionView, InvalidIntegrationError
 from app.models.services import AIServices
 from app.tenancy.catalogue import P
 from app.tenancy.context import UserContext, resolve_tenant_context
@@ -126,6 +127,61 @@ async def add_caldav(
                 "default_calendar": calendars[0].href,
             },
             secret={"url": account.url, "username": account.username, "password": body.password},
+        )
+        return _out(ConnectionView(connection, True))
+
+
+class AddImapRequest(RequestModel):
+    address: EmailStr
+    # An app password (Gmail, iCloud and Yahoo require one with two-step sign-in).
+    password: str = Field(min_length=4, max_length=200)
+    username: str | None = Field(default=None, max_length=200)
+    imap_host: str | None = Field(default=None, max_length=200)
+    smtp_host: str | None = Field(default=None, max_length=200)
+    smtp_port: int | None = Field(default=None)
+
+
+@router.post("/integrations/imap", status_code=status.HTTP_201_CREATED)
+async def add_imap(
+    body: AddImapRequest, request: Request, engine: EngineDep, ctx: CurrentTenant
+) -> ConnectionOut:
+    """Connect an email account over IMAP/SMTP. Well-known providers are filled in; the
+    password is checked by signing in to both servers before anything is stored."""
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    require(ctx, P.EMAIL_READ)
+    address = str(body.address).lower()
+    preset = mail.preset_for(address)
+    imap_host = body.imap_host or (preset[0] if preset else None)
+    smtp_host = body.smtp_host or (preset[1] if preset else None)
+    smtp_port = body.smtp_port or (preset[2] if preset else 587)
+    if not imap_host or not smtp_host:
+        raise InvalidIntegrationError("Enter the incoming (IMAP) and outgoing (SMTP) server names.")
+    usernames = [body.username] if body.username else [address]
+    if not body.username and address.endswith(("@icloud.com", "@me.com", "@mac.com")):
+        usernames.append(address.split("@")[0])  # iCloud sometimes wants just the name
+    account: mail.Account | None = None
+    error: mail.MailError | None = None
+    for username in usernames:
+        candidate = mail.Account(address, username, body.password, imap_host, smtp_host, smtp_port)
+        try:
+            await mail.client.verify(candidate)
+        except mail.MailError as exc:
+            error = exc
+            continue
+        account = candidate
+        break
+    if account is None:
+        raise error or mail.MailError()
+    async with tenant_transaction(engine, ctx) as session:
+        connection = await integrations.add_account(
+            session,
+            ctx,
+            _ai(request).secrets,
+            kind="imap",
+            display_name=f"Email ({address})",
+            config={"host": imap_host, "account": address},
+            secret=asdict(account),
         )
         return _out(ConnectionView(connection, True))
 

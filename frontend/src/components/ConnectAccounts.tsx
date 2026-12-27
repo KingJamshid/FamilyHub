@@ -76,3 +76,97 @@ export function ConnectICloud() {
     </Card>
   );
 }
+
+const KNOWN_DOMAINS = [
+  "gmail.com",
+  "googlemail.com",
+  "icloud.com",
+  "me.com",
+  "mac.com",
+  "yahoo.com",
+  "yahoo.co.uk",
+  "fastmail.com",
+];
+
+export function ConnectEmail() {
+  const queryClient = useQueryClient();
+  const [address, setAddress] = useState("");
+  const [password, setPassword] = useState("");
+  const [imapHost, setImapHost] = useState("");
+  const [smtpHost, setSmtpHost] = useState("");
+  const domain = address.split("@")[1]?.toLowerCase() ?? "";
+  const needsServers = domain !== "" && !KNOWN_DOMAINS.includes(domain);
+  const connect = useMutation({
+    mutationFn: () =>
+      jarvis.addImap({
+        address: address.trim(),
+        password,
+        ...(needsServers ? { imap_host: imapHost.trim(), smtp_host: smtpHost.trim() } : {}),
+      }),
+    onSuccess: () => {
+      setPassword("");
+      void queryClient.invalidateQueries({ queryKey: ["integrations"] });
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    connect.mutate();
+  }
+
+  return (
+    <Card title="Other email (Gmail, iCloud, Yahoo…)">
+      <p className="mb-4 text-sm text-slate-600">
+        Use an <b>app password</b>: Gmail at{" "}
+        <span className="font-mono">myaccount.google.com/apppasswords</span>, iCloud at{" "}
+        <span className="font-mono">account.apple.com</span>. Jarvis can search, read and draft
+        emails, and always asks before sending. For Outlook.com or Hotmail, use{" "}
+        <b>Connect Microsoft</b> instead.
+      </p>
+      <form className="space-y-3" onSubmit={onSubmit}>
+        <Field
+          id="imap-address"
+          label="Email address"
+          type="email"
+          autoComplete="username"
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          required
+        />
+        <Field
+          id="imap-password"
+          label="App password"
+          type="password"
+          autoComplete="off"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          required
+        />
+        {needsServers && (
+          <>
+            <Field
+              id="imap-host"
+              label="Incoming (IMAP) server"
+              placeholder="imap.example.com"
+              value={imapHost}
+              onChange={(e) => setImapHost(e.target.value)}
+              required
+            />
+            <Field
+              id="smtp-host"
+              label="Outgoing (SMTP) server"
+              placeholder="smtp.example.com"
+              value={smtpHost}
+              onChange={(e) => setSmtpHost(e.target.value)}
+              required
+            />
+          </>
+        )}
+        <ErrorText error={connect.error} />
+        <Button type="submit" disabled={connect.isPending || !address.trim() || !password}>
+          {connect.isPending ? "Checking…" : "Connect email"}
+        </Button>
+      </form>
+    </Card>
+  );
+}

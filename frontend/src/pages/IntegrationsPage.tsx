@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 
-import { ConnectICloud } from "../components/ConnectAccounts";
+import { ConnectEmail, ConnectICloud } from "../components/ConnectAccounts";
 import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
@@ -233,6 +233,7 @@ export default function IntegrationsPage() {
             <ConnectMicrosoft connected={hasMicrosoft} />
           )}
           {permissions.has("calendar.read") && <ConnectICloud />}
+          {permissions.has("email.read") && <ConnectEmail />}
         </div>
       )}
 

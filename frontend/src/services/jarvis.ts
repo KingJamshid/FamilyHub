@@ -271,6 +271,12 @@ export const addCalDav = (account: {
   url?: string;
   name?: string;
 }) => apiRequest<Connection>("/api/v1/integrations/caldav", { method: "POST", body: account });
+export const addImap = (account: {
+  address: string;
+  password: string;
+  imap_host?: string;
+  smtp_host?: string;
+}) => apiRequest<Connection>("/api/v1/integrations/imap", { method: "POST", body: account });
 export const removeConnection = (id: string) =>
   apiRequest<undefined>(`/api/v1/integrations/${enc(id)}`, { method: "DELETE" });
 export const startMicrosoft = () =>
