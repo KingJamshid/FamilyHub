@@ -13,12 +13,12 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlsplit
 
-from sqlalchemy import or_, select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
-from app.database.entities import IntegrationConnection
+from app.database.entities import InboxSource, IntegrationConnection
 from app.integrations import event_cache, ical
 from app.integrations.secrets import SecretBox, SecretMismatchError
 from app.tenancy.catalogue import P
@@ -208,7 +208,17 @@ async def save_microsoft(
         )
         session.add(connection)
     event_cache.forget_tenant(ctx.tenant_id)  # reconnecting may change calendars
-    connection.config = {"account": account}
+    # Reconnecting the same account (e.g. after a new secret) keeps its settings: family
+    # inbox scanning, the default calendar. A different account starts afresh.
+    previous: dict[str, Any] = connection.config or {}
+    same_account = previous.get("account") == account
+    connection.config = {**previous, "account": account} if same_account else {"account": account}
+    if not same_account:
+        await session.execute(
+            update(InboxSource)
+            .where(InboxSource.connection_id == connection.id)
+            .values(enabled=False, name=f"Microsoft ({account})"[:200])
+        )
     connection.display_name = f"Microsoft ({account})"[:120]
     connection.secret_ciphertext = box.seal(ctx.tenant_id, connection.id, tokens)
     connection.status, connection.last_error = "active", None
@@ -312,7 +322,10 @@ async def save_google(
         )
         session.add(connection)
     event_cache.forget_tenant(ctx.tenant_id)  # reconnecting may change calendars
-    connection.config = {"account": account, "calendars": calendars}
+    # Reconnecting the same account keeps its settings (the default calendar).
+    previous: dict[str, Any] = connection.config or {}
+    kept = previous if previous.get("account") == account else {}
+    connection.config = {**kept, "account": account, "calendars": calendars}
     connection.display_name = f"Google ({account})"[:120]
     connection.secret_ciphertext = box.seal(ctx.tenant_id, connection.id, tokens)
     connection.status, connection.last_error = "active", None

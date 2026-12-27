@@ -235,3 +235,24 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     # The next scan asks only for mail since the newest one read.
     assert "2026-12-24T09:00:00" in mailbox.inbox_queries[-1]["$filter"]
     assert 'IdType="ImmutableId"' in mailbox.prefer  # links survive the email being moved
+
+
+async def test_reconnecting_the_same_mailbox_keeps_scanning_on(
+    world: World, mailbox: FakeMailbox
+) -> None:
+    async with world.client() as client:
+        await _connect(client, world.alice, mailbox)
+        [source] = (await client.get("/api/v1/inbox/sources", headers=world.alice.headers)).json()
+        await client.put(
+            f"/api/v1/inbox/sources/{source['connection_id']}",
+            json={"enabled": True},
+            headers=world.alice.headers,
+        )
+        # E.g. after the app secret was renewed: sign in again with the same account.
+        await _connect(client, world.alice, mailbox)
+        scanned = await client.post(
+            f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
+        )
+        [after] = (await client.get("/api/v1/inbox/sources", headers=world.alice.headers)).json()
+    assert after["enabled"] is True
+    assert scanned.json()["read"] == 3  # still scanning, not silently switched off
