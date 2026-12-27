@@ -5,9 +5,36 @@ import { NewTaskForm, TaskListView } from "../components/tasks";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
-import type { TaskList } from "../types/api";
+import type { Task, TaskList } from "../types/api";
 
 const ASSIGNED = "__assigned";
+const CLOSED: Task["status"][] = ["completed", "cancelled", "archived"];
+
+/** Finished tasks, most recently finished first, folded away until asked for. */
+function DoneSection({ tasks, showList }: { tasks: Task[]; showList: boolean }) {
+  const [open, setOpen] = useState(false);
+  if (tasks.length === 0) return null;
+  const recent = [...tasks].sort((a, b) =>
+    (b.completed_at ?? "").localeCompare(a.completed_at ?? ""),
+  );
+  return (
+    <div className="border-t border-slate-100 pt-3">
+      <button
+        type="button"
+        className="text-sm font-medium text-slate-600 hover:underline"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        {open ? "Hide done" : `Show done (${tasks.length})`}
+      </button>
+      {open && (
+        <div className="mt-3">
+          <TaskListView tasks={recent} showList={showList} empty="" />
+        </div>
+      )}
+    </div>
+  );
+}
 
 function groupLists(lists: TaskList[], myMembershipId: string | undefined) {
   return {
@@ -65,12 +92,14 @@ export default function TasksPage() {
     queryKey: ["tasks", "items", tenantId, selected],
     queryFn: () =>
       selected === ASSIGNED
-        ? jarvis.listTasks({ assigneeId: membership?.membership_id })
+        ? jarvis.listTasks({ assigneeId: membership?.membership_id, includeClosed: true })
         : jarvis.listTasks({ listId: selected, includeClosed: true }),
     enabled: Boolean(membership),
   });
 
   const groups = groupLists(lists.data ?? [], membership?.membership_id);
+  const open = (tasks.data ?? []).filter((t) => !CLOSED.includes(t.status));
+  const done = (tasks.data ?? []).filter((t) => CLOSED.includes(t.status));
   const canAssign = can("tasks.assign");
 
   return (
@@ -145,10 +174,11 @@ export default function TasksPage() {
           {tasks.isPending && <Spinner />}
           <ErrorText error={tasks.error ?? lists.error ?? defaults.error} />
           <TaskListView
-            tasks={tasks.data}
+            tasks={tasks.data && open}
             showList={selected === ASSIGNED}
             empty={selected === ASSIGNED ? "Nothing assigned to you right now." : "No tasks yet."}
           />
+          <DoneSection key={selected} tasks={done} showList={selected === ASSIGNED} />
         </div>
       </Card>
     </div>

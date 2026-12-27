@@ -71,6 +71,15 @@ test("parent and child complete a chore together", async ({ browser }) => {
   await child.reload();
   await expect(child.getByText(/Nothing to do right now/)).toBeVisible();
 
+  // Done tasks stay findable on the Tasks page, and can be reopened.
+  await parent.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  await parent.getByRole("button", { name: /^Kiddo:/ }).click();
+  await parent.getByRole("button", { name: "Show done (1)" }).click();
+  await expect(parent.getByText("Tidy your room")).toBeVisible();
+  await parent.getByRole("button", { name: "Reopen" }).click();
+  await expect(parent.getByRole("button", { name: /Show done/ })).toHaveCount(0);
+  await expect(parent.getByRole("button", { name: "Done", exact: true })).toBeVisible();
+
   expect(consoleErrors).toEqual([]);
   await parentContext.close();
   await childContext.close();

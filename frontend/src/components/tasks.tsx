@@ -174,6 +174,15 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
               Done ✓
             </span>
           )}
+          {finished && task.can_change_status && (
+            <Button
+              variant="secondary"
+              disabled={busy}
+              onClick={() => status.mutate("in_progress")}
+            >
+              Reopen
+            </Button>
+          )}
           {!finished && task.status !== "needs_review" && task.can_change_status && (
             <Button disabled={busy} onClick={() => status.mutate("completed")}>
               Done
