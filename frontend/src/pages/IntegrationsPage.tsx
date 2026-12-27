@@ -4,11 +4,12 @@ import { useSearchParams } from "react-router";
 
 import { ConnectEmail, ConnectGoogle, ConnectICloud } from "../components/ConnectAccounts";
 import DefaultCalendarCard from "../components/DefaultCalendar";
+import { SignInAppSetup } from "../components/SignInApp";
 import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
-import type { Connection } from "../types/api";
+import type { Connection, SignInApp } from "../types/api";
 
 const GOOGLE_RESULT: Record<string, { text: string; good: boolean }> = {
   connected: { text: "Your Google account is connected.", good: true },
@@ -144,7 +145,8 @@ function AddCalendarLink({ canShare }: { canShare: boolean }) {
   );
 }
 
-function ConnectMicrosoft({ connected, ready }: { connected: boolean; ready: boolean }) {
+function ConnectMicrosoft({ connected, app }: { connected: boolean; app: SignInApp | undefined }) {
+  const ready = Boolean(app?.ready);
   const start = useMutation({
     mutationFn: jarvis.startMicrosoft,
     onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
@@ -156,20 +158,14 @@ function ConnectMicrosoft({ connected, ready }: { connected: boolean; ready: boo
         write drafts and manage your calendar. It always asks you to confirm before sending an email
         or adding, changing or deleting an event. Only you can use your account.
       </p>
-      {ready ? (
+      {app && <SignInAppSetup app={app} />}
+      {ready && (
         <>
           <ErrorText error={start.error} />
           <Button onClick={() => start.mutate()} disabled={start.isPending}>
             {connected ? "Reconnect Microsoft" : "Connect Microsoft"}
           </Button>
         </>
-      ) : (
-        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          Outlook sign-in isn't set up on this Jarvis yet. Whoever runs the server adds a free
-          Microsoft app registration (MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in
-          backend/.env) and restarts it. See "Microsoft 365 email and calendar" in
-          Documents/PREREQUISITES.md.
-        </p>
       )}
     </Card>
   );
@@ -203,6 +199,8 @@ export default function IntegrationsPage() {
   });
   const result =
     MICROSOFT_RESULT[params.get("microsoft") ?? ""] ?? GOOGLE_RESULT[params.get("google") ?? ""];
+  const apps = useQuery({ queryKey: ["integrations", "apps"], queryFn: jarvis.signInApps });
+  const app = (provider: SignInApp["provider"]) => apps.data?.find((a) => a.provider === provider);
   const mine = connections.data ?? [];
   const hasMicrosoft = mine.some((c) => c.kind === "microsoft" && c.scope === "personal");
 
@@ -250,12 +248,12 @@ export default function IntegrationsPage() {
             <AddCalendarLink canShare={permissions.has("admin.integrations")} />
           )}
           {permissions.has("email.read") && (
-            <ConnectMicrosoft connected={hasMicrosoft} ready={available.data.microsoft} />
+            <ConnectMicrosoft connected={hasMicrosoft} app={app("microsoft")} />
           )}
           {permissions.has("calendar.read") && <ConnectICloud />}
           {permissions.has("email.read") && <ConnectEmail />}
-          {available.data.google && permissions.has("calendar.read") && (
-            <ConnectGoogle connected={mine.some((c) => c.kind === "google")} />
+          {permissions.has("calendar.read") && (
+            <ConnectGoogle connected={mine.some((c) => c.kind === "google")} app={app("google")} />
           )}
         </div>
       )}

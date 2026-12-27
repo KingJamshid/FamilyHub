@@ -453,3 +453,12 @@ export interface InboxItem {
   status: "suggested" | "accepted" | "dismissed";
   result: string | null;
 }
+
+export interface SignInApp {
+  provider: "microsoft" | "google";
+  ready: boolean;
+  source: "family" | "server" | null;
+  client_id: string | null;
+  redirect_uri: string;
+  can_change: boolean;
+}

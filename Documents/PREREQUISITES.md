@@ -311,16 +311,21 @@ Microsoft account.
      Microsoft accounts*.
    - **Redirect URI:** platform **Web**, value
      `http://localhost:5173/api/v1/integrations/microsoft/callback`.
-2. Register it, then copy the **Application (client) ID** into `MICROSOFT_CLIENT_ID`.
-3. Under **Certificates & secrets > New client secret**, copy the secret **Value** (not the ID)
-   into `MICROSOFT_CLIENT_SECRET`. Diarise its expiry date (maximum 24 months).
+2. Register it, then copy the **Application (client) ID**.
+3. Under **Certificates & secrets > New client secret**, copy the secret **Value** (not the
+   ID). Diarise its expiry date (maximum 24 months).
 4. Under **API permissions > Add a permission > Microsoft Graph > Delegated permissions**, add:
    `offline_access`, `openid`, `email`, `User.Read`, `Mail.ReadWrite`, `Mail.Send` and
    `Calendars.ReadWrite`. No admin consent is needed for personal accounts.
-5. Put both values in `backend/.env` (this is a server setting, not something in the
-   app's Settings page), then restart the API. Each adult then goes to **Connections >
-   Outlook email and calendar > Connect Microsoft** and signs in. Until this is done,
-   that card says Outlook sign-in isn't set up.
+5. In Jarvis, the family's owner or an admin opens **Connections**. The **Outlook email
+   and calendar** card has a **Set up Microsoft sign-in** form (it also shows the exact
+   redirect address to register). Paste the client ID and secret and save. They're
+   stored encrypted for your family, and the secret is never shown again. Then each adult
+   presses **Connect Microsoft** and signs in.
+
+   (Running Jarvis for several families? You can instead set `MICROSOFT_CLIENT_ID` and
+   `MICROSOFT_CLIENT_SECRET` in `backend/.env` as a server-wide default. A family's own
+   app, if set, is used instead.)
 
 `PUBLIC_API_URL` (default `http://localhost:5173`) must match the redirect URI's origin. If you
 serve Jarvis at another address, add that redirect URI to the registration too.
@@ -365,10 +370,12 @@ Needs a free OAuth client in the [Google Cloud Console](https://console.cloud.go
      test user.
    - **Data access:** add the scopes `.../auth/calendar.events` and `.../auth/calendar.readonly`.
 3. Under **Clients > Create client**, choose **Web application** and add the authorised
-   redirect URI `http://localhost:5173/api/v1/integrations/google/callback`. Copy the client
-   ID and secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `backend/.env`, then
-   restart the API.
-4. Each person goes to **Connections > Connect Google** and signs in.
+   redirect URI `http://localhost:5173/api/v1/integrations/google/callback` (the
+   **Google Calendar** card on the Connections page shows the exact address). Copy the
+   client ID and secret.
+4. The owner or an admin pastes them into the **Set up Google sign-in** form on that card
+   (or sets `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `backend/.env` as a
+   server-wide default). Then each person presses **Connect Google** and signs in.
 
 While the app is in **Testing**, Google expires the sign-in after 7 days, so people would
 have to reconnect weekly. To avoid that, choose **Publish app**. Google then shows an "app
@@ -632,9 +639,9 @@ stay local.
 Jarvis can read a family mailbox and suggest what needs doing (forms, payments, dates,
 replies), for either parent to accept or dismiss on the **Inbox** page (ADR 0010).
 
-1. Set up Outlook sign-in first ([Microsoft 365 email and calendar](#microsoft-365-email-and-calendar)):
-   it needs a free Microsoft app registration. Outlook.com mailboxes can only be read
-   that way.
+1. Set up Outlook sign-in first, on the Connections page
+   ([Microsoft 365 email and calendar](#microsoft-365-email-and-calendar)): it needs a
+   free Microsoft app registration. Outlook.com mailboxes can only be read that way.
 2. Sign in to the family mailbox (e.g. tavakolifamily@outlook.com) in **Connections >
    Outlook**, as one of the parents.
 3. On the **Inbox** page, tick **Scan … for the family checklist**. The first scan reads

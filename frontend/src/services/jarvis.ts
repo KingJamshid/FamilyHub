@@ -10,6 +10,7 @@ import type {
   ChatResponse,
   InboxItem,
   InboxSource,
+  SignInApp,
   ConfirmationOutcome,
   Connection,
   Conversation,
@@ -430,3 +431,13 @@ export const acceptInboxItem = (id: string, as: "task" | "event", assigneeMember
   });
 export const dismissInboxItem = (id: string) =>
   apiRequest<InboxItem>(`/api/v1/inbox/items/${enc(id)}/dismiss`, { method: "POST" });
+
+// The family's own Microsoft/Google app registrations (owners and admins).
+export const signInApps = () => apiRequest<SignInApp[]>("/api/v1/integrations/apps");
+export const setSignInApp = (provider: SignInApp["provider"], clientId: string, secret?: string) =>
+  apiRequest<SignInApp>(`/api/v1/integrations/apps/${provider}`, {
+    method: "PUT",
+    body: secret ? { client_id: clientId, client_secret: secret } : { client_id: clientId },
+  });
+export const removeSignInApp = (provider: SignInApp["provider"]) =>
+  apiRequest<undefined>(`/api/v1/integrations/apps/${provider}`, { method: "DELETE" });

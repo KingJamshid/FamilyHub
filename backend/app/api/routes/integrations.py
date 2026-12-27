@@ -15,7 +15,7 @@ from app.api.schemas import RequestModel
 from app.audit.service import record
 from app.database.entities import AuthSession, IntegrationConnection
 from app.database.session import set_rls_context, transaction
-from app.integrations import caldav, google, mail, microsoft
+from app.integrations import caldav, google, mail, microsoft, oauth_apps
 from app.integrations import service as integrations
 from app.integrations.service import ConnectionView, InvalidIntegrationError
 from app.models.services import AIServices
@@ -300,11 +300,12 @@ class StartOut(BaseModel):
 
 @router.get("/integrations/available")
 async def available(
-    request: Request, settings: SettingsDep, _ctx: CurrentTenant
+    request: Request, settings: SettingsDep, session: DbSession, ctx: CurrentTenant
 ) -> AvailabilityOut:
+    box = _ai(request).secrets
     return AvailabilityOut(
-        microsoft=microsoft.configured(settings),
-        google=google.configured(settings),
+        microsoft=await oauth_apps.app_for(session, ctx, settings, box, "microsoft") is not None,
+        google=await oauth_apps.app_for(session, ctx, settings, box, "google") is not None,
         web_search=bool(
             settings.google_search_api_key.get_secret_value() and settings.google_search_engine_id
         ),
@@ -313,11 +314,15 @@ async def available(
 
 
 @router.get("/integrations/microsoft/start")
-async def microsoft_start(request: Request, settings: SettingsDep, ctx: CurrentTenant) -> StartOut:
+async def microsoft_start(
+    request: Request, settings: SettingsDep, session: DbSession, ctx: CurrentTenant
+) -> StartOut:
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
     require(ctx, P.EMAIL_READ)
-    return StartOut(authorize_url=microsoft.authorization_url(settings, _ai(request).secrets, ctx))
+    box = _ai(request).secrets
+    app = await oauth_apps.app_for(session, ctx, settings, box, "microsoft")
+    return StartOut(authorize_url=microsoft.authorization_url(settings, box, ctx, app))
 
 
 async def _signin_context(engine: Any, signin: Any) -> TenantContext | None:
@@ -365,8 +370,12 @@ async def microsoft_callback(
     ctx = await _signin_context(engine, signin)
     if ctx is None:
         return RedirectResponse(f"{back}?microsoft=error", status_code=303)
+    async with tenant_transaction(engine, ctx) as session:
+        app = await oauth_apps.app_for(session, ctx, settings, box, "microsoft")
+    if app is None:
+        return RedirectResponse(f"{back}?microsoft=error", status_code=303)
     try:
-        tokens = await microsoft.exchange_code(settings, code, signin.verifier)
+        tokens = await microsoft.exchange_code(settings, app, code, signin.verifier)
         account = await microsoft.account_email(tokens["access_token"])
     except microsoft.MicrosoftError:
         return RedirectResponse(f"{back}?microsoft=error", status_code=303)
@@ -379,11 +388,15 @@ async def microsoft_callback(
 
 
 @router.get("/integrations/google/start")
-async def google_start(request: Request, settings: SettingsDep, ctx: CurrentTenant) -> StartOut:
+async def google_start(
+    request: Request, settings: SettingsDep, session: DbSession, ctx: CurrentTenant
+) -> StartOut:
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
     require(ctx, P.CALENDAR_READ)
-    return StartOut(authorize_url=google.authorization_url(settings, _ai(request).secrets, ctx))
+    box = _ai(request).secrets
+    app = await oauth_apps.app_for(session, ctx, settings, box, "google")
+    return StartOut(authorize_url=google.authorization_url(settings, box, ctx, app))
 
 
 @router.get("/integrations/google/callback", include_in_schema=False)
@@ -404,8 +417,12 @@ async def google_callback(
     ctx = await _signin_context(engine, signin)
     if ctx is None:
         return RedirectResponse(f"{back}?google=error", status_code=303)
+    async with tenant_transaction(engine, ctx) as session:
+        app = await oauth_apps.app_for(session, ctx, settings, box, "google")
+    if app is None:
+        return RedirectResponse(f"{back}?google=error", status_code=303)
     try:
-        tokens = await google.exchange_code(settings, code, signin.verifier)
+        tokens = await google.exchange_code(settings, app, code, signin.verifier)
         account = await google.account_email(tokens["access_token"])
         calendars = await google.calendars(tokens["access_token"])
     except google.GoogleError:
@@ -415,3 +432,75 @@ async def google_callback(
             session, ctx, box, account=account, tokens=tokens, calendars=calendars
         )
     return RedirectResponse(f"{back}?google=connected", status_code=303)
+
+
+# --- The family's own sign-in apps (Outlook, Google) --------------------------------
+
+
+class SignInAppOut(BaseModel):
+    provider: str
+    ready: bool  # sign-in can be used (the family's app, or the server's)
+    source: str | None  # "family" | "server" | None
+    client_id: str | None  # the family's own (not secret); never the server's or a secret
+    redirect_uri: str  # what to register with Microsoft/Google
+    can_change: bool
+
+
+class SetSignInApp(RequestModel):
+    client_id: str = Field(min_length=8, max_length=200)
+    # Leave out to keep the current secret and change only the client ID.
+    client_secret: str | None = Field(default=None, min_length=8, max_length=400)
+
+
+def _redirect(settings: Any, provider: str) -> str:
+    return (
+        microsoft.redirect_uri(settings)
+        if provider == "microsoft"
+        else google.redirect_uri(settings)
+    )
+
+
+async def _app_out(
+    request: Request, settings: Any, session: Any, ctx: TenantContext, provider: str
+) -> SignInAppOut:
+    box = _ai(request).secrets
+    app = await oauth_apps.app_for(session, ctx, settings, box, provider)
+    own = await oauth_apps.family_row(session, ctx, provider)
+    return SignInAppOut(
+        provider=provider,
+        ready=app is not None,
+        source=app.source if app else None,
+        client_id=own.client_id if own else None,
+        redirect_uri=_redirect(settings, provider),
+        can_change=ctx.has(P.ADMIN_INTEGRATIONS) and not ctx.is_child,
+    )
+
+
+@router.get("/integrations/apps")
+async def sign_in_apps(
+    request: Request, settings: SettingsDep, session: DbSession, ctx: CurrentTenant
+) -> list[SignInAppOut]:
+    return [await _app_out(request, settings, session, ctx, p) for p in oauth_apps.PROVIDERS]
+
+
+@router.put("/integrations/apps/{provider}")
+async def set_sign_in_app(
+    provider: oauth_apps.Provider,
+    body: SetSignInApp,
+    request: Request,
+    settings: SettingsDep,
+    session: DbSession,
+    ctx: CurrentTenant,
+) -> SignInAppOut:
+    """The family's own app registration (owners and admins). The secret is never shown."""
+    await oauth_apps.save(
+        session, ctx, _ai(request).secrets, provider, body.client_id, body.client_secret
+    )
+    return await _app_out(request, settings, session, ctx, provider)
+
+
+@router.delete("/integrations/apps/{provider}", status_code=status.HTTP_204_NO_CONTENT)
+async def remove_sign_in_app(
+    provider: oauth_apps.Provider, session: DbSession, ctx: CurrentTenant
+) -> None:
+    await oauth_apps.remove(session, ctx, provider)

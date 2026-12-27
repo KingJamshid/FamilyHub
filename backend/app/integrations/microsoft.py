@@ -28,6 +28,7 @@ from sqlalchemy import select
 from app.api.errors import AppError
 from app.config.settings import Settings
 from app.database.entities import IntegrationConnection
+from app.integrations.oauth_apps import OAuthApp, app_for
 from app.integrations.secrets import SecretBox, SecretMismatchError
 from app.tenancy.context import TenantContext
 from app.tenancy.transactions import tenant_transaction
@@ -61,12 +62,6 @@ class NotConfiguredError(AppError):
     message = "Microsoft sign-in isn't set up on this server yet."
 
 
-def configured(settings: Settings) -> bool:
-    return bool(
-        settings.microsoft_client_id and settings.microsoft_client_secret.get_secret_value()
-    )
-
-
 def _client(timeout: float = 15.0) -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=timeout, transport=transport_override)
 
@@ -85,8 +80,10 @@ _STATE_TENANT = uuid.UUID(int=0)  # state isn't tied to a stored connection yet
 _STATE_CONNECTION = uuid.UUID(int=1)
 
 
-def authorization_url(settings: Settings, box: SecretBox, ctx: TenantContext) -> str:
-    if not configured(settings):
+def authorization_url(
+    settings: Settings, box: SecretBox, ctx: TenantContext, app: OAuthApp | None
+) -> str:
+    if app is None:
         raise NotConfiguredError
     verifier = secrets.token_urlsafe(64)
     challenge = (
@@ -106,7 +103,7 @@ def authorization_url(settings: Settings, box: SecretBox, ctx: TenantContext) ->
     ).decode()
     query = urlencode(
         {
-            "client_id": settings.microsoft_client_id,
+            "client_id": app.client_id,
             "response_type": "code",
             "redirect_uri": redirect_uri(settings),
             "response_mode": "query",
@@ -157,13 +154,15 @@ def _token_record(payload: dict[str, Any], previous_refresh: str | None = None) 
     }
 
 
-async def exchange_code(settings: Settings, code: str, verifier: str) -> dict[str, Any]:
+async def exchange_code(
+    settings: Settings, app: OAuthApp, code: str, verifier: str
+) -> dict[str, Any]:
     async with _client() as client:
         response = await client.post(
             f"{_authority(settings)}/token",
             data={
-                "client_id": settings.microsoft_client_id,
-                "client_secret": settings.microsoft_client_secret.get_secret_value(),
+                "client_id": app.client_id,
+                "client_secret": app.client_secret,
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": redirect_uri(settings),
@@ -228,12 +227,15 @@ class GraphClient:
                 raise MicrosoftError("The Microsoft connection needs to be set up again.") from exc
             if int(tokens.get("expires_at", 0)) > time.time():
                 return str(tokens["access_token"])
+            app = await app_for(session, self._ctx, self._settings, self._box, "microsoft")
+            if app is None:
+                raise MicrosoftError("Outlook sign-in isn't set up for this family any more.")
             async with _client() as client:
                 response = await client.post(
                     f"{_authority(self._settings)}/token",
                     data={
-                        "client_id": self._settings.microsoft_client_id,
-                        "client_secret": self._settings.microsoft_client_secret.get_secret_value(),
+                        "client_id": app.client_id,
+                        "client_secret": app.client_secret,
                         "grant_type": "refresh_token",
                         "refresh_token": tokens.get("refresh_token", ""),
                         "scope": " ".join(SCOPES),

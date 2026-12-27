@@ -131,13 +131,15 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
             json={"enabled": True},
             headers=world.bob.headers,
         )
+        before, offered = len(fake_llm.prompts), len(fake_llm.tools_offered)
         first = await client.post(
             f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
         )
         again = await client.post(
             f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
         )
-        prompts = [p for p in fake_llm.prompts if "Subject:" in p[-1].content]
+        prompts = fake_llm.prompts[before:]  # this scan's extraction calls
+        offered_after = len(fake_llm.tools_offered)
         # Both parents see the suggestions; children and other families don't.
         for_bob = await _items(client, world.bob.headers)
         for_dan = await _items(client, world.dan.headers)
@@ -165,7 +167,7 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     assert again.json() == {"read": 0, "suggested": 0}  # each email is read once
     # The model saw each email as untrusted data, and was never offered tools.
     assert len(prompts) == 3 and all("<message>" in p[-1].content for p in prompts)
-    assert not any(fake_llm.tools_offered[-3:])
+    assert offered_after == offered  # extraction is offered no tools
     # (The test world's own photo-payment suggestion is there too.)
     assert sorted(suggestions) == ["event", "form", "payment"]
     form = suggestions["form"]

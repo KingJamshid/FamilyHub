@@ -41,8 +41,6 @@ async def graph_client(tool_ctx: ToolContext) -> microsoft.GraphClient | None:
 
 
 async def has_microsoft(tool_ctx: ToolContext) -> bool:
-    if not microsoft.configured(tool_ctx.settings):
-        return False
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
         return await microsoft_connection(session, tool_ctx.ctx) is not None
 

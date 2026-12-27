@@ -54,6 +54,9 @@ SELF_SCOPED = {
     ("PUT", "/api/v1/voice/settings"),  # the caller's own tenant
     ("POST", "/api/v1/voice/preview"),  # a fixed sample, no stored data
     ("PUT", "/api/v1/calendar/default"),  # key must be one of the caller's own calendars
+    # {provider} is "microsoft" or "google", not an id: the caller's own family's app.
+    ("PUT", "/api/v1/integrations/apps/{provider}"),
+    ("DELETE", "/api/v1/integrations/apps/{provider}"),
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }
@@ -93,6 +96,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/calendar/writable"),
     ("GET", "/api/v1/inbox/sources"),
     ("GET", "/api/v1/inbox/items"),
+    ("GET", "/api/v1/integrations/apps"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -210,7 +214,7 @@ async def test_every_route_is_classified(world: World) -> None:
     known_params = set(_foreign_ids(world))
     for method, path in _api_routes(world):
         params = {p.strip("{}") for p in path.split("/") if p.startswith("{")}
-        if params:
+        if params and (method, path) not in SELF_SCOPED:
             if not params <= known_params:
                 unclassified.append((method, path))
         elif (method, path) not in SELF_SCOPED | LIST_ROUTES | BODY_ROUTES:
@@ -225,7 +229,7 @@ async def test_foreign_ids_in_paths_are_not_found(world: World) -> None:
     checked = 0
     async with world.client() as client:
         for method, path in _api_routes(world):
-            if "{" not in path:
+            if "{" not in path or (method, path) in SELF_SCOPED:
                 continue
             url = path
             for name, value in ids.items():

@@ -35,11 +35,13 @@ class FakeMicrosoft:
         self.access_token = "at-1"
         self.refresh_ok = True
         self.refreshes = 0
+        self.token_clients: list[tuple[str, str]] = []  # (client_id, secret) per token call
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         url, method = request.url, request.method
         if url.host == "login.microsoftonline.com" and url.path.endswith("/token"):
             form = parse_qs(request.content.decode())
+            self.token_clients.append((form["client_id"][0], form["client_secret"][0]))
             grant = form["grant_type"][0]
             if grant == "authorization_code":
                 verifier = form["code_verifier"][0]
@@ -456,3 +458,57 @@ async def _expire_tokens(world: World, fake_ai: AIServices) -> None:
             connection.id,
             {"access_token": "at-1", "refresh_token": "rt-1", "expires_at": int(time.time()) - 10},
         )
+
+
+async def test_a_family_can_use_its_own_microsoft_app(
+    world: World, fake_microsoft: FakeMicrosoft
+) -> None:
+    own = {"client_id": "smith-family-app-id", "client_secret": "smith-family-secret-value"}
+    async with world.client() as client:
+        before = (await client.get("/api/v1/integrations/apps", headers=world.alice.headers)).json()
+        bob = await client.put(
+            "/api/v1/integrations/apps/microsoft", json=own, headers=world.bob.headers
+        )
+        dan = await client.put(
+            "/api/v1/integrations/apps/microsoft", json=own, headers=world.dan.headers
+        )
+        no_secret = await client.put(
+            "/api/v1/integrations/apps/google",
+            json={"client_id": "only-an-id-here"},
+            headers=world.alice.headers,
+        )
+        saved = await client.put(
+            "/api/v1/integrations/apps/microsoft", json=own, headers=world.alice.headers
+        )
+        start = await client.get(
+            "/api/v1/integrations/microsoft/start", headers=world.alice.headers
+        )
+        query = _query(start)
+        fake_microsoft.challenges.append(query["code_challenge"][0])
+        callback = await client.get(
+            "/api/v1/integrations/microsoft/callback",
+            params={"code": "good-code", "state": query["state"][0]},
+        )
+        # Another family still uses the server's app.
+        franks = _query(
+            await client.get("/api/v1/integrations/microsoft/start", headers=world.frank.headers)
+        )
+        audit = (await client.get("/api/v1/audit", headers=world.alice.headers)).json()
+        removed = await client.delete(
+            "/api/v1/integrations/apps/microsoft", headers=world.alice.headers
+        )
+        after = (await client.get("/api/v1/integrations/apps", headers=world.alice.headers)).json()
+    microsoft_before = next(a for a in before if a["provider"] == "microsoft")
+    assert microsoft_before["source"] == "server" and microsoft_before["client_id"] is None
+    assert microsoft_before["redirect_uri"].endswith("/api/v1/integrations/microsoft/callback")
+    assert bob.status_code == dan.status_code == 403  # owners and admins only
+    assert no_secret.status_code == 400
+    assert saved.status_code == 200
+    assert saved.json()["source"] == "family" and saved.json()["client_id"] == own["client_id"]
+    assert own["client_secret"] not in saved.text + str(audit)  # the secret is never shown
+    assert query["client_id"] == [own["client_id"]]
+    assert callback.headers["location"].endswith("?microsoft=connected")
+    assert fake_microsoft.token_clients[-1] == (own["client_id"], own["client_secret"])
+    assert franks["client_id"] == ["test-client-id"]
+    assert removed.status_code == 204
+    assert next(a for a in after if a["provider"] == "microsoft")["source"] == "server"

@@ -141,8 +141,6 @@ class GoogleAccount:
 
 
 async def _google_account(tool_ctx: ToolContext) -> GoogleAccount | None:
-    if not google.configured(tool_ctx.settings):
-        return None
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
         connection = await google_connection(session, tool_ctx.ctx)
     if connection is None:
@@ -575,18 +573,17 @@ async def writable_calendars(tool_ctx: ToolContext) -> list[WritableCalendar]:
             )
             for c in ordered
         ]
-    if microsoft.configured(tool_ctx.settings):
-        async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-            outlook = await microsoft_connection(session, tool_ctx.ctx)
-        if outlook is not None:
-            key = f"outlook:{outlook.id}"
-            if outlook.config.get("preferred"):
-                chosen = key
-            found.append(
-                WritableCalendar(
-                    key, "Outlook", outlook.display_name, str(outlook.id), ("outlook", None)
-                )
+    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
+        outlook = await microsoft_connection(session, tool_ctx.ctx)
+    if outlook is not None:
+        key = f"outlook:{outlook.id}"
+        if outlook.config.get("preferred"):
+            chosen = key
+        found.append(
+            WritableCalendar(
+                key, "Outlook", outlook.display_name, str(outlook.id), ("outlook", None)
             )
+        )
     if not found:
         return []
     first = next((c for c in found if c.key == chosen), found[0])
