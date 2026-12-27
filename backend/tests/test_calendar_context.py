@@ -10,10 +10,12 @@ from zoneinfo import ZoneInfo
 
 from app.agent.calendar_context import (
     Question,
+    agenda_text,
     analyse,
     build,
     calendar_names,
     people_in,
+    wants_agenda,
     windows,
 )
 from app.integrations import event_cache
@@ -258,3 +260,41 @@ def test_span_of_timed_and_all_day_entries() -> None:
     assert span_days(HOLIDAY[0], TZ) == (date(2026, 12, 30), date(2027, 1, 2))
     assert span_days(one_day, TZ) == (date(2027, 1, 4), date(2027, 1, 4))
     assert span_days(overnight, TZ) == (date(2027, 1, 8), date(2027, 1, 9))
+
+
+def test_the_agenda_is_compact_and_complete() -> None:
+    long_place = "Sir William Perkins's School Boat Club, Thameside, Laleham"
+    extra = [
+        _event(date(2027, 1, 5), "18:00", "18:15", "Lila row pick up", long_place),
+        _event(date(2027, 1, 6), "18:00", "18:15", "Lila row pick up", long_place),
+        CalendarEvent(
+            "Car tax",
+            datetime(2027, 1, 1, tzinfo=TZ),
+            datetime(2027, 1, 2, tzinfo=TZ),
+            True,
+            "",
+            "Car",
+        ),
+    ]
+    text = agenda_text(sorted([*EVENTS, *HOLIDAY, *extra], key=lambda e: e.start), NOW, TZ)
+    assert text is not None
+    body = text.split('<untrusted_content source="calendars">')[1]
+    assert f"Places: 1={long_place}" in body  # written once...
+    assert "18:00-18:15: Lila row pick up @1" in body  # ...and referred to by number
+    assert "Wed 30 Dec (+3)\n all day to Sat 2 Jan (4 days): Isle of white" in body
+    assert body.count("Isle of white") == 1  # a four-day trip is listed once
+    assert " all day: Car tax [Car]" in body  # not the usual calendar, so it's named
+    assert "[Family]" not in body
+    assert "Mon 28 Dec (tomorrow)\n 16:00-17:00: Ayda swim @ Leisure centre" in body
+    assert "Days not listed have nothing in the calendar" in text
+    # Nothing beyond eight weeks.
+    late = _event(date(2027, 3, 1), "09:00", "10:00", "Far off")
+    assert "Far off" not in (agenda_text([late], NOW, TZ) or "")
+
+
+def test_the_agenda_goes_with_calendar_questions_and_their_follow_ups() -> None:
+    trip = ("When are we going to the Isle of Wight?",)
+    assert wants_agenda("when is lila rowing next", (), ["Lila"])
+    assert wants_agenda("How long are we there for?", trip, [])
+    assert not wants_agenda("Tell me a joke", (), [])
+    assert not wants_agenda("Tell me a joke", ("What's the capital of Peru?",), [])

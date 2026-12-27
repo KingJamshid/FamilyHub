@@ -24,7 +24,12 @@ import structlog
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
-from app.agent.calendar_context import calendar_context, earlier_questions
+from app.agent.calendar_context import (
+    calendar_context,
+    earlier_questions,
+    full_agenda,
+    wants_agenda,
+)
 from app.agent.prompts import Persona, build_messages, wrap_tool_result
 from app.api.errors import AppError, NotFoundError
 from app.config.settings import Settings
@@ -364,11 +369,12 @@ async def chat_turn(
         persona = await _persona(session, ctx)
         history = await _history(session, conversation.id, user_message.id)
         # Jarvis looks in the calendars itself, so the model needn't decide to.
+        names = await _member_names(session, ctx)
         found = await calendar_context(
             ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation.id),
             content,
             earlier_questions(history),
-            await _member_names(session, ctx),
+            names,
         )
         if found is not None:
             retrieved.calendar, retrieved.calendars = found.text, found.sources
@@ -381,6 +387,21 @@ async def chat_turn(
             choice = router.choose(cloud=cloud, cloud_reason=cloud_reason, local_note=local_note)
         except ModelNotConfiguredError:
             choice = None
+        # A cloud model the family allows everything gets the whole upcoming agenda for
+        # calendar questions, so it doesn't depend on a keyword search (calendar_context).
+        if (
+            choice is not None
+            and not choice.provider.is_local
+            and policy == "all"
+            and wants_agenda(content, earlier_questions(history), names)
+        ):
+            agenda = await full_agenda(
+                ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation.id)
+            )
+            if agenda is not None:
+                searched = [f"Search results for this question:\n{found.text}"] if found else []
+                retrieved.calendar = "\n".join([agenda.text, *searched])
+                retrieved.calendars = agenda.sources
         assistant = ConversationMessage(
             tenant_id=ctx.tenant_id,
             conversation_id=conversation.id,

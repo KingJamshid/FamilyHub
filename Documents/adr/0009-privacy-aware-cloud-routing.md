@@ -51,3 +51,10 @@ family data at all, while others ("when is Lila rowing?") are entirely family da
   cloud turns in `general` mode. Fine for this use; a stricter mode would strip them.
 - A cloud outage is reported like a local one. Jarvis doesn't silently fall back across
   that boundary, so a local failure never sends data to the cloud.
+- **Calendar in `all` mode:** for calendar questions (a date, a time word, a family name,
+  or a follow-up to one), the cloud model gets every entry for the next 8 weeks, in a
+  compact day-by-day form (about 1,000 tokens for a busy family, a quarter of the same
+  data as JSON), plus Jarvis's search results for anything further ahead. It no longer
+  depends on a keyword search or on deciding to call the calendar tool. Other questions
+  don't carry the calendar. The local model keeps the targeted search, since reading a
+  long agenda is slow on this PC.

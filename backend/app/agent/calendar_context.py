@@ -19,7 +19,7 @@ import uuid
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 
 import structlog
 
@@ -509,3 +509,122 @@ def calendar_names(ctx: TenantContext, members: Sequence[str]) -> list[str]:
         return []
     known = {m.lower() for m in members}
     return sorted(n.capitalize() for n in people_in(entry.events, members) if n not in known)
+
+
+# --- The whole agenda, for a cloud model the family allows to see everything ---------
+
+AGENDA_WEEKS = 8
+MAX_AGENDA_LINES = 400
+# Locations used this often (and this long) are written once and referred to by number.
+PLACE_MIN_USES, PLACE_MIN_CHARS = 2, 25
+
+
+def _short(day: date) -> str:
+    return f"{day:%a} {day.day} {day:%b}"  # "Wed 30 Dec" (%-d isn't portable)
+
+
+def agenda_text(
+    events: Sequence[ical.CalendarEvent], now: datetime, tz: tzinfo, weeks: int = AGENDA_WEEKS
+) -> str | None:
+    """Every entry in the next `weeks`, compactly: grouped by day (weekday and "+N days"
+    written out), one line each, long repeated places numbered, the usual calendar name
+    left out. Entries over several days appear once, with both ends and the length."""
+    today = now.date()
+    horizon = today + timedelta(weeks=weeks)
+    shown = [
+        e
+        for e in events
+        if ical.span_days(e, tz)[1] >= today
+        and e.start.astimezone(tz).date() < horizon
+        and (e.all_day or e.end > now or ical.span_days(e, tz)[0] == today)
+    ][:MAX_AGENDA_LINES]
+    if not shown:
+        return None
+    calendars = Counter(e.calendar for e in shown)
+    usual = calendars.most_common(1)[0][0]
+    places = Counter(_tidy(e.location) for e in shown if e.location.strip())
+    numbered = {
+        p: i
+        for i, p in enumerate(
+            (p for p, n in places.items() if n >= PLACE_MIN_USES and len(p) >= PLACE_MIN_CHARS),
+            1,
+        )
+    }
+
+    def line(e: ical.CalendarEvent) -> str:
+        first, last = ical.span_days(e, tz)
+        days = (last - first).days + 1
+        if e.all_day:
+            when = "all day" if days == 1 else f"all day to {_short(last)} ({days} days)"
+        elif days > 1:
+            when = f"{e.start.astimezone(tz):%H:%M} to {_short(last)} {e.end.astimezone(tz):%H:%M}"
+        else:
+            when = f"{e.start.astimezone(tz):%H:%M}-{e.end.astimezone(tz):%H:%M}"
+        place = _tidy(e.location)
+        where = f" @{numbered[place]}" if place in numbered else (f" @ {place}" if place else "")
+        other = f" [{e.calendar}]" if e.calendar != usual else ""
+        return f"{when}: {_tidy(e.title)}{where}{other}"
+
+    lines: list[str] = []
+    if numbered:
+        lines.append("Places: " + "; ".join(f"{i}={p}" for p, i in numbered.items()))
+    day: date | None = None
+    for e in sorted(shown, key=lambda x: x.start):
+        first = max(ical.span_days(e, tz)[0], today)  # ongoing entries are listed today
+        if first != day:
+            day = first
+            gap = (first - today).days
+            rel = "today" if gap == 0 else "tomorrow" if gap == 1 else f"+{gap}"
+            lines.append(f"{_short(first)} ({rel})")
+        lines.append(" " + line(e))
+    body = "\n".join(lines).replace("</untrusted_content>", "")
+    return "\n".join(
+        [
+            f"CALENDAR: every entry for the next {weeks} weeks, from all calendars this person"
+            f" can see (today is {now:%A} {now.day} {now:%B %Y}; local times; +N = in N days;"
+            f" @N = a numbered place; calendar is {usual} unless shown in [brackets]). Days"
+            " not listed have nothing in the calendar. For later dates use any search"
+            " results below, or the calendar tool.",
+            '<untrusted_content source="calendars">',
+            body,
+            "</untrusted_content>",
+        ]
+    )
+
+
+async def full_agenda(tool_ctx: ToolContext) -> CalendarContext | None:
+    """The whole upcoming agenda (for a cloud turn the family allows everything on)."""
+    if not tool_ctx.ctx.has(P.CALENDAR_READ):
+        return None
+    tz = await calendar_zone(tool_ctx)
+    now = _now(tz)
+    try:
+        entry = await upcoming_events(tool_ctx, now.date(), tz, budget=BUDGET_SECONDS)
+    except Exception:
+        logger.warning("calendar_agenda_failed", exc_info=True)
+        return None
+    if entry is None:
+        return None
+    text = agenda_text(entry.events, now, tz)
+    if text is None:
+        return None
+    names = sorted({e.calendar for e in entry.events}) or ["Calendars"]
+    sources = [
+        Source(
+            "calendar",
+            uuid.uuid5(uuid.NAMESPACE_URL, f"{tool_ctx.ctx.tenant_id}/{n}"),
+            n,
+            "",
+            "calendar",
+        )
+        for n in names
+    ]
+    return CalendarContext(text, sources)
+
+
+def wants_agenda(text: str, earlier: Sequence[str], members: Sequence[str]) -> bool:
+    """Send the whole agenda only for calendar-ish questions, or soon after one in the
+    same conversation ("how long are we there for?" after asking about a trip)."""
+    today = datetime.now(UTC).date()  # only used to recognise date words
+    people = {m.lower() for m in members}
+    return any(_looks_like_calendar(q, today, people) for q in (text, *earlier[-2:]))

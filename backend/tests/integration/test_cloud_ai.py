@@ -8,12 +8,15 @@ chose, and that one family's key is never used for another.
 """
 
 from collections.abc import Iterator, Sequence
+from datetime import UTC, datetime, tzinfo
 from typing import Any
 
 import httpx
 import pytest
 
+from app.agent import calendar_context
 from app.config.settings import Settings
+from app.integrations import ical
 from app.models.base import ChatMessage
 from app.models.cloud import CloudProviders
 from app.models.fake import FakeLLM
@@ -241,3 +244,50 @@ async def test_openai_works_the_same_way_one_provider_at_a_time(
     assert reply["message"]["model"] == "openai/gpt-5.4-mini"
     assert anthropic.by_key[OPENAI_KEY].prompts  # billed to the family's OpenAI key
     assert "openai-secret" not in switched.text + str(settings)
+
+
+FAMILY_FEED = "https://p01-caldav.icloud.com/published/2/family-token"
+TRIP = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:trip-1
+DTSTART;VALUE=DATE:20261230
+DTEND;VALUE=DATE:20270103
+SUMMARY:Isle of white
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+async def test_calendar_questions_give_the_cloud_model_the_whole_agenda(
+    world: World, anthropic: Anthropic, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def feed(url: str) -> str:
+        return TRIP if url == FAMILY_FEED else "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n"
+
+    def fixed_now(tz: tzinfo) -> datetime:
+        return datetime(2026, 12, 27, 10, 0, tzinfo=UTC).astimezone(tz)
+
+    monkeypatch.setattr(ical, "download_feed", feed)
+    monkeypatch.setattr(calendar_context, "_now", fixed_now)
+    async with world.client() as client:
+        added = await client.post(
+            "/api/v1/integrations/ical",
+            json={"name": "Family", "url": FAMILY_FEED, "scope": "family"},
+            headers=world.alice.headers,
+        )
+        assert added.status_code == 201, added.text
+        await _family_cloud(client, world.alice, "all")
+        trip = await _chat(client, world.alice, "When are we going to the Isle of Wight?")
+        trip_prompt = anthropic.sent()
+        follow_up = await _chat(
+            client, world.alice, "How long are we there for?", trip["conversation_id"]
+        )
+        follow_up_prompt = "\n".join(m.content for m in anthropic.prompts()[-1])
+        await _chat(client, world.alice, "Tell me a joke")
+        joke_prompt = "\n".join(m.content for m in anthropic.prompts()[-1])
+    assert "CALENDAR: every entry for the next 8 weeks" in trip_prompt
+    assert "all day to Sat 2 Jan (4 days): Isle of white" in trip_prompt
+    assert "all day to Sat 2 Jan (4 days): Isle of white" in follow_up_prompt
+    assert follow_up["message"]["sources"]
+    assert "CALENDAR" not in joke_prompt  # unrelated questions stay lean
