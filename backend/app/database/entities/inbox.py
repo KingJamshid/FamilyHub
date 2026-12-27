@@ -49,6 +49,10 @@ class InboxItem(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     link: Mapped[str | None] = mapped_column(String(1000))
     message_ref: Mapped[str] = mapped_column(String(400), nullable=False)
+    # The mailbox it was read from, and its owner (whose connection reads the email again
+    # when a parent views it). Other parents can't see that private connection themselves.
+    mailbox_connection_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    mailbox_owner_membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     # What to do.
     kind: Mapped[str] = mapped_column(String(10), nullable=False)
     title: Mapped[str] = mapped_column(String(200), nullable=False)

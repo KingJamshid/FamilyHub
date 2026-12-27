@@ -8,6 +8,7 @@ see any of it; message bodies aren't kept.
 import json
 from collections.abc import Iterator, Sequence
 from typing import Any
+from urllib.parse import unquote
 
 import httpx
 import pytest
@@ -84,6 +85,17 @@ class FakeMailbox(FakeMicrosoft):
             self.inbox_queries.append(dict(request.url.params))
             self.prefer = request.headers.get("prefer", "")
             return httpx.Response(200, json={"value": EMAILS})
+        if request.url.host == "graph.microsoft.com" and path.startswith("/me/messages/"):
+            wanted = unquote(path.removeprefix("/me/messages/"))
+            found = next((e for e in EMAILS if e["id"] == wanted), None)
+            if found is not None:
+                return httpx.Response(
+                    200,
+                    json={
+                        **found,
+                        "toRecipients": [{"emailAddress": {"address": "family@outlook.com"}}],
+                    },
+                )
         return super().handler(request)
 
 
@@ -162,6 +174,18 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
             headers=world.alice.headers,
         )
         left = await _items(client, world.alice.headers)
+        # Either parent can read the email behind a suggestion; nobody else can.
+        viewed = await client.get(
+            f"/api/v1/inbox/items/{suggestions['form']['id']}/email", headers=world.bob.headers
+        )
+        child_view = await client.get(
+            f"/api/v1/inbox/items/{suggestions['form']['id']}/email", headers=world.dan.headers
+        )
+        other_family = await client.get(
+            f"/api/v1/inbox/items/{suggestions['form']['id']}/email", headers=world.frank.headers
+        )
+        stored = await _items(client, world.alice.headers, "accepted")
+        audit = (await client.get("/api/v1/audit", headers=world.alice.headers)).json()
         tasks = await client.get("/api/v1/tasks", headers=world.alice.headers)
     assert on.status_code == 200 and on.json()[0]["enabled"] is True
     assert bobs.status_code == 404
@@ -188,6 +212,13 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     assert mailbox.created_events[0]["subject"] == "Year 4 museum trip"
     assert twice.status_code == 400  # already dealt with
     assert [i["kind"] for i in left.json()] == ["payment"]
+    assert viewed.status_code == 200, viewed.text
+    email = viewed.json()
+    assert email["subject"] == "Year 4 museum trip" and SECRET in email["body"]
+    assert email["sender"] == "St Mary's Office <office@stmarys.sch.uk>"
+    assert child_view.status_code == 403 and other_family.status_code == 404
+    assert SECRET not in stored.text  # fetched to show, never kept
+    assert any(e["event_type"] == "inbox.email_viewed" for e in audit)
     # The next scan asks only for mail since the newest one read.
     assert "2026-12-24T09:00:00" in mailbox.inbox_queries[-1]["$filter"]
     assert 'IdType="ImmutableId"' in mailbox.prefer  # links survive the email being moved

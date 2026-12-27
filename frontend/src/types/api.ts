@@ -462,3 +462,13 @@ export interface SignInApp {
   redirect_uri: string;
   can_change: boolean;
 }
+
+export interface InboxEmail {
+  subject: string;
+  sender: string;
+  to: string;
+  received_at: string | null;
+  body: string;
+  has_attachments: boolean;
+  link: string | null;
+}

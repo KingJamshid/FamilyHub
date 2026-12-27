@@ -33,9 +33,45 @@ function when(item: InboxItem): string | null {
   return null;
 }
 
+/** The email behind a suggestion, read from Outlook when opened (never stored). */
+function EmailPanel({ itemId }: { itemId: string }) {
+  const email = useQuery({
+    queryKey: ["inbox", "email", itemId],
+    queryFn: () => jarvis.inboxEmail(itemId),
+  });
+  if (email.isPending) return <Spinner label="Opening the email…" />;
+  if (!email.data) return <ErrorText error={email.error} />;
+  const e = email.data;
+  return (
+    <div
+      className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm"
+      data-testid="inbox-email"
+    >
+      <p className="font-medium">{e.subject}</p>
+      <p className="text-xs text-slate-500">
+        From {e.sender}
+        {e.to && ` · to ${e.to}`}
+        {e.received_at && ` · ${new Date(e.received_at).toLocaleString()}`}
+      </p>
+      <div className="mt-2 max-h-96 overflow-y-auto whitespace-pre-wrap break-words">
+        {e.body || "(no text)"}
+      </div>
+      <p className="mt-2 text-xs text-slate-500">
+        {e.has_attachments && "Has attachments: open it in Outlook to see them. "}
+        {e.link && (
+          <a href={e.link} target="_blank" rel="noreferrer" className="text-indigo-600 underline">
+            Open in Outlook
+          </a>
+        )}
+      </p>
+    </div>
+  );
+}
+
 function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
   const queryClient = useQueryClient();
   const [assignee, setAssignee] = useState("");
+  const [showEmail, setShowEmail] = useState(false);
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["inbox"] });
   const accept = useMutation({
     mutationFn: (as: "task" | "event") =>
@@ -63,20 +99,20 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
       {item.details && <p className="text-sm text-slate-600">{item.details}</p>}
       <p className="text-xs text-slate-500">
         From {item.sender}: “{item.subject}”
-        {item.link && (
+        {item.source === "email" && (
           <>
             {" · "}
-            <a
-              href={item.link}
-              target="_blank"
-              rel="noreferrer"
+            <button
+              type="button"
               className="text-indigo-600 underline"
+              onClick={() => setShowEmail((v) => !v)}
             >
-              Open email
-            </a>
+              {showEmail ? "Hide email" : "View email"}
+            </button>
           </>
         )}
       </p>
+      {showEmail && <EmailPanel itemId={item.id} />}
       <div className="flex flex-wrap items-end gap-2">
         <div className="w-44">
           <Select

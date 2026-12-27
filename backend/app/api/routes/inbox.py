@@ -156,3 +156,26 @@ async def accept(
 @router.post("/inbox/items/{item_id}/dismiss")
 async def dismiss(item_id: uuid.UUID, session: DbSession, ctx: CurrentTenant) -> ItemOut:
     return _out(await inbox.dismiss(session, ctx, item_id))
+
+
+class EmailOut(BaseModel):
+    subject: str
+    sender: str
+    to: str
+    received_at: datetime | None
+    body: str  # plain text
+    has_attachments: bool
+    link: str | None
+
+
+@router.get("/inbox/items/{item_id}/email")
+async def view_email(
+    item_id: uuid.UUID,
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    ctx: CurrentTenant,
+) -> EmailOut:
+    """The email a suggestion came from, read from Outlook now (parents only, not stored)."""
+    email = await inbox.view_email(engine, settings, _ai(request), ctx, item_id)
+    return EmailOut(**asdict(email))

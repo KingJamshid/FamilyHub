@@ -8,6 +8,7 @@ import type {
   ChannelIdentity,
   ChatMessageRecord,
   ChatResponse,
+  InboxEmail,
   InboxItem,
   InboxSource,
   SignInApp,
@@ -441,3 +442,5 @@ export const setSignInApp = (provider: SignInApp["provider"], clientId: string, 
   });
 export const removeSignInApp = (provider: SignInApp["provider"]) =>
   apiRequest<undefined>(`/api/v1/integrations/apps/${provider}`, { method: "DELETE" });
+export const inboxEmail = (id: string) =>
+  apiRequest<InboxEmail>(`/api/v1/inbox/items/${enc(id)}/email`);

@@ -15,6 +15,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
+from urllib.parse import quote
 
 import structlog
 from sqlalchemy import select
@@ -35,6 +36,7 @@ from app.database.entities import (
     TenantMembership,
     User,
 )
+from app.database.session import transaction
 from app.inbox.extract import Extracted, Message, extract
 from app.integrations import ical, microsoft
 from app.models.cloud import tenant_cloud
@@ -44,7 +46,7 @@ from app.scheduler.jobs import enqueue
 from app.tasks import service as tasks
 from app.tasks.recurrence import zone
 from app.tenancy.catalogue import P
-from app.tenancy.context import TenantContext
+from app.tenancy.context import TenantContext, UserContext, resolve_tenant_context
 from app.tenancy.transactions import tenant_transaction
 from app.tools.base import ToolContext
 from app.tools.calendar import CreateEventArgs, create_event
@@ -274,7 +276,7 @@ async def scan(
             # A model error stops the scan; this message is tried again next time.
             items = await extract(choice, message, datetime.now(tz).date(), members)
             async with tenant_transaction(engine, ctx) as session:
-                added = await _store(session, ctx, message, items, tz)
+                added = await _store(session, ctx, message, items, tz, connection_id)
                 session.add(
                     InboxMessage(
                         tenant_id=ctx.tenant_id,
@@ -305,6 +307,7 @@ async def _store(
     message: Message,
     items: Sequence[Extracted],
     tz: tzinfo,
+    connection_id: uuid.UUID | None = None,
 ) -> int:
     added = 0
     for item in items:
@@ -323,6 +326,8 @@ async def _store(
                 received_at=message.received_at,
                 link=message.link,
                 message_ref=message.ref,
+                mailbox_connection_id=connection_id,
+                mailbox_owner_membership_id=ctx.membership_id if connection_id else None,
                 kind=item.kind,
                 title=item.title,
                 details=item.details,
@@ -500,3 +505,100 @@ async def accept_as_event(
 
 def due_label(item: InboxItem) -> date | None:
     return item.due_on or (item.starts_at.date() if item.starts_at else None)
+
+
+# --- Viewing the email behind a suggestion ----------------------------------------------
+
+MAX_VIEW_CHARS = 50_000
+
+
+@dataclass(frozen=True, slots=True)
+class EmailView:
+    subject: str
+    sender: str
+    to: str
+    received_at: datetime | None
+    body: str
+    has_attachments: bool
+    link: str | None
+
+
+def _addresses(value: Any) -> str:
+    people: list[str] = []
+    for entry in microsoft.objects(value):
+        address = microsoft.obj(entry.get("emailAddress"))
+        name, email = str(address.get("name", "")), str(address.get("address", ""))
+        people.append(f"{name} <{email}>" if name and email and name != email else email or name)
+    return ", ".join(p for p in people if p)
+
+
+async def view_email(
+    engine: AsyncEngine, settings: Settings, ai: AIServices, ctx: TenantContext, item_id: uuid.UUID
+) -> EmailView:
+    """The email a suggestion came from, fetched from Outlook now and not stored.
+
+    Parents only, and only emails that produced a suggestion, so this can't be used to
+    browse the mailbox. It's read with the mailbox owner's connection (the family
+    mailbox), and each view is audited."""
+    require_parent(ctx)
+    async with tenant_transaction(engine, ctx) as session:
+        item = (
+            await session.execute(select(InboxItem).where(InboxItem.id == item_id))
+        ).scalar_one_or_none()
+        if item is None or item.source != "email":
+            raise NotFoundError
+        connection_id, owner_membership = (
+            item.mailbox_connection_id,
+            item.mailbox_owner_membership_id,
+        )
+        user_id = (
+            (
+                await session.execute(
+                    select(TenantMembership.user_id).where(TenantMembership.id == owner_membership)
+                )
+            ).scalar()
+            if owner_membership
+            else None
+        )
+        await record(
+            session, ctx, "inbox.email_viewed", resource_type="inbox_item", resource_id=item.id
+        )
+    if connection_id is not None and user_id is not None:
+        # Read as the mailbox's owner: their private connection, the family mailbox.
+        async with transaction(engine) as session:
+            owner = await resolve_tenant_context(session, UserContext(user_id, None), ctx.tenant_id)
+        if owner is not None and owner.membership_id == owner_membership:
+            graph = microsoft.GraphClient(settings, ai.secrets, owner, engine, connection_id)
+            try:
+                data = microsoft.obj(
+                    await graph.request(
+                        "GET",
+                        f"/me/messages/{quote(item.message_ref, safe='')}",
+                        params={
+                            "$select": "subject,from,toRecipients,receivedDateTime,"
+                            "body,hasAttachments,webLink"
+                        },
+                        headers={
+                            "Prefer": f'outlook.body-content-type="text", {microsoft.IMMUTABLE_IDS}'
+                        },
+                    )
+                )
+            except microsoft.MicrosoftError:
+                data = None
+            if data:
+                received = data.get("receivedDateTime")
+                return EmailView(
+                    subject=str(data.get("subject") or "(no subject)"),
+                    sender=_addresses([data.get("from")]),
+                    to=_addresses(data.get("toRecipients")),
+                    received_at=datetime.fromisoformat(str(received).replace("Z", "+00:00"))
+                    if received
+                    else None,
+                    body=str(microsoft.obj(data.get("body")).get("content", ""))[:MAX_VIEW_CHARS],
+                    has_attachments=bool(data.get("hasAttachments")),
+                    link=microsoft.outlook_link(data.get("webLink"), item.message_ref),
+                )
+    raise InboxError(
+        "That email couldn't be read from the family mailbox. It may have been deleted, or"
+        " the mailbox has been disconnected."
+    )
