@@ -373,3 +373,8 @@ export interface McpServerItem {
   refreshed_at: string | null;
   tools: McpToolItem[];
 }
+
+export interface ChatResponse {
+  conversation_id: string;
+  message: ChatMessageRecord;
+}

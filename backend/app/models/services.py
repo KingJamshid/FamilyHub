@@ -7,6 +7,7 @@ from app.integrations.secrets import SecretBox
 from app.models.ollama import OllamaProvider
 from app.models.router import ModelRouter
 from app.tools.registry import ToolRegistry
+from app.voice import VoiceServices, build_voice
 
 
 @dataclass
@@ -15,6 +16,7 @@ class AIServices:
     tools: ToolRegistry = field(default_factory=ToolRegistry)
     secrets: SecretBox = field(default_factory=lambda: SecretBox([]))
     ollama: OllamaProvider | None = None
+    voice: VoiceServices = field(default_factory=VoiceServices)
 
 
 def default_tools() -> ToolRegistry:
@@ -64,4 +66,5 @@ def build_ai_services(settings: Settings) -> AIServices:
         tools=default_tools(),
         secrets=SecretBox.from_settings(settings),
         ollama=ollama,
+        voice=build_voice(settings),
     )

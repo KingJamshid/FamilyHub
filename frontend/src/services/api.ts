@@ -149,3 +149,25 @@ export async function apiDownload(path: string): Promise<Blob> {
   const response = await withAuthRetry(() => fetch(path, { headers: authHeaders() }));
   return response.blob();
 }
+
+/** POST multipart form data built by `fill` (for audio recordings and the like). */
+export async function apiPostForm<T>(path: string, fill: (form: FormData) => void): Promise<T> {
+  const response = await withAuthRetry(() => {
+    const form = new FormData();
+    fill(form);
+    return fetch(path, { method: "POST", headers: authHeaders(), body: form });
+  });
+  return (await response.json()) as T;
+}
+
+/** POST JSON and receive binary data back (e.g. spoken audio). */
+export async function apiPostForBlob(path: string, body: unknown): Promise<Blob> {
+  const response = await withAuthRetry(() =>
+    fetch(path, {
+      method: "POST",
+      headers: { ...authHeaders(), "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  );
+  return response.blob();
+}

@@ -79,6 +79,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/briefing"),
     ("GET", "/api/v1/mcp/servers"),
     ("GET", "/api/v1/mcp/platform"),
+    ("GET", "/api/v1/voice/config"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -90,6 +91,8 @@ BODY_ROUTES = {
     ("POST", "/api/v1/task-lists"),
     ("POST", "/api/v1/chat"),
     ("POST", "/api/v1/reminders"),
+    ("POST", "/api/v1/speech"),
+    ("POST", "/api/v1/chat/voice"),  # conversation_id form field: see test_voice.py
 }
 
 
@@ -259,6 +262,11 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
             },
             headers=frank.headers,
         )
+        speech = await client.post(
+            "/api/v1/speech",
+            json={"message_id": str(world.conversation_id)},  # any foreign id
+            headers=frank.headers,
+        )
         child_list = await client.post(
             "/api/v1/task-lists",
             json={
@@ -275,6 +283,7 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
     assert assign.status_code == 404
     assert chat.status_code == 404
     assert remind.status_code == 404
+    assert speech.status_code == 404
     # frank isn't dan's guardian: refused before anything is looked up.
     assert child_list.status_code == 403
 

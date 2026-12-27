@@ -3,6 +3,7 @@ import type {
   BriefingSetting,
   ChannelIdentity,
   ChatMessageRecord,
+  ChatResponse,
   ConfirmationOutcome,
   Connection,
   Conversation,
@@ -38,7 +39,14 @@ import type {
   User,
   Vault,
 } from "../types/api";
-import { apiDownload, apiRequest, apiUpload, setAccessToken } from "./api";
+import {
+  apiDownload,
+  apiPostForBlob,
+  apiPostForm,
+  apiRequest,
+  apiUpload,
+  setAccessToken,
+} from "./api";
 
 const enc = encodeURIComponent;
 
@@ -348,3 +356,15 @@ export const setMcpTool = (serverId: string, toolId: string, enabled: boolean, r
   });
 export const removeMcpServer = (id: string) =>
   apiRequest<undefined>(`/api/v1/mcp/servers/${enc(id)}`, { method: "DELETE" });
+
+// --- Voice ------------------------------------------------------------------------------
+
+export const voiceConfig = () =>
+  apiRequest<{ listen: boolean; speak: boolean }>("/api/v1/voice/config");
+export const sendVoice = (audio: Blob, conversationId: string | null) =>
+  apiPostForm<ChatResponse & { transcript: string }>("/api/v1/chat/voice", (form) => {
+    form.append("audio", audio, "recording.webm");
+    if (conversationId) form.append("conversation_id", conversationId);
+  });
+export const speakMessage = (messageId: string) =>
+  apiPostForBlob("/api/v1/speech", { message_id: messageId });

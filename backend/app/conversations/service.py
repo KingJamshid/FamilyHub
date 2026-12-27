@@ -148,6 +148,26 @@ async def list_messages(
     return list(rows.scalars().all())
 
 
+async def get_assistant_message(
+    session: AsyncSession, ctx: TenantContext, message_id: uuid.UUID
+) -> ConversationMessage:
+    """One of the caller's own assistant replies (conversations are private to their owner)."""
+    message = (
+        await session.execute(
+            select(ConversationMessage)
+            .join(Conversation, Conversation.id == ConversationMessage.conversation_id)
+            .where(
+                ConversationMessage.id == message_id,
+                ConversationMessage.role == "assistant",
+                Conversation.owner_membership_id == ctx.membership_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if message is None or not message.content:
+        raise NotFoundError
+    return message
+
+
 async def rename_conversation(
     session: AsyncSession, ctx: TenantContext, conversation_id: uuid.UUID, title: str
 ) -> Conversation:

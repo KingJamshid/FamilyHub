@@ -7,6 +7,7 @@ the background; provider message ids de-duplicate any retries.
 """
 
 import asyncio
+import base64
 import hmac
 import json
 from datetime import UTC, datetime
@@ -47,9 +48,9 @@ def _handle_later(request: Request, channel: MessagingChannel, message: dict[str
 
     async def run() -> None:
         try:
-            if not text:
-                # Not text (an image, sticker or voice note before Phase 5): say so
-                # rather than stay silent.
+            is_voice = message.get("type") == "audio"
+            if not text and not is_voice:
+                # Not text (an image or sticker): say so rather than stay silent.
                 await _say(app, channel, message, TEXT_ONLY)
                 return
             await handle_inbound(
@@ -60,6 +61,7 @@ def _handle_later(request: Request, channel: MessagingChannel, message: dict[str
                 address=message["from"],
                 text=text,
                 provider_message_id=message["id"],
+                audio=(lambda: _fetch_audio(app, message)) if is_voice else None,
             )
         except Exception:
             logger.exception("inbound_message_failed", channel=channel.name)
@@ -67,6 +69,13 @@ def _handle_later(request: Request, channel: MessagingChannel, message: dict[str
     task = asyncio.create_task(run())
     _running.add(task)
     task.add_done_callback(_running.discard)
+
+
+async def _fetch_audio(app: Any, message: dict[str, str]) -> bytes:
+    """The voice note: sent inline by the bridge, or downloaded from Meta (Cloud API)."""
+    if message.get("audio"):
+        return base64.b64decode(message["audio"], validate=True)
+    return await whatsapp.download_media(app.state.settings, message.get("media_id", ""))
 
 
 async def _say(app: Any, channel: MessagingChannel, message: dict[str, str], text: str) -> None:
@@ -143,6 +152,7 @@ async def bridge_webhook(request: Request, settings: SettingsDep) -> Response:
         "from": str(raw.get("from", "")),
         "type": str(raw.get("type", "text")),
         "text": str(raw.get("text", "")),
+        "audio": str(raw.get("audio", ""))[: 14 * 1024 * 1024],  # base64 voice note, if any
     }
     if message["id"] and message["from"]:
         _handle_later(request, channel, message)

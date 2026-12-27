@@ -17,6 +17,7 @@ import { createServer } from "node:http";
 
 import makeWASocket, {
   DisconnectReason,
+  downloadMediaMessage,
   fetchLatestBaileysVersion,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
@@ -30,6 +31,7 @@ const JARVIS = (process.env.JARVIS_API_URL ?? "http://127.0.0.1:8000").replace(/
 const PORT = Number(process.env.BRIDGE_PORT ?? 3010);
 const AUTH_DIR = process.env.AUTH_DIR ?? "./auth";
 const MAX_BODY = 64 * 1024;
+const MAX_AUDIO = 10 * 1024 * 1024;
 
 if (SECRET.length < 32) {
   console.error("Set WHATSAPP_BRIDGE_SECRET (at least 32 characters, same as backend/.env).");
@@ -56,7 +58,17 @@ async function forward(msg) {
     return;
   }
   const { type, text } = messageText(msg.message);
-  const body = JSON.stringify({ id: msg.key.id, from, type, text });
+  // Voice notes are passed on (Jarvis transcribes them locally); 10 MB at most.
+  let audio = "";
+  if (type === "audio") {
+    try {
+      const buffer = await downloadMediaMessage(msg, "buffer", {});
+      if (buffer.length <= MAX_AUDIO) audio = buffer.toString("base64");
+    } catch {
+      console.warn("Couldn't download a voice note.");
+    }
+  }
+  const body = JSON.stringify({ id: msg.key.id, from, type, text, audio });
   try {
     const response = await fetch(`${JARVIS}/api/v1/webhooks/whatsapp-bridge`, {
       method: "POST",

@@ -16,6 +16,7 @@ conversation. The tenant is never taken from the content.
 
 import re
 import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
@@ -42,6 +43,7 @@ from app.tenancy import service as tenancy_service
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext, UserContext
 from app.tenancy.transactions import tenant_transaction
+from app.voice import family_names
 
 logger = structlog.get_logger(__name__)
 
@@ -74,6 +76,8 @@ HELP = (
     "• To unlink this number, go to Settings in the Jarvis app."
 )
 NO_TENANT = "You're not in an active family on Jarvis right now. Reply SWITCH to choose one."
+NO_VOICE = "Voice notes aren't set up on this Jarvis yet. Please type your message."
+UNHEARD = "Sorry, I couldn't make out that voice note. Could you type it instead?"
 
 
 @dataclass(slots=True)
@@ -220,6 +224,27 @@ async def _switch(engine: AsyncEngine, sender: Sender, choice: str | None) -> st
         return f"Switched to {chosen.tenant_name}."
 
 
+@dataclass(frozen=True, slots=True)
+class Heard:
+    text: str | None  # the transcript, or None when `reply` should be sent instead
+    reply: str = ""
+
+
+async def _transcribe(
+    engine: AsyncEngine, ai: AIServices, sender: Sender, audio: Callable[[], Awaitable[bytes]]
+) -> Heard:
+    transcriber = ai.voice.transcriber
+    if transcriber is None:
+        return Heard(None, NO_VOICE)
+    try:
+        recording = await audio()
+        hints = await family_names(engine, sender.ctx) if sender.ctx else []
+        return Heard(await transcriber.transcribe(recording, hints))
+    except Exception:  # download, decoding or model errors all end the same way
+        logger.warning("voice_note_failed")
+        return Heard(None, UNHEARD)
+
+
 async def handle_inbound(
     engine: AsyncEngine,
     ai: AIServices,
@@ -229,14 +254,17 @@ async def handle_inbound(
     address: str,
     text: str,
     provider_message_id: str,
+    audio: Callable[[], Awaitable[bytes]] | None = None,
 ) -> InboundResult:
+    """`audio` fetches a voice note. It is only called once the sender is identified, so
+    a stranger's recording is never downloaded or transcribed."""
     normalised = identities.normalise_address(channel.name, address)
     if normalised is None:
         return InboundResult(False)
     if not await first_time(engine, channel.name, provider_message_id):
         return InboundResult(False)
     content = text.strip()[:MAX_INBOUND_CHARS]
-    if not content:
+    if not content and audio is None:
         return InboundResult(True)
 
     link = identities.LINK_MESSAGE.match(content)
@@ -250,6 +278,13 @@ async def handle_inbound(
     if sender is None:
         await _reply(channel, settings, normalised, UNLINKED)
         return InboundResult(True, UNLINKED, ["unlinked"])
+
+    if audio is not None and not content:
+        heard = await _transcribe(engine, ai, sender, audio)
+        if heard.text is None:
+            await _reply(channel, settings, normalised, heard.reply)
+            return InboundResult(True, heard.reply, ["voice_not_heard"])
+        content = heard.text[:MAX_INBOUND_CHARS]
 
     word = content.lower().rstrip(".!")
     switch = SWITCH.match(content)

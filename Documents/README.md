@@ -66,6 +66,8 @@ calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is 
   Reply YES or NO when Jarvis asks before doing something, and SWITCH to change family.
 - **Extra tools through MCP servers:** owners switch individual tools on in **Connections**.
   Jarvis asks before using any tool that isn't marked read-only.
+- **Voice:** talk to Jarvis with the 🎤 button in Chat, or send a WhatsApp voice note.
+  Jarvis can also read its replies aloud. Speech is processed on this PC, never in the cloud.
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

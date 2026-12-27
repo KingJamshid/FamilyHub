@@ -1,6 +1,8 @@
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
+from pydantic import BaseModel
 
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.schemas import (
@@ -13,6 +15,7 @@ from app.api.schemas import (
     MemoryOut,
     MessageOut,
     RenameConversationRequest,
+    RequestModel,
     UpdateFactRequest,
     UpdateMemoryRequest,
 )
@@ -21,6 +24,7 @@ from app.memory import service as memory
 from app.memory.service import FactView, MemoryView
 from app.models.services import AIServices
 from app.tenancy.transactions import tenant_transaction
+from app.voice import MAX_AUDIO_BYTES, VoiceError, VoiceUnavailableError, family_names
 
 router = APIRouter(tags=["chat"])
 
@@ -66,6 +70,39 @@ async def delete_conversation(
     await conversations.delete_conversation(session, ctx, conversation_id)
 
 
+async def _turn(
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    ctx: CurrentTenant,
+    content: str,
+    conversation_id: uuid.UUID | None,
+) -> ChatResponse:
+    """Run one whole chat turn and return the stored reply."""
+    found_conversation: str | None = None
+    message_id: str | None = None
+    async for event in conversations.chat_turn(
+        engine,
+        _ai(request),
+        ctx,
+        settings=settings,
+        content=content,
+        conversation_id=conversation_id,
+    ):
+        if event["type"] == "conversation":
+            found_conversation = event["conversation_id"]
+        elif event["type"] == "done":
+            message_id = event["message_id"]
+    if found_conversation is None or message_id is None:  # chat_turn always emits both
+        raise RuntimeError("chat turn ended without a reply")
+    async with tenant_transaction(engine, ctx) as session:
+        messages = await conversations.list_messages(session, ctx, uuid.UUID(found_conversation))
+    reply = next(m for m in messages if str(m.id) == message_id)
+    return ChatResponse(
+        conversation_id=uuid.UUID(found_conversation), message=MessageOut.model_validate(reply)
+    )
+
+
 @router.post("/chat")
 async def chat(
     body: ChatRequest,
@@ -74,29 +111,66 @@ async def chat(
     settings: SettingsDep,
     ctx: CurrentTenant,
 ) -> ChatResponse:
-    """Non-streaming chat (used by tests and future channels). The web app uses the WebSocket."""
-    conversation_id: str | None = None
-    message_id: str | None = None
-    async for event in conversations.chat_turn(
-        engine,
-        _ai(request),
-        ctx,
-        settings=settings,
-        content=body.content,
-        conversation_id=body.conversation_id,
-    ):
-        if event["type"] == "conversation":
-            conversation_id = event["conversation_id"]
-        elif event["type"] == "done":
-            message_id = event["message_id"]
-    if conversation_id is None or message_id is None:  # chat_turn always emits both
-        raise RuntimeError("chat turn ended without a reply")
-    async with tenant_transaction(engine, ctx) as session:
-        messages = await conversations.list_messages(session, ctx, uuid.UUID(conversation_id))
-    reply = next(m for m in messages if str(m.id) == message_id)
-    return ChatResponse(
-        conversation_id=uuid.UUID(conversation_id), message=MessageOut.model_validate(reply)
-    )
+    """Non-streaming chat (used by tests and channels). The web app uses the WebSocket."""
+    return await _turn(request, engine, settings, ctx, body.content, body.conversation_id)
+
+
+# --- Voice --------------------------------------------------------------------------
+
+
+class VoiceConfig(BaseModel):
+    listen: bool  # speech-to-text available
+    speak: bool  # spoken replies available
+
+
+class VoiceChatResponse(ChatResponse):
+    transcript: str
+
+
+class SpeechRequest(RequestModel):
+    message_id: uuid.UUID
+
+
+@router.get("/voice/config")
+async def voice_config(request: Request, _ctx: CurrentTenant) -> VoiceConfig:
+    voice = _ai(request).voice
+    return VoiceConfig(listen=voice.transcriber is not None, speak=voice.synthesizer is not None)
+
+
+@router.post("/chat/voice")
+async def voice_chat(
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    ctx: CurrentTenant,
+    audio: Annotated[UploadFile, File()],
+    conversation_id: Annotated[uuid.UUID | None, Form()] = None,
+) -> VoiceChatResponse:
+    """Push-to-talk: the recording is transcribed on this machine, then handled like a
+    typed message. The audio itself is not stored."""
+    transcriber = _ai(request).voice.transcriber
+    if transcriber is None:
+        raise VoiceUnavailableError
+    data = await audio.read(MAX_AUDIO_BYTES + 1)
+    if len(data) > MAX_AUDIO_BYTES:
+        raise VoiceError("That recording is too large.")
+    transcript = await transcriber.transcribe(data, await family_names(engine, ctx))
+    reply = await _turn(request, engine, settings, ctx, transcript, conversation_id)
+    return VoiceChatResponse(transcript=transcript, **reply.model_dump())
+
+
+@router.post("/speech")
+async def speech(
+    body: SpeechRequest, request: Request, session: DbSession, ctx: CurrentTenant
+) -> Response:
+    """One of the caller's own assistant replies, read aloud (WAV)."""
+    # Check access first, so another family's id is always "not found".
+    message = await conversations.get_assistant_message(session, ctx, body.message_id)
+    synthesizer = _ai(request).voice.synthesizer
+    if synthesizer is None:
+        raise VoiceUnavailableError
+    audio = await synthesizer.speak(message.content)
+    return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 
 # --- Memories -----------------------------------------------------------------------

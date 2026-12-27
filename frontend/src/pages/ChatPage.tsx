@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
 import { Button, ErrorText } from "../components/ui";
+import VoiceButton, { SpeakToggle } from "../components/VoiceButton";
 import { type ChatEvent, ChatSocket } from "../services/chatSocket";
 import * as jarvis from "../services/jarvis";
+import { playReply, speakRepliesEnabled } from "../services/voice";
 import { useAuth } from "../stores/auth";
 import type { ChatMessageRecord, ChatSource, PendingConfirmation } from "../types/api";
 
@@ -209,6 +211,9 @@ export default function ChatPage() {
           break;
         case "done": {
           const id = conversationRef.current;
+          if (speakRepliesEnabled() && event.status === "complete") {
+            void playReply(event.message_id).catch(() => undefined);
+          }
           setConversationId(id);
           void queryClient.invalidateQueries({ queryKey: ["confirmations", id] });
           void queryClient.invalidateQueries({ queryKey: ["messages", id] }).then(() => {
@@ -365,6 +370,34 @@ export default function ChatPage() {
             onChange={(e) => setDraft(e.target.value)}
             disabled={busy}
           />
+          <VoiceButton
+            conversationId={conversationId}
+            disabled={busy}
+            onStart={() => {
+              setError(null);
+              setPending("🎤 …");
+              setReply({ ...EMPTY_REPLY, status: "thinking" });
+            }}
+            onDone={(result) => {
+              setConversationId(result.conversation_id);
+              void queryClient.invalidateQueries({ queryKey: ["conversations"] });
+              void queryClient.invalidateQueries({
+                queryKey: ["confirmations", result.conversation_id],
+              });
+              void queryClient
+                .invalidateQueries({ queryKey: ["messages", result.conversation_id] })
+                .then(() => {
+                  setPending(null);
+                  setReply(null);
+                });
+              if (speakRepliesEnabled()) void playReply(result.message.id).catch(() => undefined);
+            }}
+            onError={(err) => {
+              setError(err);
+              setPending(null);
+              setReply(null);
+            }}
+          />
           {busy ? (
             <Button type="button" variant="secondary" onClick={() => socket.current?.cancel()}>
               Stop
@@ -375,6 +408,9 @@ export default function ChatPage() {
             </Button>
           )}
         </form>
+        <div className="flex justify-end px-3 pb-2">
+          <SpeakToggle />
+        </div>
         <ErrorText error={error} />
       </section>
     </div>

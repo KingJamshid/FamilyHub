@@ -85,6 +85,14 @@ class Settings(BaseSettings):
     # Where Microsoft sends the user back after consent (the API's callback URL).
     public_api_url: str = "http://localhost:5173"
 
+    # --- Voice (Phase 5; needs `uv sync --extra voice`) ---
+    # faster-whisper model for speech-to-text, e.g. "base.en" or "small.en". Empty = off.
+    voice_stt_model: str = "base.en"
+    # Piper voice (.onnx) for spoken replies, e.g. ./var/voices/en_GB-alba-medium.onnx.
+    voice_tts_model: str = ""
+    voice_models_dir: str = "./var/whisper"
+    voice_max_seconds: int = 120
+
     # MCP servers the operator allows (local programs or URLs); families can switch them
     # on. JSON list, see Documents/PREREQUISITES.md. Empty = none.
     mcp_servers_file: str = ""

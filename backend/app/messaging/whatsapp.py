@@ -107,6 +107,36 @@ class CloudChannel:
         return SendResult(True, provider_message_id=str(messages[0].get("id", "")) or None)
 
 
+MAX_MEDIA_BYTES = 10 * 1024 * 1024
+
+
+async def download_media(settings: Settings, media_id: str) -> bytes:
+    """A voice note from the Cloud API: look up its (short-lived) URL, then fetch it, both
+    with Jarvis's token. Only Meta's own hosts are contacted."""
+    if not media_id.isdigit():
+        raise ValueError("bad media id")
+    token = {"Authorization": f"Bearer {settings.whatsapp_cloud_token.get_secret_value()}"}
+    async with _client() as client:
+        meta = await client.get(
+            f"https://graph.facebook.com/{settings.whatsapp_graph_version}/{media_id}",
+            headers=token,
+        )
+        meta.raise_for_status()
+        url = str(cast(dict[str, Any], meta.json()).get("url", ""))
+        host = httpx.URL(url).host if url else ""
+        if not url.startswith("https://") or not (
+            host.endswith(".fbcdn.net")
+            or host.endswith(".whatsapp.net")
+            or host == "lookaside.fbsbx.com"
+        ):
+            raise ValueError("unexpected media host")
+        response = await client.get(url, headers=token)
+        response.raise_for_status()
+    if len(response.content) > MAX_MEDIA_BYTES:
+        raise ValueError("voice note too large")
+    return response.content
+
+
 def parse_cloud_webhook(body: dict[str, Any]) -> list[dict[str, str]]:
     """Incoming messages in a Cloud API webhook: [{id, from, type, text}]. Status updates
     (sent/delivered/read) are ignored."""
@@ -121,12 +151,14 @@ def parse_cloud_webhook(body: dict[str, Any]) -> list[dict[str, str]]:
                     text = str(cast(dict[str, Any], message.get("text") or {}).get("body", ""))
                 elif kind == "button":
                     text = str(cast(dict[str, Any], message.get("button") or {}).get("text", ""))
+                media = cast(dict[str, Any], message.get("audio") or {}) if kind == "audio" else {}
                 found.append(
                     {
                         "id": str(message.get("id", "")),
                         "from": str(message.get("from", "")),
                         "type": kind,
                         "text": text,
+                        "media_id": str(media.get("id", "")),
                     }
                 )
     return found
