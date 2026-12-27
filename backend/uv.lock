@@ -1049,6 +1049,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "beautifulsoup4" },
     { name = "cryptography" },
+    { name = "defusedxml" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "icalendar" },
@@ -1077,6 +1078,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "ruff" },
     { name = "types-beautifulsoup4" },
+    { name = "types-defusedxml" },
     { name = "types-python-dateutil" },
 ]
 
@@ -1088,6 +1090,7 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.32.0" },
     { name = "beautifulsoup4", specifier = ">=4.15.0" },
     { name = "cryptography", specifier = ">=51.0.1" },
+    { name = "defusedxml", specifier = ">=0.7.1" },
     { name = "fastapi", specifier = ">=0.168.4" },
     { name = "httpx", specifier = ">=0.29.0" },
     { name = "icalendar", specifier = ">=7.3.3" },
@@ -1116,6 +1119,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=1.5.0" },
     { name = "ruff", specifier = ">=0.17.8" },
     { name = "types-beautifulsoup4", specifier = ">=4.12.0.20250516" },
+    { name = "types-defusedxml", specifier = ">=0.7.0.20261226" },
     { name = "types-python-dateutil", specifier = ">=2.9.0.20261223" },
 ]
 
@@ -2453,6 +2457,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6d/d1/32b410f6d65eda94d3dfb0b3d0ca151f12cb1dc4cef731dcf7cbfd8716ff/types_beautifulsoup4-4.12.0.20250516.tar.gz", hash = "sha256:aa19dd73b33b70d6296adf92da8ab8a0c945c507e6fb7d5db553415cc77b417e", size = 16628, upload-time = "2025-05-16T03:09:09.93Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/7c/79/d84de200a80085b32f12c5820d4fd0addcbe7ba6dce8c1c9d8605e833c8e/types_beautifulsoup4-4.12.0.20250516-py3-none-any.whl", hash = "sha256:5923399d4a1ba9cc8f0096fe334cc732e130269541d66261bb42ab039c0376ee", size = 16879, upload-time = "2025-05-16T03:09:09.051Z" },
+]
+
+[[package]]
+name = "types-defusedxml"
+version = "0.7.0.20261226"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f7/70/dea86568d791e79932e42799539a154dfc8863b186c9d76146c5943696a8/types_defusedxml-0.7.0.20261226.tar.gz", hash = "sha256:c383af62864f9d1e54855cf7ed6257df639d756e00e3732202ea492e505cec5a", size = 11006, upload-time = "2026-12-26T07:56:23.468Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/b2/63/a3c3533f664aa1440a6a68fa844b8026948f4719ee395476dd040db2cf39/types_defusedxml-0.7.0.20261226-py3-none-any.whl", hash = "sha256:c08b7a1da8ba7ad404b78dfbd70a13cf110d8a28341f03423573d61d238bff43", size = 13583, upload-time = "2026-12-26T07:56:22.743Z" },
 ]
 
 [[package]]

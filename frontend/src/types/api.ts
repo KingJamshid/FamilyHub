@@ -275,13 +275,13 @@ export interface FactItem {
 
 export interface Connection {
   id: string;
-  kind: "ical" | "microsoft";
+  kind: "ical" | "microsoft" | "caldav" | "imap" | "google";
   display_name: string;
   scope: "personal" | "family";
   status: "pending" | "active" | "error" | "revoked";
   last_error: string | null;
   last_synced_at: string | null;
-  details: { host?: string; account?: string };
+  details: { host?: string; account?: string; calendars?: string[] };
   can_manage: boolean;
 }
 

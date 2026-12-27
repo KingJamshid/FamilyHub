@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 
+import { ConnectICloud } from "../components/ConnectAccounts";
 import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
@@ -14,6 +15,14 @@ const MICROSOFT_RESULT: Record<string, { text: string; good: boolean }> = {
   error: { text: "Microsoft sign-in didn't work. Please try again.", good: false },
 };
 
+const KIND_LABELS: Record<Connection["kind"], string> = {
+  ical: "Calendar link (read-only)",
+  microsoft: "Outlook mail and calendar",
+  caldav: "Calendar Jarvis can change",
+  imap: "Email account",
+  google: "Google Calendar",
+};
+
 function ConnectionRow({ connection }: { connection: Connection }) {
   const queryClient = useQueryClient();
   const [confirming, setConfirming] = useState(false);
@@ -21,8 +30,12 @@ function ConnectionRow({ connection }: { connection: Connection }) {
     mutationFn: () => jarvis.removeConnection(connection.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["integrations"] }),
   });
-  const kind = connection.kind === "microsoft" ? "Outlook mail and calendar" : "Calendar link";
-  const where = connection.details.host ? ` · ${connection.details.host}` : "";
+  const kind = KIND_LABELS[connection.kind];
+  const where = connection.details.calendars?.length
+    ? ` · ${connection.details.calendars.join(", ")}`
+    : connection.details.host
+      ? ` · ${connection.details.host}`
+      : "";
 
   return (
     <li className="flex items-start justify-between gap-3 py-3" data-testid="connection">
@@ -219,6 +232,7 @@ export default function IntegrationsPage() {
           {available.data.microsoft && permissions.has("email.read") && (
             <ConnectMicrosoft connected={hasMicrosoft} />
           )}
+          {permissions.has("calendar.read") && <ConnectICloud />}
         </div>
       )}
 

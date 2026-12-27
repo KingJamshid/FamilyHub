@@ -219,3 +219,50 @@ async def save_microsoft(
         metadata={"kind": "microsoft"},
     )
     return connection
+
+
+async def add_account(
+    session: AsyncSession,
+    ctx: TenantContext,
+    box: SecretBox,
+    *,
+    kind: str,
+    display_name: str,
+    config: dict[str, Any],
+    secret: dict[str, Any],
+) -> IntegrationConnection:
+    """A personal account with a password (CalDAV calendar, IMAP/SMTP email). The caller
+    has already checked that the credentials work."""
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    require(ctx, P.CALENDAR_READ if kind == "caldav" else P.EMAIL_READ)
+    connection_id = uuid.uuid4()
+    connection = IntegrationConnection(
+        id=connection_id,
+        tenant_id=ctx.tenant_id,
+        owner_membership_id=ctx.membership_id,
+        visibility="private",
+        kind=kind,
+        display_name=display_name.strip()[:120],
+        config=config,
+        secret_ciphertext=box.seal(ctx.tenant_id, connection_id, secret),
+        created_by_membership_id=ctx.membership_id,
+    )
+    session.add(connection)
+    await session.flush()
+    await record(
+        session,
+        ctx,
+        "integration.connected",
+        resource_type="integration",
+        resource_id=connection_id,
+        metadata={"kind": kind},
+    )
+    return connection
+
+
+def own_accounts(
+    connections: list[IntegrationConnection], ctx: TenantContext
+) -> list[IntegrationConnection]:
+    """Only the member's own: a personal account is never used on someone else's behalf."""
+    return [c for c in connections if c.owner_membership_id == ctx.membership_id]

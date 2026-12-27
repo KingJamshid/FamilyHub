@@ -7,15 +7,15 @@ ones (RLS enforces the same). Microsoft calendars join this tool in Phase 4a.3.
 import asyncio
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
-from typing import Any
+from typing import Any, cast
 
 import structlog
 from pydantic import Field
 from sqlalchemy import select, update
 
 from app.database.entities import IntegrationConnection, Tenant
-from app.integrations import ical, microsoft
-from app.integrations.service import active_connections, open_secret
+from app.integrations import caldav, ical, microsoft
+from app.integrations.service import active_connections, open_secret, own_accounts
 from app.tasks.recurrence import zone
 from app.tenancy.catalogue import P
 from app.tenancy.transactions import tenant_transaction
@@ -75,11 +75,59 @@ async def _feeds(tool_ctx: ToolContext) -> tuple[list[Feed], tzinfo]:
     return feeds, zone(tz_name)
 
 
+@dataclass(frozen=True, slots=True)
+class DavAccount:
+    """A member's own CalDAV account (e.g. iCloud) and the calendars found in it."""
+
+    connection: IntegrationConnection
+    account: caldav.Account
+    calendars: list[caldav.RemoteCalendar]
+
+    @property
+    def default(self) -> caldav.RemoteCalendar:
+        wanted = self.connection.config.get("default_calendar")
+        return next((c for c in self.calendars if c.href == wanted), self.calendars[0])
+
+
+async def _dav_accounts(tool_ctx: ToolContext) -> list[DavAccount]:
+    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
+        connections = own_accounts(
+            await active_connections(session, tool_ctx.ctx, "caldav"), tool_ctx.ctx
+        )
+    accounts: list[DavAccount] = []
+    for c in connections:
+        secret = open_secret(tool_ctx.secrets, c)
+        calendars = [
+            caldav.RemoteCalendar(str(x["href"]), str(x["name"]))
+            for x in cast(list[dict[str, Any]], c.config.get("calendars") or [])
+        ]
+        if secret and calendars:
+            account = caldav.Account(
+                str(secret["url"]), str(secret["username"]), str(secret["password"])
+            )
+            accounts.append(DavAccount(c, account, calendars))
+    return accounts
+
+
+def _dav_for_ref(accounts: list[DavAccount], ref: str) -> tuple[DavAccount, str] | None:
+    """Only events inside the member's own calendars: a model-supplied id can't point a
+    change (made with their password) anywhere else."""
+    href = ref.removeprefix("caldav:")
+    for dav in accounts:
+        if any(href.startswith(c.href) and href != c.href for c in dav.calendars):
+            return dav, href
+    return None
+
+
 async def _has_calendars(tool_ctx: ToolContext) -> bool:
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
         if await active_connections(session, tool_ctx.ctx, "ical"):
             return True
-    return await has_microsoft(tool_ctx)
+    return await has_microsoft(tool_ctx) or bool(await _dav_accounts(tool_ctx))
+
+
+async def _has_writable(tool_ctx: ToolContext) -> bool:
+    return await has_microsoft(tool_ctx) or bool(await _dav_accounts(tool_ctx))
 
 
 def _graph_time(value: dict[str, Any]) -> datetime:
@@ -135,7 +183,8 @@ def _format(event: ical.CalendarEvent, tz: tzinfo) -> str:
 async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult:
     feeds, tz = await _feeds(tool_ctx)
     outlook = await has_microsoft(tool_ctx)
-    if not feeds and not outlook:
+    dav_accounts = await _dav_accounts(tool_ctx)
+    if not feeds and not outlook and not dav_accounts:
         return ToolResult(True, "No calendars are connected yet.")
     first = args.start_date or datetime.now(tz).date()
     query = (args.query or "").strip() or None
@@ -149,6 +198,14 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
             events += await _outlook_events(tool_ctx, window_start, window_end)
         except microsoft.MicrosoftError as exc:
             problems.append(f"Outlook: {exc.message}")
+    for dav in dav_accounts:
+        for remote in dav.calendars:
+            try:
+                events += await caldav.events(
+                    dav.account, remote, window_start, window_end, tz, query=query
+                )
+            except caldav.CalDavError as exc:
+                problems.append(f"{remote.name}: {exc.message}")
     for feed in feeds:
         try:
             calendar = await ical.load_calendar(
@@ -216,7 +273,7 @@ CALENDAR_LIST = ToolDefinition(
 )
 
 
-# --- Outlook calendar changes -------------------------------------------------------
+# --- Changing calendars (Outlook and CalDAV/iCloud) --------------------------------
 
 
 class CreateEventArgs(ToolArgs):
@@ -224,6 +281,13 @@ class CreateEventArgs(ToolArgs):
     start: datetime = Field(description="Start, local time, e.g. 2026-12-31T16:00")
     duration_minutes: int = Field(default=60, ge=5, le=60 * 24)
     location: str | None = Field(default=None, max_length=200)
+    calendar: str | None = Field(
+        default=None,
+        max_length=80,
+        description=(
+            "Which calendar, by name (e.g. 'Home', 'Outlook'). Leave out for their main one."
+        ),
+    )
 
 
 async def _tenant_zone(tool_ctx: ToolContext) -> tuple[tzinfo, str]:
@@ -250,12 +314,12 @@ def _event_body(
     return body
 
 
-async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResult:
+async def _create_in_outlook(
+    tool_ctx: ToolContext, args: CreateEventArgs, start: datetime, tz_name: str
+) -> ToolResult:
     graph = await graph_client(tool_ctx)
     if graph is None:
         return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
-    tz, tz_name = await _tenant_zone(tool_ctx)
-    start = args.start.astimezone(tz) if args.start.tzinfo else args.start
     try:
         created = await graph.request(
             "POST",
@@ -271,34 +335,106 @@ async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResu
     )
 
 
+def _local(moment: datetime, tz: tzinfo) -> datetime:
+    return moment.astimezone(tz) if moment.tzinfo else moment.replace(tzinfo=tz)
+
+
+async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResult:
+    tz, tz_name = await _tenant_zone(tool_ctx)
+    start = _local(args.start, tz)
+    outlook = await has_microsoft(tool_ctx)
+    dav_accounts = await _dav_accounts(tool_ctx)
+    choices: list[tuple[str, tuple[DavAccount, caldav.RemoteCalendar] | None]] = (
+        [("Outlook", None)] if outlook else []
+    )
+    choices += [(c.name, (d, c)) for d in dav_accounts for c in d.calendars]
+    if not choices:
+        return ToolResult.error("NOT_CONNECTED", "No calendar Jarvis can add to is connected.")
+    if args.calendar:
+        wanted = args.calendar.strip().lower()
+        matched = [c for c in choices if c[0].lower() == wanted]
+        if not matched:
+            names = ", ".join(name for name, _ in choices)
+            return ToolResult.error(
+                "UNKNOWN_CALENDAR",
+                f"There's no calendar called “{args.calendar}”. Choose from: {names}.",
+            )
+        name, target = matched[0]
+    elif dav_accounts:  # their own iPhone/iCloud calendar first
+        main = dav_accounts[0]
+        name, target = main.default.name, (main, main.default)
+    else:
+        name, target = "Outlook", None
+    if target is None:
+        return await _create_in_outlook(tool_ctx, args, start, tz_name)
+    dav, remote = target
+    try:
+        ref = await caldav.create(
+            dav.account, remote, args.title, start, args.duration_minutes, args.location
+        )
+    except caldav.CalDavError as exc:
+        return ToolResult.error(exc.code, exc.message)
+    return ToolResult(
+        True, f"Added “{args.title}” on {start:%a %d %b %H:%M} to {name} (id: {ref})."
+    )
+
+
 CALENDAR_CREATE = ToolDefinition(
     name="calendar.create",
-    version=1,
-    description="Add an event to the person's own Outlook calendar.",
+    version=2,
+    description="Add an event to one of the person's own calendars (iPhone/iCloud or Outlook).",
     input_model=CreateEventArgs,
     handler=create_event,
     permissions=(P.CALENDAR_WRITE,),
     # Spec §22: creating low-risk personal events can be automatic.
     risk=Risk.MEDIUM,
     data_scopes=("calendar",),
-    available=has_microsoft,
-    summarise=lambda a: f"Add “{a.title}” at {a.start:%a %d %b %H:%M} to Outlook",
+    available=_has_writable,
+    summarise=lambda a: (
+        f"Add “{a.title}” at {a.start:%a %d %b %H:%M} to {a.calendar or 'your calendar'}"
+    ),
 )
 
 
 class UpdateEventArgs(ToolArgs):
-    event_id: str = Field(min_length=10, max_length=300, description="Id from calendar_list")
+    event_id: str = Field(min_length=10, max_length=600, description="Id from calendar_list")
     title: str | None = Field(default=None, max_length=200)
     start: datetime | None = None
     duration_minutes: int | None = Field(default=None, ge=5, le=60 * 24)
     location: str | None = Field(default=None, max_length=200)
 
 
+async def _update_dav(tool_ctx: ToolContext, args: UpdateEventArgs, tz: tzinfo) -> ToolResult:
+    found = _dav_for_ref(await _dav_accounts(tool_ctx), args.event_id)
+    if found is None:
+        return ToolResult.error("UNKNOWN_EVENT", "That event isn't in one of your calendars.")
+    dav, href = found
+    changes: dict[str, Any] = {}
+    if args.title:
+        changes["summary"] = args.title
+    if args.start:
+        start = _local(args.start, tz)
+        changes["dtstart"] = start
+        changes["dtend"] = start + timedelta(minutes=args.duration_minutes or 60)
+        changes["duration"] = None  # DTEND replaces any DURATION
+    if args.location is not None:
+        changes["location"] = args.location or None
+    try:
+        await caldav.update(dav.account, href, changes)
+    except caldav.CalDavError as exc:
+        return ToolResult.error(exc.code, exc.message)
+    return ToolResult(True, "The event was updated.")
+
+
 async def update_event(tool_ctx: ToolContext, args: UpdateEventArgs) -> ToolResult:
+    tz, tz_name = await _tenant_zone(tool_ctx)
+    if not (args.title or args.start or args.location is not None):
+        return ToolResult.error("NOTHING_TO_CHANGE", "Say what should change.")
+    if args.event_id.startswith("caldav:"):
+        return await _update_dav(tool_ctx, args, tz)
     graph = await graph_client(tool_ctx)
     if graph is None:
         return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
-    _tz, tz_name = await _tenant_zone(tool_ctx)
     patch: dict[str, Any] = {}
     if args.title:
         patch["subject"] = args.title
@@ -312,8 +448,6 @@ async def update_event(tool_ctx: ToolContext, args: UpdateEventArgs) -> ToolResu
         }
     if args.location is not None:
         patch["location"] = {"displayName": args.location}
-    if not patch:
-        return ToolResult.error("NOTHING_TO_CHANGE", "Say what should change.")
     try:
         await graph.request("PATCH", f"/me/events/{args.event_id}", body=patch)
     except microsoft.MicrosoftError as exc:
@@ -323,8 +457,11 @@ async def update_event(tool_ctx: ToolContext, args: UpdateEventArgs) -> ToolResu
 
 CALENDAR_UPDATE = ToolDefinition(
     name="calendar.update",
-    version=1,
-    description="Change an Outlook event (title, time or place). The person confirms first.",
+    version=2,
+    description=(
+        "Change an event in one of the person's own calendars (title, time or place), by its"
+        " id from calendar_list. The person confirms first."
+    ),
     input_model=UpdateEventArgs,
     handler=update_event,
     permissions=(P.CALENDAR_WRITE,),
@@ -332,9 +469,9 @@ CALENDAR_UPDATE = ToolDefinition(
     requires_confirmation=True,
     child_requires_approval=True,
     data_scopes=("calendar",),
-    available=has_microsoft,
+    available=_has_writable,
     summarise=lambda a: (
-        "Change an Outlook event"
+        "Change a calendar event"
         + (f" to “{a.title}”" if a.title else "")
         + (f" at {a.start:%a %d %b %H:%M}" if a.start else "")
     ),
@@ -342,13 +479,23 @@ CALENDAR_UPDATE = ToolDefinition(
 
 
 class DeleteEventArgs(ToolArgs):
-    event_id: str = Field(min_length=10, max_length=300, description="Id from calendar_list")
+    event_id: str = Field(min_length=10, max_length=600, description="Id from calendar_list")
     title: str = Field(
         min_length=1, max_length=200, description="The event's title, for the confirmation"
     )
 
 
 async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResult:
+    if args.event_id.startswith("caldav:"):
+        found = _dav_for_ref(await _dav_accounts(tool_ctx), args.event_id)
+        if found is None:
+            return ToolResult.error("UNKNOWN_EVENT", "That event isn't in one of your calendars.")
+        dav, href = found
+        try:
+            await caldav.delete(dav.account, href)
+        except caldav.CalDavError as exc:
+            return ToolResult.error(exc.code, exc.message)
+        return ToolResult(True, f"Deleted “{args.title}”.")
     graph = await graph_client(tool_ctx)
     if graph is None:
         return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
@@ -361,8 +508,11 @@ async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResu
 
 CALENDAR_DELETE = ToolDefinition(
     name="calendar.delete",
-    version=1,
-    description="Delete an Outlook event. The person confirms first.",
+    version=2,
+    description=(
+        "Delete an event from one of the person's own calendars, by its id from"
+        " calendar_list. The person confirms first."
+    ),
     input_model=DeleteEventArgs,
     handler=delete_event,
     permissions=(P.CALENDAR_DELETE,),
@@ -370,6 +520,6 @@ CALENDAR_DELETE = ToolDefinition(
     requires_confirmation=True,
     child_requires_approval=True,
     data_scopes=("calendar",),
-    available=has_microsoft,
-    summarise=lambda a: f"Delete “{a.title}” from Outlook",
+    available=_has_writable,
+    summarise=lambda a: f"Delete “{a.title}” from your calendar",
 )

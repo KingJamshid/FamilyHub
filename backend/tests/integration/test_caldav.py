@@ -1,0 +1,315 @@
+"""iCloud-style CalDAV calendars Jarvis can change, against a simulated server that
+checks the password, redirects to a per-user host like iCloud, and stores real
+iCalendar data."""
+
+import base64
+from collections.abc import Iterator, Sequence
+from typing import Any
+
+import httpx
+import pytest
+from icalendar import Calendar
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from app.integrations import caldav
+from app.models.base import ChatMessage, ToolCall, ToolSpec
+from app.models.fake import FakeLLM
+from app.models.services import AIServices, default_tools
+from app.tools.web import BlockedAddressError
+from tests.integration.world import Actor, World
+
+USER, PASSWORD = "alice@icloud.com", "abcd-efgh-ijkl-mnop"
+HOME = "https://p55-caldav.icloud.com/123/calendars/home/"
+_COMPONENTS = (
+    '<c:supported-calendar-component-set><c:comp name="{}"/></c:supported-calendar-component-set>'
+)
+LESSON = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:lesson-1
+DTSTART;TZID=Europe/London:20261229T170000
+DTEND;TZID=Europe/London:20261229T180000
+SUMMARY:Lila rowing
+LOCATION:Boat club
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+def _multistatus(*responses: str) -> httpx.Response:
+    body = (
+        '<?xml version="1.0"?>'
+        '<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">'
+    )
+    return httpx.Response(207, content=(body + "".join(responses) + "</d:multistatus>").encode())
+
+
+class FakeICloud:
+    def __init__(self) -> None:
+        self.events: dict[str, str] = {f"{HOME}lesson-1.ics": LESSON}
+        self.requests: list[tuple[str, str, bool]] = []  # method, url, carried a password
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        url, method = str(request.url), request.method
+        auth = request.headers.get("authorization")
+        self.requests.append((method, url, auth is not None))
+        expected = "Basic " + base64.b64encode(f"{USER}:{PASSWORD}".encode()).decode()
+        if request.url.host.endswith("icloud.com") and auth != expected:
+            return httpx.Response(401)
+        if method == "PROPFIND" and url == caldav.ICLOUD_URL:
+            return _multistatus(
+                "<d:response><d:href>/</d:href><d:propstat><d:prop><d:current-user-principal>"
+                "<d:href>/123/principal/</d:href></d:current-user-principal></d:prop></d:propstat></d:response>"
+            )
+        if method == "PROPFIND" and url.endswith("/123/principal/"):
+            return _multistatus(
+                "<d:response><d:href>/123/principal/</d:href><d:propstat><d:prop><c:calendar-home-set>"
+                "<d:href>https://p55-caldav.icloud.com/123/calendars/</d:href>"
+                "</c:calendar-home-set></d:prop></d:propstat></d:response>"
+            )
+        if method == "PROPFIND" and url == "https://p55-caldav.icloud.com/123/calendars/":
+            return _multistatus(
+                "<d:response><d:href>/123/calendars/</d:href><d:propstat><d:prop>"
+                "<d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response>",
+                "<d:response><d:href>/123/calendars/home/</d:href><d:propstat><d:prop>"
+                "<d:displayname>Home</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
+                f"{_COMPONENTS.format('VEVENT')}"
+                "</d:prop></d:propstat></d:response>",
+                "<d:response><d:href>/123/calendars/todo/</d:href><d:propstat><d:prop>"
+                "<d:displayname>Reminders</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
+                f"{_COMPONENTS.format('VTODO')}"
+                "</d:prop></d:propstat></d:response>",
+            )
+        if method == "REPORT" and url == HOME:
+            return _multistatus(
+                *(
+                    f"<d:response><d:href>{href.removeprefix('https://p55-caldav.icloud.com')}</d:href>"
+                    f'<d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>{ics}</c:calendar-data>'
+                    "</d:prop></d:propstat></d:response>"
+                    for href, ics in self.events.items()
+                )
+            )
+        if method == "PUT" and url.startswith(HOME):
+            exists = url in self.events
+            if request.headers.get("if-none-match") == "*" and exists:
+                return httpx.Response(412)
+            self.events[url] = request.content.decode()
+            return httpx.Response(204 if exists else 201)
+        if method == "GET" and url in self.events:
+            return httpx.Response(200, text=self.events[url], headers={"ETag": '"1"'})
+        if method == "DELETE" and url in self.events:
+            del self.events[url]
+            return httpx.Response(204)
+        return httpx.Response(404)
+
+    def titles(self) -> list[str]:
+        titles: list[str] = []
+        for ics in self.events.values():
+            calendar: Any = Calendar.from_ical(ics)  # icalendar is only partly typed
+            titles += [str(e.get("SUMMARY")) for e in calendar.walk("VEVENT")]
+        return sorted(titles)
+
+
+@pytest.fixture
+def icloud(
+    monkeypatch: pytest.MonkeyPatch, fake_ai: AIServices, fake_llm: FakeLLM
+) -> Iterator[FakeICloud]:
+    fake = FakeICloud()
+    monkeypatch.setattr(caldav, "transport_override", httpx.MockTransport(fake.handler))
+
+    async def public_except_internal(url: str) -> None:
+        if "internal" in url or "169.254" in url:
+            raise BlockedAddressError("private")
+
+    monkeypatch.setattr(caldav, "check_url", public_except_internal)
+    saved = fake_ai.tools
+    fake_ai.tools = default_tools()
+    yield fake
+    fake_ai.tools = saved
+    fake_llm.tool_script = None
+
+
+async def _connect(
+    client: httpx.AsyncClient, actor: Actor, password: str = PASSWORD
+) -> httpx.Response:
+    return await client.post(
+        "/api/v1/integrations/caldav",
+        json={"username": USER, "password": password},
+        headers=actor.headers,
+    )
+
+
+def _calls(*rounds: list[ToolCall]) -> Any:
+    queue = list(rounds)
+
+    def script(_m: Sequence[ChatMessage], _t: Sequence[ToolSpec]) -> list[ToolCall] | None:
+        return queue.pop(0) if queue else None
+
+    return script
+
+
+async def _chat(client: httpx.AsyncClient, actor: Actor, content: str) -> dict[str, Any]:
+    response = await client.post("/api/v1/chat", json={"content": content}, headers=actor.headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def _tool_output(llm: FakeLLM) -> str:
+    return "\n".join(m.content for m in llm.prompts[-1] if m.role == "tool")
+
+
+async def _confirm(
+    client: httpx.AsyncClient, actor: Actor, reply: dict[str, Any]
+) -> dict[str, Any]:
+    [pending] = (
+        await client.get(
+            "/api/v1/confirmations",
+            params={"conversation_id": reply["conversation_id"]},
+            headers=actor.headers,
+        )
+    ).json()
+    done = await client.post(
+        f"/api/v1/confirmations/{pending['id']}", json={"confirm": True}, headers=actor.headers
+    )
+    return done.json()
+
+
+async def test_connecting_checks_the_password_and_stores_it_encrypted(
+    world: World, icloud: FakeICloud, owner_engine: AsyncEngine
+) -> None:
+    async with world.client() as client:
+        wrong = await _connect(client, world.alice, password="nope")
+        child = await _connect(client, world.dan)
+        ok = await _connect(client, world.alice)
+    assert wrong.status_code == 502
+    assert "didn't accept that username and password" in wrong.json()["error"]["message"]
+    assert child.status_code == 403
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["details"] == {
+        "host": "caldav.icloud.com",
+        "account": USER,
+        "calendars": ["Home"],
+    }
+    assert PASSWORD not in ok.text
+    async with owner_engine.begin() as conn:
+        await conn.execute(text("ALTER TABLE integration_connections NO FORCE ROW LEVEL SECURITY"))
+        ciphertext = (
+            await conn.execute(
+                text("SELECT secret_ciphertext FROM integration_connections WHERE kind = 'caldav'")
+            )
+        ).scalar_one()
+        await conn.execute(text("ALTER TABLE integration_connections FORCE ROW LEVEL SECURITY"))
+    assert PASSWORD.encode() not in bytes(ciphertext)
+
+
+async def test_list_create_change_and_delete_events(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM
+) -> None:
+    async with world.client() as client:
+        assert (await _connect(client, world.alice)).status_code == 201
+
+        fake_llm.tool_script = _calls(
+            [ToolCall("calendar_list", {"start_date": "2026-12-28", "days": 7})]
+        )
+        await _chat(client, world.alice, "What's on this week?")
+        listing = _tool_output(fake_llm)
+
+        # Creating in your own calendar needs no confirmation; it goes to iCloud first.
+        fake_llm.tool_script = _calls(
+            [ToolCall("calendar_create", {"title": "Dentist", "start": "2026-12-31T16:00"})]
+        )
+        await _chat(client, world.alice, "Add the dentist")
+        created = _tool_output(fake_llm)
+
+        fake_llm.tool_script = _calls(
+            [
+                ToolCall(
+                    "calendar_update",
+                    {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Lila regatta"},
+                )
+            ]
+        )
+        changed = await _confirm(client, world.alice, await _chat(client, world.alice, "Rename it"))
+
+        fake_llm.tool_script = _calls(
+            [
+                ToolCall(
+                    "calendar_delete",
+                    {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Lila regatta"},
+                )
+            ]
+        )
+        deleted = await _confirm(client, world.alice, await _chat(client, world.alice, "Delete it"))
+    assert (
+        f"Tue 29 Dec 17:00-18:00: Lila rowing @ Boat club [Home] (id: caldav:{HOME}lesson-1.ics)"
+        in listing
+    )
+    assert "Added “Dentist” on Thu 31 Dec 16:00 to Home (id: caldav:" in created
+    assert changed["status"] == deleted["status"] == "success"
+    assert icloud.titles() == ["Dentist"]
+
+
+async def test_event_ids_outside_your_calendars_are_refused(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM
+) -> None:
+    async with world.client() as client:
+        assert (await _connect(client, world.alice)).status_code == 201
+        before = len(icloud.requests)
+        for forged in (
+            "caldav:https://evil.example.com/steal.ics",
+            "caldav:https://p55-caldav.icloud.com/999/calendars/home/other.ics",
+            f"caldav:{HOME}",  # the calendar itself, not an event in it
+        ):
+            fake_llm.tool_script = _calls(
+                [ToolCall("calendar_delete", {"event_id": forged, "title": "x"})]
+            )
+            result = await _confirm(client, world.alice, await _chat(client, world.alice, "delete"))
+            assert result["status"] == "error", forged
+            assert "isn't in one of your calendars" in result["message"], forged
+    assert all(method != "DELETE" for method, _url, _auth in icloud.requests[before:])
+    assert icloud.titles() == ["Lila rowing"]
+
+
+async def test_other_members_never_use_your_account(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM
+) -> None:
+    async with world.client() as client:
+        assert (await _connect(client, world.alice)).status_code == 201
+        fake_llm.tool_script = _calls(
+            [ToolCall("calendar_list", {"start_date": "2026-12-28", "days": 7})]
+        )
+        await _chat(client, world.bob, "What's on?")
+        bobs = _tool_output(fake_llm)
+    assert "Lila rowing" not in bobs
+
+
+async def test_redirects_are_checked_and_the_password_stays_home(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[tuple[str, bool]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((str(request.url), "authorization" in request.headers))
+        if request.url.host == "caldav.example.com":
+            return httpx.Response(302, headers={"Location": "https://elsewhere.example.org/dav/"})
+        if request.url.host == "elsewhere.example.org":
+            return httpx.Response(302, headers={"Location": "https://internal.example.org/dav/"})
+        return httpx.Response(404)
+
+    async def guard(url: str) -> None:
+        if "internal" in url:
+            raise BlockedAddressError("private")
+
+    monkeypatch.setattr(caldav, "transport_override", httpx.MockTransport(handler))
+    monkeypatch.setattr(caldav, "check_url", guard)
+    account = caldav.Account("https://caldav.example.com/", "u", "secret")
+    with pytest.raises(caldav.CalDavError, match="isn't allowed"):
+        await caldav.discover(account)
+    # The password went to the account's own domain only, and the private hop was never made.
+    assert seen == [
+        ("https://caldav.example.com/", True),
+        ("https://elsewhere.example.org/dav/", False),
+    ]
+    with pytest.raises(caldav.CalDavError, match="must use https"):
+        await caldav.discover(caldav.Account("http://caldav.example.com/", "u", "p"))

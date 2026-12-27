@@ -259,16 +259,31 @@ re-saved. Losing every key means people have to reconnect their accounts.
 
 ### iPhone (iCloud) calendar
 
-Read-only for now. No setup is needed in `.env`. Each person shares a calendar link:
+There are two ways to connect it. Neither needs anything in `.env`.
+
+**With changes (recommended): Jarvis can read, add, change and delete events.**
+
+1. At <https://account.apple.com>, go to **Sign-In and Security > App-Specific Passwords**
+   and create one called "Jarvis". Two-factor authentication must be on. This is not your
+   Apple ID password, and you can revoke it there at any time.
+2. In Jarvis, go to **Connections > iPhone calendar (with changes)**. Enter your Apple ID
+   email and that password.
+
+Jarvis signs in to check the password, finds your calendars, then stores the password
+encrypted. The account is private to you: other family members never use it. New events
+go to your first calendar unless you name another ("add it to Work"). Changing or deleting
+an event always asks you to confirm first. Other CalDAV services (Fastmail, Nextcloud) work
+the same way: tick **Another CalDAV server** and enter its address.
+
+**Read-only link (also for sharing a calendar with the whole family):**
 
 1. On the iPhone, open **Calendar**, tap **Calendars**, then the **(i)** next to a calendar.
 2. Turn on **Public Calendar** and tap **Share Link**. Copy the `webcal://` link.
-3. In Jarvis, go to **Integrations**, choose **Add calendar link** and paste it. Pick
+3. In Jarvis, go to **Connections**, choose **Add calendar link** and paste it. Pick
    **Just me** or **Whole family** (parents only).
 
 Anyone holding a public link can read that calendar, so Jarvis encrypts it and never shows it again.
-Turning off **Public Calendar** on the phone revokes it. Write access through iCloud CalDAV is
-planned for Phase 4b.
+Turning off **Public Calendar** on the phone revokes it.
 
 ### Google web search
 

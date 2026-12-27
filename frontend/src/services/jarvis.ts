@@ -265,6 +265,12 @@ export const addCalendarLink = (name: string, url: string, scope: "personal" | "
     method: "POST",
     body: { name, url, scope },
   });
+export const addCalDav = (account: {
+  username: string;
+  password: string;
+  url?: string;
+  name?: string;
+}) => apiRequest<Connection>("/api/v1/integrations/caldav", { method: "POST", body: account });
 export const removeConnection = (id: string) =>
   apiRequest<undefined>(`/api/v1/integrations/${enc(id)}`, { method: "DELETE" });
 export const startMicrosoft = () =>

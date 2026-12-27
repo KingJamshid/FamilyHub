@@ -38,7 +38,9 @@ class IntegrationConnection(Base):
         UniqueConstraint("tenant_id", "id"),
         _membership_fk("owner_membership_id"),
         _membership_fk("created_by_membership_id"),
-        CheckConstraint("kind IN ('ical', 'microsoft')", name="kind_valid"),
+        CheckConstraint(
+            "kind IN ('ical', 'microsoft', 'caldav', 'imap', 'google')", name="kind_valid"
+        ),
         CheckConstraint("visibility IN ('private', 'family_shared')", name="visibility_valid"),
         CheckConstraint("status IN ('pending', 'active', 'error', 'revoked')", name="status_valid"),
         CheckConstraint(

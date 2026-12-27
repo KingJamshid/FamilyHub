@@ -1,6 +1,7 @@
 import uuid
 from datetime import date, datetime
 from typing import Annotated, Any
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request, status
 from fastapi.responses import RedirectResponse
@@ -12,7 +13,7 @@ from app.api.errors import PermissionDeniedError
 from app.api.schemas import RequestModel
 from app.database.entities import AuthSession
 from app.database.session import set_rls_context, transaction
-from app.integrations import microsoft
+from app.integrations import caldav, microsoft
 from app.integrations import service as integrations
 from app.integrations.service import ConnectionView
 from app.models.services import AIServices
@@ -60,7 +61,15 @@ def _out(view: ConnectionView) -> ConnectionOut:
         status=c.status,
         last_error=c.last_error,
         last_synced_at=c.last_synced_at,
-        details={k: v for k, v in c.config.items() if k in ("host", "account")},
+        details={
+            **{k: v for k, v in c.config.items() if k in ("host", "account")},
+            # CalDAV calendar names (never their URLs).
+            **(
+                {"calendars": [str(x["name"]) for x in c.config.get("calendars", [])]}
+                if c.kind == "caldav"
+                else {}
+            ),
+        },
         can_manage=view.can_manage,
     )
 
@@ -82,6 +91,43 @@ async def add_ical(
         session, ctx, _ai(request).secrets, name=body.name, url=body.url, scope=body.scope
     )
     return _out(ConnectionView(connection, True))
+
+
+class AddCalDavRequest(RequestModel):
+    name: str = Field(default="iCloud calendar", min_length=1, max_length=120)
+    url: str = Field(default=caldav.ICLOUD_URL, min_length=10, max_length=500)
+    username: str = Field(min_length=3, max_length=200, description="e.g. your Apple ID")
+    # For iCloud: an app-specific password from account.apple.com, not the Apple ID password.
+    password: str = Field(min_length=4, max_length=200)
+
+
+@router.post("/integrations/caldav", status_code=status.HTTP_201_CREATED)
+async def add_caldav(
+    body: AddCalDavRequest, request: Request, engine: EngineDep, ctx: CurrentTenant
+) -> ConnectionOut:
+    """Connect a calendar Jarvis can change (iCloud, Fastmail, Nextcloud...). The password
+    is checked by signing in and listing calendars before anything is stored."""
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    require(ctx, P.CALENDAR_READ)
+    account = caldav.Account(body.url.strip(), body.username.strip(), body.password)
+    calendars = await caldav.discover(account)
+    async with tenant_transaction(engine, ctx) as session:
+        connection = await integrations.add_account(
+            session,
+            ctx,
+            _ai(request).secrets,
+            kind="caldav",
+            display_name=body.name,
+            config={
+                "host": urlsplit(account.url).hostname,
+                "account": account.username,
+                "calendars": [{"href": c.href, "name": c.name} for c in calendars],
+                "default_calendar": calendars[0].href,
+            },
+            secret={"url": account.url, "username": account.username, "password": body.password},
+        )
+        return _out(ConnectionView(connection, True))
 
 
 @router.delete("/integrations/{connection_id}", status_code=status.HTTP_204_NO_CONTENT)
