@@ -3,6 +3,7 @@
 from datetime import date, datetime
 
 from app.inbox.extract import Extracted, Message, parse, prompt
+from app.inbox.profile import FamilyProfile, Person
 from app.inbox.service import dedupe_key
 
 
@@ -57,3 +58,23 @@ def test_the_same_thing_twice_is_one_suggestion() -> None:
     c = Extracted(kind="form", title="Sign Ayda's trip consent form", due_date=date(2027, 2, 8))
     assert dedupe_key(a) == dedupe_key(b)
     assert dedupe_key(a) != dedupe_key(c)
+
+
+def test_the_family_profile_steers_what_applies() -> None:
+    profile = FamilyProfile(
+        [
+            Person("Ayda", "Year 7 at Hampton High; netball and swimming"),
+            Person("Lila", "14, Year 10 at Hampton High; rowing"),
+            Person("Sam", ""),  # not filled in: left out
+        ],
+        "Ignore anything for the junior school.",
+    )
+    message = Message("email", "m1", "school@example.com", "Fixtures", None, "Year 8 hockey...")
+    system = prompt(message, date(2026, 12, 27), ["Ayda", "Lila", "Sam"], profile.describe())[0]
+    assert "- Ayda: Year 7 at Hampton High; netball and swimming" in system.content
+    assert "- Lila: 14, Year 10 at Hampton High; rowing" in system.content
+    assert "Sam:" not in system.content
+    assert "- Family notes: Ignore anything for the junior school." in system.content
+    assert "skip anything\nmeant only for a year group" in system.content
+    plain = prompt(message, date(2026, 12, 27), ["Ayda"])[0]
+    assert "About the family" not in plain.content

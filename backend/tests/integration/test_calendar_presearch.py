@@ -1,7 +1,7 @@
 """Jarvis looks in the calendars before the model answers (calendar pre-search).
 
-Through the real chat path: a family feed and a private feed are connected, the family's
-questions are asked, and the tests check what the model was given. No tool call is
+Through the real chat path: the family calendar is connected, the family's questions are
+asked, and the tests check what the model was given. No tool call is
 scripted, so these answers come from the pre-search alone. "Now" is Sunday 27 December
 2026, 10:00.
 """
@@ -18,7 +18,7 @@ from app.integrations import event_cache, ical
 from app.models.base import ChatMessage, ToolCall, ToolSpec
 from app.models.fake import FakeLLM
 from app.models.services import AIServices, default_tools
-from tests.integration.world import Actor, World
+from tests.integration.world import Actor, World, remove_family_calendar
 
 FAMILY_URL = "https://p01-caldav.icloud.com/published/2/family-token"
 ALICE_URL = "https://p01-caldav.icloud.com/published/2/alice-private-token"
@@ -97,16 +97,13 @@ def calendars(monkeypatch: pytest.MonkeyPatch, fake_llm: FakeLLM) -> Iterator[No
 
 
 async def _connect(client: httpx.AsyncClient, world: World) -> None:
-    for actor, name, url, scope in (
-        (world.alice, "Family", FAMILY_URL, "family"),
-        (world.alice, "Alice iPhone", ALICE_URL, "personal"),
-    ):
-        response = await client.post(
-            "/api/v1/integrations/ical",
-            json={"name": name, "url": url, "scope": scope},
-            headers=actor.headers,
-        )
-        assert response.status_code == 201, response.text
+    await remove_family_calendar(client, world)
+    response = await client.post(
+        "/api/v1/integrations/ical",
+        json={"name": "Family", "url": FAMILY_URL},
+        headers=world.alice.headers,
+    )
+    assert response.status_code == 201, response.text
 
 
 async def _ask(
@@ -148,17 +145,17 @@ async def test_family_questions_are_answered_from_the_calendar(
     assert not joke["message"]["sources"]
 
 
-async def test_the_presearch_sees_only_your_calendars(world: World, fake_llm: FakeLLM) -> None:
+async def test_the_presearch_sees_only_your_familys_calendar(
+    world: World, fake_llm: FakeLLM
+) -> None:
     async with world.client() as client:
         await _connect(client, world)
         seen: dict[str, str] = {}
         for actor in (world.alice, world.dan, world.bob, world.frank):
             await _ask(client, actor, "what is lila doing on wednesday")
             seen[actor.name] = fake_llm.last_context_text
-    assert "Lila surprise party planning" in seen["alice"]  # her own private calendar
-    for name in ("dan", "bob"):  # the family feed only, even after Alice's turn
+    for name in ("alice", "dan", "bob"):  # everyone in the family, children included
         assert "Ayda pickup" in seen[name], name
-        assert "surprise party" not in seen[name], name
     assert "CALENDAR" not in seen["frank"]  # another family: no calendars at all
 
 

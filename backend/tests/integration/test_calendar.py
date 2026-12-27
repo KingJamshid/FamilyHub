@@ -97,20 +97,24 @@ def calendars(
     fake_llm.tool_script = None
 
 
-async def _add(
-    client: httpx.AsyncClient, actor: Actor, name: str, url: str, scope: str = "personal"
-) -> httpx.Response:
+async def _add(client: httpx.AsyncClient, actor: Actor, name: str, url: str) -> httpx.Response:
     return await client.post(
-        "/api/v1/integrations/ical",
-        json={"name": name, "url": url, "scope": scope},
-        headers=actor.headers,
+        "/api/v1/integrations/ical", json={"name": name, "url": url}, headers=actor.headers
     )
 
 
+async def _clear(client: httpx.AsyncClient, world: World) -> None:
+    """Remove the world's family calendar: a family has only one calendar account."""
+    for c in (await client.get("/api/v1/integrations", headers=world.alice.headers)).json():
+        response = await client.delete(
+            f"/api/v1/integrations/{c['id']}", headers=world.alice.headers
+        )
+        assert response.status_code == 204
+
+
 async def _setup(client: httpx.AsyncClient, world: World) -> None:
-    assert (await _add(client, world.alice, "School", SCHOOL_URL, "family")).status_code == 201
-    assert (await _add(client, world.alice, "Alice iPhone", ALICE_URL)).status_code == 201
-    assert (await _add(client, world.bob, "Bob work", BOB_URL)).status_code == 201
+    await _clear(client, world)
+    assert (await _add(client, world.alice, "School", SCHOOL_URL)).status_code == 201
 
 
 def _calendar_call(days: int = 7) -> Any:
@@ -123,7 +127,7 @@ def _calendar_call(days: int = 7) -> Any:
 
 
 @pytest.mark.usefixtures("calendars")
-async def test_who_sees_which_calendars(world: World) -> None:
+async def test_everyone_in_the_family_sees_the_family_calendar(world: World) -> None:
     async with world.client() as client:
         await _setup(client, world)
         seen: dict[str, set[str]] = {}
@@ -131,23 +135,26 @@ async def test_who_sees_which_calendars(world: World) -> None:
             response = await client.get("/api/v1/integrations", headers=actor.headers)
             assert "token" not in response.text  # feed links are secrets, never returned
             seen[actor.name] = {c["display_name"] for c in response.json()}
-    assert seen == {
-        "alice": {"Smith school", "School", "Alice iPhone"},
-        "bob": {"Smith school", "School", "Bob work"},
-        "dan": {"Smith school", "School"},
-        "frank": set(),
-    }
+            family = await client.get("/api/v1/integrations/family", headers=actor.headers)
+            assert family.status_code == 200
+            if actor is not world.frank:
+                assert family.json()["calendar"]["name"] == "School"
+    assert seen == {"alice": {"School"}, "bob": {"School"}, "dan": {"School"}, "frank": set()}
 
 
 @pytest.mark.usefixtures("calendars")
 async def test_who_may_connect_calendars(world: World) -> None:
     async with world.client() as client:
         child = await _add(client, world.dan, "Mine", BOB_URL)
-        adult_family = await _add(client, world.bob, "Club", BOB_URL, "family")
-        bad_scheme = await _add(client, world.bob, "Bad", "http://example.com/x.ics")
-        file_url = await _add(client, world.bob, "Bad", "file:///etc/passwd")
+        adult = await _add(client, world.bob, "Club", BOB_URL)
+        second = await _add(client, world.alice, "Club", BOB_URL)
+        await _clear(client, world)
+        bad_scheme = await _add(client, world.alice, "Bad", "http://example.com/x.ics")
+        file_url = await _add(client, world.alice, "Bad", "file:///etc/passwd")
     assert child.status_code == 403  # children can't connect accounts
-    assert adult_family.status_code == 403  # family-wide needs admin.integrations
+    assert adult.status_code == 403  # family accounts need admin.integrations
+    assert second.status_code == 400  # one calendar account per family
+    assert "already has a calendar" in second.text
     assert bad_scheme.status_code == bad_scheme.status_code == 400
     assert file_url.status_code == 400
 
@@ -160,18 +167,23 @@ async def test_feed_links_are_encrypted_at_rest(world: World, owner_engine: Asyn
         await conn.execute(text("ALTER TABLE integration_connections NO FORCE ROW LEVEL SECURITY"))
         rows = (
             await conn.execute(
-                text("SELECT config::text, secret_ciphertext FROM integration_connections")
+                text(
+                    "SELECT config::text, secret_ciphertext FROM integration_connections"
+                    " WHERE status <> 'revoked'"
+                )
             )
         ).all()
         await conn.execute(text("ALTER TABLE integration_connections FORCE ROW LEVEL SECURITY"))
-    assert len(rows) == 4
+    assert len(rows) == 1
     for config, ciphertext in rows:
         assert b"token" not in bytes(ciphertext)
         assert "token" not in config
 
 
 @pytest.mark.usefixtures("calendars")
-async def test_jarvis_reads_only_the_calendars_you_can_see(world: World, fake_llm: FakeLLM) -> None:
+async def test_jarvis_reads_the_family_calendar_for_everyone(
+    world: World, fake_llm: FakeLLM
+) -> None:
     async with world.client() as client:
         await _setup(client, world)
         fake_llm.tool_script = _calendar_call()
@@ -187,12 +199,6 @@ async def test_jarvis_reads_only_the_calendars_you_can_see(world: World, fake_ll
         # arrives only as untrusted tool data.
         assert "Tue 29 Dec 17:00-17:45: Swimming lesson @ Leisure centre [School]" in output, name
         assert output.startswith('<untrusted_content source="tool: calendar.list">')
-    assert "Surprise party planning" in outputs["alice"]
-    assert "Surprise party planning" not in outputs["bob"]
-    assert "Bob dentist" in outputs["bob"]
-    assert "Bob dentist" not in outputs["alice"]
-    assert "Surprise party" not in outputs["dan"]
-    assert "Bob dentist" not in outputs["dan"]
 
 
 @pytest.mark.usefixtures("calendars")
@@ -210,10 +216,10 @@ async def test_calendar_endpoint_and_all_day_events(world: World) -> None:
 
 
 @pytest.mark.usefixtures("calendars")
-async def test_broken_feed_is_reported_and_others_still_work(world: World) -> None:
+async def test_broken_feed_is_reported(world: World) -> None:
     async with world.client() as client:
-        await _setup(client, world)
-        await _add(client, world.bob, "Gone", "https://gone.example.com/x.ics")
+        await _clear(client, world)
+        await _add(client, world.alice, "Gone", "https://gone.example.com/x.ics")
         events = (
             await client.get(
                 "/api/v1/calendar/events",
@@ -222,13 +228,12 @@ async def test_broken_feed_is_reported_and_others_still_work(world: World) -> No
             )
         ).json()["text"]
         connections = (await client.get("/api/v1/integrations", headers=world.bob.headers)).json()
-    assert "Bob dentist" in events
     assert "Couldn't read: Gone" in events
     assert next(c for c in connections if c["display_name"] == "Gone")["status"] == "error"
 
 
 @pytest.mark.usefixtures("calendars")
-async def test_removing_a_calendar_revokes_it(world: World, owner_engine: AsyncEngine) -> None:
+async def test_removing_a_calendar_revokes_it(world: World) -> None:
     async with world.client() as client:
         await _setup(client, world)
         connections = (await client.get("/api/v1/integrations", headers=world.alice.headers)).json()
@@ -248,7 +253,7 @@ async def test_removing_a_calendar_revokes_it(world: World, owner_engine: AsyncE
                 headers=world.dan.headers,
             )
         ).json()["text"]
-    assert [c["display_name"] for c in after] == ["Smith school"]
+    assert after == []
     assert "Swimming" not in events
 
 
@@ -298,6 +303,7 @@ async def test_searching_finds_events_months_ahead(
 
     monkeypatch.setattr(ical, "download_feed", counting_download)
     async with world.client() as client:
+        await _clear(client, world)
         assert (await _add(client, world.alice, "Club", CLUB_URL)).status_code == 201
         outputs: list[str] = []
         for query in ("Lila regatta", "rowing"):

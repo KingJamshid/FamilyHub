@@ -39,7 +39,8 @@ from app.database.entities import (
 )
 from app.database.session import transaction
 from app.inbox.extract import Extracted, Message, extract
-from app.integrations import ical, microsoft
+from app.inbox.profile import get_profile
+from app.integrations import family, ical, microsoft
 from app.models.cloud import tenant_cloud
 from app.models.router import ModelChoice, ModelNotConfiguredError
 from app.models.services import AIServices
@@ -84,7 +85,7 @@ class Source:
     enabled: bool
     scanned_at: datetime | None
     connected_by: str  # the parent whose Outlook connection it is
-    mine: bool  # only they can switch scanning on or off
+    mine: bool  # whether the caller can switch scanning on or off (any parent)
     last_error: str | None = None
 
 
@@ -96,7 +97,7 @@ async def _own_mailbox(
             select(IntegrationConnection).where(
                 IntegrationConnection.id == connection_id,
                 IntegrationConnection.tenant_id == ctx.tenant_id,
-                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.visibility == "family_shared",
                 IntegrationConnection.kind == "microsoft",
             )
         )
@@ -107,8 +108,8 @@ async def _own_mailbox(
 
 
 async def list_sources(session: AsyncSession, ctx: TenantContext) -> list[Source]:
-    """The family's scanned mailboxes (every parent sees them), plus the caller's own
-    Outlook mailboxes that aren't scanned yet (so they can switch one on)."""
+    """The family's email account (if it's Outlook), scanned or not. Any parent can switch
+    scanning on or off: it's the family's mailbox, not one person's."""
     require_parent(ctx)
     shared = list(
         (await session.execute(select(InboxSource).order_by(InboxSource.created_at))).scalars()
@@ -126,26 +127,24 @@ async def list_sources(session: AsyncSession, ctx: TenantContext) -> list[Source
             r.enabled,
             r.scanned_at,
             names.get(r.owner_membership_id, "a parent"),
-            r.owner_membership_id == ctx.membership_id,
+            True,  # any parent can switch it on or off
             r.last_error,
         )
         for r in shared
     ]
     listed = {r.connection_id for r in shared}
-    own = (
-        await session.execute(
-            select(IntegrationConnection).where(
-                IntegrationConnection.owner_membership_id == ctx.membership_id,
-                IntegrationConnection.kind == "microsoft",
-                IntegrationConnection.status.in_(("active", "error")),
+    email = (await family.family_accounts(session, ctx)).email
+    if email is not None and email.kind == "microsoft" and email.id not in listed:
+        found.append(
+            Source(
+                email.id,
+                email.display_name,
+                False,
+                None,
+                names.get(email.created_by_membership_id, "a parent"),
+                True,
             )
         )
-    ).scalars()
-    found += [
-        Source(c.id, c.display_name, False, None, names.get(ctx.membership_id, "you"), True)
-        for c in own
-        if c.id not in listed
-    ]
     return found
 
 
@@ -198,7 +197,8 @@ async def set_source(
 # --- Scanning --------------------------------------------------------------------------
 
 
-async def member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
+async def first_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
+    """The family's members by first name."""
     names = (
         await session.execute(
             select(User.display_name)
@@ -209,7 +209,12 @@ async def member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
             )
         )
     ).scalars()
-    members = sorted({n.split(" ")[0] for n in names if n})
+    return sorted({n.split(" ")[0] for n in names if n})
+
+
+async def member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
+    """Members, plus other people the family's calendars mention."""
+    members = await first_names(session, ctx)
     return members + calendar_names(ctx, members)
 
 
@@ -298,6 +303,7 @@ async def scan(
             return ScanResult(0, 0)
         choice = await _model(session, ctx, settings, ai)
         members = await member_names(session, ctx)
+        about = (await get_profile(session, ctx)).describe()
         tz = zone(
             (
                 await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
@@ -318,7 +324,7 @@ async def scan(
             ).first()
         if seen is None:
             # A model error stops the scan; this message is tried again next time.
-            items = await extract(choice, message, datetime.now(tz).date(), members)
+            items = await extract(choice, message, datetime.now(tz).date(), members, about)
             async with tenant_transaction(engine, ctx) as session:
                 added = await _store(session, ctx, message, items, tz, connection_id)
                 session.add(
@@ -718,12 +724,13 @@ async def suggest_from_message(
             return []
         choice = await _model(session, ctx, settings, ai)
         members = await member_names(session, ctx)
+        about = (await get_profile(session, ctx)).describe()
         tz = zone(
             (
                 await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
             ).scalar_one()
         )
-    items = await extract(choice, message, datetime.now(tz).date(), members)
+    items = await extract(choice, message, datetime.now(tz).date(), members, about)
     async with tenant_transaction(engine, ctx) as session:
         added = await _store(session, ctx, message, items, tz)
         session.add(

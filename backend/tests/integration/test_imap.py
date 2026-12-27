@@ -1,6 +1,7 @@
 """IMAP/SMTP email accounts: connecting, searching, reading, drafting and sending, with a
 fake mail server client; plus the parsing and safety helpers."""
 
+import uuid
 from collections.abc import Iterator, Sequence
 from email.message import EmailMessage
 from typing import Any
@@ -104,19 +105,20 @@ async def test_connecting_fills_in_known_providers_and_checks_the_password(
     world: World, mailbox: FakeMail, owner_engine: AsyncEngine
 ) -> None:
     async with world.client() as client:
-        gmail = await _connect(client, world.alice, address="alice@gmail.com")
-        wrong = await _connect(client, world.bob, address="bob@gmail.com", password="nope")
-        icloud = await _connect(client, world.bob, address="bob@icloud.com")
-        unknown = await _connect(client, world.bob, address="bob@example.org")
+        wrong = await _connect(client, world.alice, address="smiths@gmail.com", password="nope")
+        unknown = await _connect(client, world.alice, address="smiths@example.org")
+        adult = await _connect(client, world.bob, address="bob@gmail.com")
         child = await _connect(client, world.dan, address="dan@gmail.com")
-    assert gmail.status_code == 201, gmail.text
-    assert gmail.json()["details"] == {"host": "imap.gmail.com", "account": "alice@gmail.com"}
-    assert (mailbox.verified[0].smtp_host, mailbox.verified[0].smtp_port) == ("smtp.gmail.com", 587)
+        icloud = await _connect(client, world.alice, address="smiths@icloud.com")
+        second = await _connect(client, world.alice, address="alice@gmail.com")
     assert wrong.status_code == 502
-    assert icloud.status_code == 201  # retried with the short username
-    assert mailbox.verified[-1].username == "bob"
     assert unknown.status_code == 400  # no known settings for that domain: ask for servers
-    assert child.status_code == 403
+    assert adult.status_code == child.status_code == 403  # owners and admins connect
+    assert icloud.status_code == 201, icloud.text  # retried with the short username
+    assert icloud.json()["details"] == {"host": "imap.mail.me.com", "account": "smiths@icloud.com"}
+    assert mailbox.verified[-1].username == "smiths"
+    assert second.status_code == 400  # one email account per family
+    assert "already has an email account" in second.text
     async with owner_engine.begin() as conn:
         await conn.execute(text("ALTER TABLE integration_connections NO FORCE ROW LEVEL SECURITY"))
         stored = (
@@ -196,17 +198,26 @@ async def test_search_read_draft_and_send(
     )
 
 
-async def test_accounts_are_private(world: World, mailbox: FakeMail, fake_llm: FakeLLM) -> None:
+async def test_everyone_reads_the_family_mailbox(
+    world: World, mailbox: FakeMail, fake_llm: FakeLLM
+) -> None:
     async with world.client() as client:
-        alices = (await _connect(client, world.alice, address="alice@gmail.com")).json()
-        await _connect(client, world.bob, address="bob@gmail.com")
-        # Bob's assistant can't read alice's mail, even with her message id.
+        family = (await _connect(client, world.alice, address="alice@gmail.com")).json()
+        seen: dict[str, str] = {}
+        for actor in (world.bob, world.dan):
+            fake_llm.tool_script = _calls(
+                [ToolCall("email_read", {"message_id": f"imap:{family['id']}:41"})]
+            )
+            await _chat(client, actor, "read it")
+            seen[actor.name] = _tool_output(fake_llm)
+        dan_tools = fake_llm.tools_offered[-1]
+        # A message id from an account that isn't the family's is refused.
         fake_llm.tool_script = _calls(
-            [ToolCall("email_read", {"message_id": f"imap:{alices['id']}:41"})]
+            [ToolCall("email_read", {"message_id": f"imap:{uuid.uuid4()}:41"})]
         )
         await _chat(client, world.bob, "read it")
-        bobs = _tool_output(fake_llm)
-        # Nor send from her address.
+        forged = _tool_output(fake_llm)
+        # Nor can anyone send from an address that isn't the family's.
         fake_llm.tool_script = _calls(
             [
                 ToolCall(
@@ -215,15 +226,18 @@ async def test_accounts_are_private(world: World, mailbox: FakeMail, fake_llm: F
                         "to": ["x@example.com"],
                         "subject": "s",
                         "body": "b",
-                        "from_address": "alice@gmail.com",
+                        "from_address": "someone@gmail.com",
                     },
                 )
             ]
         )
         await _chat(client, world.bob, "draft")
         spoofed = _tool_output(fake_llm)
-    assert "isn't in one of your accounts" in bobs
-    assert "alice@gmail.com isn't one of your accounts" in spoofed
+    assert "Training is at 6pm on Monday" in seen["bob"]
+    assert "Training is at 6pm on Monday" in seen["dan"]  # children read family email
+    assert "email_draft" not in dan_tools and "email_send" not in dan_tools
+    assert "isn't in one of your accounts" in forged
+    assert "someone@gmail.com isn't one of your accounts" in spoofed
     assert mailbox.drafts == []
 
 

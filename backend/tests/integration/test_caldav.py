@@ -12,12 +12,12 @@ from icalendar import Calendar
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.integrations import caldav, ical
+from app.integrations import caldav
 from app.models.base import ChatMessage, ToolCall, ToolSpec
 from app.models.fake import FakeLLM
 from app.models.services import AIServices, default_tools
 from app.tools.web import BlockedAddressError
-from tests.integration.world import Actor, World
+from tests.integration.world import Actor, World, remove_family_calendar
 
 USER, PASSWORD = "alice@icloud.com", "abcd-efgh-ijkl-mnop"
 HOME = "https://p55-caldav.icloud.com/123/calendars/home/"
@@ -137,8 +137,9 @@ def icloud(
 
 
 async def _connect(
-    client: httpx.AsyncClient, actor: Actor, password: str = PASSWORD
+    client: httpx.AsyncClient, world: World, actor: Actor, password: str = PASSWORD
 ) -> httpx.Response:
+    await remove_family_calendar(client, world)
     return await client.post(
         "/api/v1/integrations/caldav",
         json={"username": USER, "password": password},
@@ -185,9 +186,9 @@ async def test_connecting_checks_the_password_and_stores_it_encrypted(
     world: World, icloud: FakeICloud, owner_engine: AsyncEngine
 ) -> None:
     async with world.client() as client:
-        wrong = await _connect(client, world.alice, password="nope")
-        child = await _connect(client, world.dan)
-        ok = await _connect(client, world.alice)
+        wrong = await _connect(client, world, world.alice, password="nope")
+        child = await _connect(client, world, world.dan)
+        ok = await _connect(client, world, world.alice)
     assert wrong.status_code == 502
     assert "didn't accept that username and password" in wrong.json()["error"]["message"]
     assert child.status_code == 403
@@ -213,7 +214,7 @@ async def test_list_create_change_and_delete_events(
     world: World, icloud: FakeICloud, fake_llm: FakeLLM
 ) -> None:
     async with world.client() as client:
-        assert (await _connect(client, world.alice)).status_code == 201
+        assert (await _connect(client, world, world.alice)).status_code == 201
 
         fake_llm.tool_script = _calls(
             [ToolCall("calendar_list", {"start_date": "2026-12-28", "days": 7})]
@@ -261,7 +262,7 @@ async def test_event_ids_outside_your_calendars_are_refused(
     world: World, icloud: FakeICloud, fake_llm: FakeLLM
 ) -> None:
     async with world.client() as client:
-        assert (await _connect(client, world.alice)).status_code == 201
+        assert (await _connect(client, world, world.alice)).status_code == 201
         before = len(icloud.requests)
         for forged in (
             "caldav:https://evil.example.com/steal.ics",
@@ -278,17 +279,24 @@ async def test_event_ids_outside_your_calendars_are_refused(
     assert icloud.titles() == ["Lila rowing"]
 
 
-async def test_other_members_never_use_your_account(
+async def test_everyone_reads_the_family_calendar_and_children_cant_add(
     world: World, icloud: FakeICloud, fake_llm: FakeLLM
 ) -> None:
     async with world.client() as client:
-        assert (await _connect(client, world.alice)).status_code == 201
-        fake_llm.tool_script = _calls(
-            [ToolCall("calendar_list", {"start_date": "2026-12-28", "days": 7})]
-        )
-        await _chat(client, world.bob, "What's on?")
-        bobs = _tool_output(fake_llm)
-    assert "Lila rowing" not in bobs
+        assert (await _connect(client, world, world.alice)).status_code == 201
+        seen: dict[str, str] = {}
+        for actor in (world.bob, world.dan):
+            fake_llm.tool_script = _calls(
+                [ToolCall("calendar_list", {"start_date": "2026-12-28", "days": 7})]
+            )
+            await _chat(client, actor, "What's on?")
+            seen[actor.name] = _tool_output(fake_llm)
+        offered = fake_llm.tools_offered[-1]
+        dans = await client.get("/api/v1/calendar/writable", headers=world.dan.headers)
+    assert "Lila rowing" in seen["bob"]
+    assert "Lila rowing" in seen["dan"]
+    assert "calendar_create" not in offered  # Dan's turn: children only read
+    assert dans.status_code == 403 or dans.json() == []
 
 
 async def test_redirects_are_checked_and_the_password_stays_home(
@@ -326,11 +334,11 @@ async def test_choosing_where_new_events_go(
     world: World, icloud: FakeICloud, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async with world.client() as client:
-        assert (await _connect(client, world.alice)).status_code == 201
+        assert (await _connect(client, world, world.alice)).status_code == 201
         before = (await client.get("/api/v1/calendar/writable", headers=world.alice.headers)).json()
         school = next(c["key"] for c in before if c["name"] == "School")
-        bobs = await client.put(
-            "/api/v1/calendar/default", json={"key": school}, headers=world.bob.headers
+        dans = await client.put(
+            "/api/v1/calendar/default", json={"key": school}, headers=world.dan.headers
         )
         chosen = await client.put(
             "/api/v1/calendar/default", json={"key": school}, headers=world.alice.headers
@@ -343,7 +351,7 @@ async def test_choosing_where_new_events_go(
         context = fake_llm.last_context_text
         done = await _confirm(client, world.alice, asked)
     assert [(c["name"], c["is_default"]) for c in before] == [("Home", True), ("School", False)]
-    assert bobs.status_code == 400  # not one of his calendars
+    assert dans.status_code == 403  # children don't change the family calendar
     assert [(c["name"], c["is_default"]) for c in chosen.json()] == [
         ("School", True),
         ("Home", False),
@@ -351,30 +359,3 @@ async def test_choosing_where_new_events_go(
     assert "Calendars you can add events to: School (default), Home." in context
     assert done["message"] == "Done: Added “Parents evening” on Thu 07 Jan 18:00 to School"
     assert any(url.startswith(SCHOOL) for url in icloud.events)
-
-
-async def test_an_entry_in_two_connected_calendars_is_shown_once(
-    world: World, icloud: FakeICloud, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The same iCloud calendar, connected as a shared feed *and* through the account.
-    feed = "https://p55-caldav.icloud.com/published/2/home-feed"
-
-    async def download(url: str) -> str:
-        return LESSON if url == feed else "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n"
-
-    monkeypatch.setattr(ical, "download_feed", download)
-    async with world.client() as client:
-        assert (await _connect(client, world.alice)).status_code == 201
-        added = await client.post(
-            "/api/v1/integrations/ical",
-            json={"name": "Home feed", "url": feed, "scope": "family"},
-            headers=world.alice.headers,
-        )
-        assert added.status_code == 201, added.text
-        fake_llm.tool_script = _calls(
-            [ToolCall("calendar_list", {"start_date": "2026-12-29", "days": 1})]
-        )
-        await _chat(client, world.alice, "What's on Tuesday?")
-        listing = _tool_output(fake_llm)
-    assert listing.count("Lila rowing") == 1
-    assert f"(id: caldav:{HOME}lesson-1.ics)" in listing  # the editable copy is kept

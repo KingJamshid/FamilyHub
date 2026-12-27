@@ -21,7 +21,7 @@ from app.models.base import ChatMessage
 from app.models.cloud import CloudProviders
 from app.models.fake import FakeLLM
 from app.models.services import AIServices, default_tools
-from tests.integration.world import Actor, World
+from tests.integration.world import Actor, World, remove_family_calendar
 
 A_KEY = "sk-ant-api03-family-a-secret-0001"
 OPENAI_KEY = "sk-proj-family-a-openai-secret-0002"
@@ -271,9 +271,10 @@ async def test_calendar_questions_give_the_cloud_model_the_whole_agenda(
     monkeypatch.setattr(ical, "download_feed", feed)
     monkeypatch.setattr(calendar_context, "_now", fixed_now)
     async with world.client() as client:
+        await remove_family_calendar(client, world)
         added = await client.post(
             "/api/v1/integrations/ical",
-            json={"name": "Family", "url": FAMILY_FEED, "scope": "family"},
+            json={"name": "Family", "url": FAMILY_FEED},
             headers=world.alice.headers,
         )
         assert added.status_code == 201, added.text

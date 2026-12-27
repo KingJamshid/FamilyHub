@@ -205,11 +205,14 @@ async def test_connecting_stores_tokens_encrypted(
         assert done.headers["location"] == "http://test/integrations?microsoft=connected"
         listed = await client.get("/api/v1/integrations", headers=world.alice.headers)
         others = await client.get("/api/v1/integrations", headers=world.bob.headers)
+        elsewhere = await client.get("/api/v1/integrations", headers=world.frank.headers)
     names = [c["display_name"] for c in listed.json()]
     assert "Microsoft (alice@outlook.com)" in names
     assert "at-1" not in listed.text and "rt-1" not in listed.text
-    # Microsoft accounts are always personal: bob can't see alice's.
-    assert all(not c["display_name"].startswith("Microsoft") for c in others.json())
+    # The account is the family's: every member sees it, another family doesn't.
+    assert "Microsoft (alice@outlook.com)" in [c["display_name"] for c in others.json()]
+    assert "at-1" not in others.text and "rt-1" not in others.text
+    assert all(not c["display_name"].startswith("Microsoft") for c in elsewhere.json())
     async with owner_engine.begin() as conn:
         await conn.execute(text("ALTER TABLE integration_connections NO FORCE ROW LEVEL SECURITY"))
         [ciphertext] = (
@@ -237,20 +240,6 @@ async def test_callback_rejects_forged_or_stale_state(
             params={"code": "good-code", "state": "forged"},
         )
         assert forged.headers["location"].endswith("microsoft=cancelled")
-        # A valid state whose session has since been signed out is refused.
-        start = await client.get("/api/v1/integrations/microsoft/start", headers=world.bob.headers)
-        query = _query(start)
-        fake_microsoft.challenges.append(query["code_challenge"][0])
-        async with owner_engine.begin() as conn:
-            await conn.execute(
-                text("UPDATE auth_sessions SET revoked_at = now() WHERE id = :s"),
-                {"s": world.bob.session_id},
-            )
-        stale = await client.get(
-            "/api/v1/integrations/microsoft/callback",
-            params={"code": "good-code", "state": query["state"][0]},
-        )
-        assert stale.headers["location"].endswith("microsoft=error")
         # A wrong code (e.g. replayed or tampered) fails the token exchange.
         start = await client.get(
             "/api/v1/integrations/microsoft/start", headers=world.alice.headers
@@ -261,14 +250,30 @@ async def test_callback_rejects_forged_or_stale_state(
             params={"code": "evil", "state": query["state"][0]},
         )
         assert bad_code.headers["location"].endswith("microsoft=error")
-
-
-async def test_children_cannot_connect(world: World, fake_microsoft: FakeMicrosoft) -> None:
-    async with world.client() as client:
-        response = await client.get(
-            "/api/v1/integrations/microsoft/start", headers=world.dan.headers
+        # A valid state whose session has since been signed out is refused.
+        start = await client.get(
+            "/api/v1/integrations/microsoft/start", headers=world.alice.headers
         )
-    assert response.status_code == 403
+        query = _query(start)
+        fake_microsoft.challenges.append(query["code_challenge"][0])
+        async with owner_engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE auth_sessions SET revoked_at = now() WHERE id = :s"),
+                {"s": world.alice.session_id},
+            )
+        stale = await client.get(
+            "/api/v1/integrations/microsoft/callback",
+            params={"code": "good-code", "state": query["state"][0]},
+        )
+        assert stale.headers["location"].endswith("microsoft=error")
+
+
+async def test_only_owners_and_admins_connect(world: World, fake_microsoft: FakeMicrosoft) -> None:
+    async with world.client() as client:
+        child = await client.get("/api/v1/integrations/microsoft/start", headers=world.dan.headers)
+        adult = await client.get("/api/v1/integrations/microsoft/start", headers=world.bob.headers)
+    assert child.status_code == 403
+    assert adult.status_code == 403  # family accounts need admin.integrations
 
 
 async def test_email_search_and_read(
@@ -282,14 +287,18 @@ async def test_email_search_and_read(
         )
         await _chat(client, world.alice, "Deal with the email from the school")
         output = _tool_output(fake_llm)
-        # Bob has no Microsoft account, so email tools aren't even offered to him.
-        await _chat(client, world.bob, "Check my email")
+        # It's the family's mailbox: everyone can read it; children can't draft or send.
+        await _chat(client, world.bob, "Check the email")
         bob_tools = fake_llm.tools_offered[-1]
+        await _chat(client, world.dan, "Check the email")
+        dan_tools = fake_llm.tools_offered[-1]
     assert "[AAMkAGI2-school-letter]" in output
     assert "Head Teacher <head@school.example.com>: School trip" in output
     assert "Trip on Friday" in output  # HTML converted to text
     assert '<untrusted_content source="tool: email.read">' in output
-    assert not any(t.startswith("email_") for t in bob_tools)
+    assert {"email_search", "email_read", "email_draft"} <= set(bob_tools)
+    assert {"email_search", "email_read"} <= set(dan_tools)
+    assert "email_draft" not in dan_tools and "email_send" not in dan_tools
 
 
 async def test_sending_waits_for_confirmation(

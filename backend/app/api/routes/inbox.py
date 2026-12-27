@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.schemas import RequestModel
 from app.database.entities import InboxItem
+from app.inbox import profile
 from app.inbox import service as inbox
 from app.integrations import microsoft
 from app.models.services import AIServices
@@ -29,7 +30,7 @@ class SourceOut(BaseModel):
     enabled: bool
     scanned_at: datetime | None
     connected_by: str
-    mine: bool  # only the parent who connected it switches scanning on or off
+    mine: bool  # whether the caller can switch scanning on or off (any parent)
     last_error: str | None
 
 
@@ -95,6 +96,57 @@ def _out(item: InboxItem) -> ItemOut:
         status=item.status,
         result=item.result,
     )
+
+
+class PersonIn(RequestModel):
+    name: str = Field(min_length=1, max_length=80)
+    about: str = Field(default="", max_length=profile.MAX_ABOUT)
+
+
+class ProfileIn(RequestModel):
+    people: list[PersonIn] = Field(default_factory=list[PersonIn], max_length=profile.MAX_PEOPLE)
+    notes: str = Field(default="", max_length=profile.MAX_NOTES)
+
+
+class PersonOut(BaseModel):
+    name: str
+    about: str
+
+
+class ProfileOut(BaseModel):
+    people: list[PersonOut]
+    notes: str
+
+
+async def _profile_out(session: DbSession, ctx: CurrentTenant) -> ProfileOut:
+    """Everyone in the family (filled in or not), then anyone else described."""
+    saved = await profile.get_profile(session, ctx)
+    about = {p.name.casefold(): p for p in saved.people}
+    members = await inbox.first_names(session, ctx)
+    people = [
+        PersonOut(name=n, about=about.pop(n.casefold()).about if n.casefold() in about else "")
+        for n in members
+    ]
+    people += [PersonOut(name=p.name, about=p.about) for p in about.values()]
+    return ProfileOut(people=people, notes=saved.notes)
+
+
+@router.get("/inbox/profile")
+async def family_profile(session: DbSession, ctx: CurrentTenant) -> ProfileOut:
+    """What the family is like, so suggestions are only what applies (parents)."""
+    inbox.require_parent(ctx)
+    return await _profile_out(session, ctx)
+
+
+@router.put("/inbox/profile")
+async def set_family_profile(body: ProfileIn, session: DbSession, ctx: CurrentTenant) -> ProfileOut:
+    inbox.require_parent(ctx)
+    await profile.set_profile(
+        session,
+        ctx,
+        profile.FamilyProfile([profile.Person(p.name, p.about) for p in body.people], body.notes),
+    )
+    return await _profile_out(session, ctx)
 
 
 @router.get("/inbox/sources")

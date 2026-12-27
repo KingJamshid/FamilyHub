@@ -139,15 +139,14 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
             json={"enabled": True},
             headers=world.alice.headers,
         )
-        # Only the mailbox's owner can switch it on.
+        # Any parent can switch the family mailbox on or off.
         bobs = await client.put(
             f"/api/v1/inbox/sources/{source['connection_id']}",
             json={"enabled": True},
             headers=world.bob.headers,
         )
         before, offered = len(fake_llm.prompts), len(fake_llm.tools_offered)
-        # Every parent sees the family mailbox, and any of them can start a scan (it runs on
-        # Alice's connection). Only Alice can switch it off.
+        # Every parent sees the family mailbox, and any of them can start a scan.
         bobs_view = await client.get("/api/v1/inbox/sources", headers=world.bob.headers)
         dans_view = await client.get("/api/v1/inbox/sources", headers=world.dan.headers)
         first = await client.post(
@@ -196,9 +195,9 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
         audit = (await client.get("/api/v1/audit", headers=world.alice.headers)).json()
         tasks = await client.get("/api/v1/tasks", headers=world.alice.headers)
     assert on.status_code == 200 and on.json()[0]["enabled"] is True
-    assert bobs.status_code == 404
+    assert bobs.status_code == 200
     [shared] = bobs_view.json()
-    assert shared["enabled"] is True and shared["mine"] is False
+    assert shared["enabled"] is True and shared["mine"] is True
     assert shared["connected_by"] == "Alice" and shared["name"] == "Microsoft (alice@outlook.com)"
     assert dans_view.status_code == child_scan.status_code == 403
     assert first.json() == {"read": 3, "suggested": 2}  # the reminder's form was merged

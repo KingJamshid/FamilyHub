@@ -4,10 +4,19 @@ import { type FormEvent, useState } from "react";
 import * as jarvis from "../services/jarvis";
 import type { SignInApp } from "../types/api";
 import { SignInAppSetup } from "./SignInApp";
-import { Button, Card, ErrorText, Field } from "./ui";
+import { Button, ErrorText, Field } from "./ui";
 
-export function ConnectICloud() {
+function useRefresh() {
   const queryClient = useQueryClient();
+  return () => {
+    void queryClient.invalidateQueries({ queryKey: ["integrations"] });
+    void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+  };
+}
+
+/** The family's iCloud (or other CalDAV) calendar: Jarvis can read and change it. */
+export function ConnectICloud() {
+  const refresh = useRefresh();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [other, setOther] = useState(false);
@@ -21,8 +30,7 @@ export function ConnectICloud() {
       }),
     onSuccess: () => {
       setPassword("");
-      void queryClient.invalidateQueries({ queryKey: ["integrations"] });
-      void queryClient.invalidateQueries({ queryKey: ["calendar"] });
+      refresh();
     },
   });
 
@@ -32,12 +40,12 @@ export function ConnectICloud() {
   }
 
   return (
-    <Card title="iPhone calendar (with changes)">
+    <div>
       <p className="mb-4 text-sm text-slate-600">
-        Lets Jarvis add, change and delete events in your iCloud calendar. Use an{" "}
-        <b>app-specific password</b>, not your Apple ID password: at{" "}
+        Jarvis can read the family's iCloud calendars and (for parents, always after asking) add,
+        change and delete events. Use an <b>app-specific password</b>, not the Apple ID password: at{" "}
         <span className="font-mono">account.apple.com</span>, go to Sign-In and Security →
-        App-Specific Passwords. Only you can use this account.
+        App-Specific Passwords.
       </p>
       <form className="space-y-3" onSubmit={onSubmit}>
         <Field
@@ -75,7 +83,7 @@ export function ConnectICloud() {
           {connect.isPending ? "Checking…" : "Connect calendar"}
         </Button>
       </form>
-    </Card>
+    </div>
   );
 }
 
@@ -90,8 +98,9 @@ const KNOWN_DOMAINS = [
   "fastmail.com",
 ];
 
+/** The family's email account by password (Gmail, iCloud, Yahoo…). */
 export function ConnectEmail() {
-  const queryClient = useQueryClient();
+  const refresh = useRefresh();
   const [address, setAddress] = useState("");
   const [password, setPassword] = useState("");
   const [imapHost, setImapHost] = useState("");
@@ -107,7 +116,7 @@ export function ConnectEmail() {
       }),
     onSuccess: () => {
       setPassword("");
-      void queryClient.invalidateQueries({ queryKey: ["integrations"] });
+      refresh();
     },
   });
 
@@ -117,13 +126,11 @@ export function ConnectEmail() {
   }
 
   return (
-    <Card title="Other email (Gmail, iCloud, Yahoo…)">
+    <div>
       <p className="mb-4 text-sm text-slate-600">
         Use an <b>app password</b>: Gmail at{" "}
         <span className="font-mono">myaccount.google.com/apppasswords</span>, iCloud at{" "}
-        <span className="font-mono">account.apple.com</span>. Jarvis can search, read and draft
-        emails, and always asks before sending. For Outlook.com or Hotmail, use{" "}
-        <b>Connect Microsoft</b> instead.
+        <span className="font-mono">account.apple.com</span>.
       </p>
       <form className="space-y-3" onSubmit={onSubmit}>
         <Field
@@ -169,7 +176,7 @@ export function ConnectEmail() {
           {connect.isPending ? "Checking…" : "Connect email"}
         </Button>
       </form>
-    </Card>
+    </div>
   );
 }
 
@@ -185,10 +192,10 @@ export function ConnectGoogle({
     onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
   });
   return (
-    <Card title="Google Calendar">
+    <div>
       <p className="mb-4 text-sm text-slate-600">
-        Lets Jarvis see and add to your Google calendars. It always asks before adding, changing or
-        deleting an event. Only you can use your account.
+        Jarvis can read the family's Google calendars and (for parents, always after asking) add,
+        change and delete events.
       </p>
       {app && <SignInAppSetup app={app} />}
       {app?.ready && (
@@ -199,6 +206,89 @@ export function ConnectGoogle({
           </Button>
         </>
       )}
-    </Card>
+    </div>
+  );
+}
+
+/** The family's Outlook account: its mail and its calendar. */
+export function ConnectMicrosoft({
+  connected,
+  app,
+}: {
+  connected: boolean;
+  app: SignInApp | undefined;
+}) {
+  const start = useMutation({
+    mutationFn: jarvis.startMicrosoft,
+    onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
+  });
+  return (
+    <div>
+      <p className="mb-4 text-sm text-slate-600">
+        For Outlook.com, Hotmail and Microsoft 365 accounts. Sign in with the family's mailbox (not
+        your own). Its calendar can be the family calendar too.
+      </p>
+      {app && <SignInAppSetup app={app} />}
+      {app?.ready && (
+        <>
+          <ErrorText error={start.error} />
+          <Button onClick={() => start.mutate()} disabled={start.isPending}>
+            {connected ? "Reconnect Outlook" : "Connect Outlook"}
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** A read-only calendar link (webcal://). */
+export function AddCalendarLink() {
+  const refresh = useRefresh();
+  const [name, setName] = useState("");
+  const [url, setUrl] = useState("");
+  const add = useMutation({
+    mutationFn: () => jarvis.addCalendarLink(name.trim(), url.trim()),
+    onSuccess: () => {
+      setName("");
+      setUrl("");
+      refresh();
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    add.mutate();
+  }
+
+  return (
+    <div>
+      <p className="mb-4 text-sm text-slate-600">
+        Read-only: Jarvis can see the events but not add any. If you use iCloud, connect it as an
+        iCloud calendar instead, so Jarvis can add events too. Paste a <code>webcal://</code> link
+        (Google and Outlook have similar “secret address in iCal format” links).
+      </p>
+      <form className="space-y-3" onSubmit={onSubmit}>
+        <Field
+          id="calendar-name"
+          label="Name"
+          placeholder="e.g. Family"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+        />
+        <Field
+          id="calendar-url"
+          label="Calendar link"
+          placeholder="webcal://…"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          required
+        />
+        <ErrorText error={add.error} />
+        <Button type="submit" disabled={add.isPending || !name.trim() || !url.trim()}>
+          Add calendar
+        </Button>
+      </form>
+    </div>
   );
 }

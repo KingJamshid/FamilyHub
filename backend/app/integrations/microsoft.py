@@ -228,7 +228,8 @@ class GraphClient:
                     select(IntegrationConnection)
                     .where(
                         IntegrationConnection.id == self._connection_id,
-                        IntegrationConnection.owner_membership_id == self._ctx.membership_id,
+                        IntegrationConnection.tenant_id == self._ctx.tenant_id,
+                        IntegrationConnection.visibility == "family_shared",
                         IntegrationConnection.kind == "microsoft",
                         IntegrationConnection.status.in_(("active", "error")),
                     )

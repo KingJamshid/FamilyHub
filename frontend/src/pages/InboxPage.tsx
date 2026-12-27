@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
+import FamilyProfileCard from "../components/FamilyProfile";
 import { Button, Card, ErrorText, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import type { InboxItem, Member } from "../types/api";
@@ -286,6 +287,7 @@ export default function InboxPage() {
         )}
         <ErrorText error={items.error} />
       </Card>
+      <FamilyProfileCard />
     </div>
   );
 }

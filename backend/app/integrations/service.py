@@ -1,8 +1,9 @@
 """Managing integration connections (BUILD_SPEC §21-22, §35, §68.4).
 
-* Members connect their own accounts and feeds ("personal" scope, private to them).
-* Family-wide connections (e.g. the school calendar) need `admin.integrations`.
-* Children can't connect integrations (§68.4) but can read family-wide calendars.
+* Every account belongs to the family (app/integrations/family.py): one email account and
+  one calendar account per family. Owners and admins (`admin.integrations`) connect them;
+  there are no personal accounts.
+* Children can't connect integrations (§68.4); they can read the family calendar and email.
 * Credentials are sealed with the tenant- and connection-bound SecretBox and are never
   returned by the API.
 """
@@ -19,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
 from app.database.entities import InboxSource, IntegrationConnection
-from app.integrations import event_cache, ical
+from app.integrations import event_cache, family, ical
 from app.integrations.secrets import SecretBox, SecretMismatchError
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
@@ -36,21 +37,29 @@ class ConnectionView:
     can_manage: bool
 
 
-def _scope(ctx: TenantContext, scope: str) -> tuple[uuid.UUID | None, str]:
+def _require_manager(ctx: TenantContext) -> None:
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
-    if scope == "family":
-        require(ctx, P.ADMIN_INTEGRATIONS)
-        return None, "family_shared"
-    if scope == "personal":
-        return ctx.membership_id, "private"
-    raise InvalidIntegrationError("Scope must be 'personal' or 'family'.")
+    require(ctx, P.ADMIN_INTEGRATIONS)
 
 
 def _can_manage(ctx: TenantContext, c: IntegrationConnection) -> bool:
-    if c.visibility == "family_shared":
-        return ctx.has(P.ADMIN_INTEGRATIONS)
-    return c.owner_membership_id == ctx.membership_id
+    return ctx.has(P.ADMIN_INTEGRATIONS) and not ctx.is_child
+
+
+async def ensure_room(session: AsyncSession, ctx: TenantContext, kind: str) -> None:
+    """One email account and one calendar account per family. (Outlook is both, so it's
+    refused only when the family already has an email account.)"""
+    existing = await family.connections(session, ctx)
+    if kind in family.EMAIL_KINDS and any(c.kind in family.EMAIL_KINDS for c in existing):
+        raise InvalidIntegrationError(
+            "The family already has an email account. Remove it first to connect another."
+        )
+    calendar_only = ("caldav", "google", "ical")
+    if kind in calendar_only and any(c.kind in calendar_only for c in existing):
+        raise InvalidIntegrationError(
+            "The family already has a calendar account. Remove it first to connect another."
+        )
 
 
 def visible_clause(ctx: TenantContext) -> Any:
@@ -103,10 +112,9 @@ async def add_ical(
     *,
     name: str,
     url: str,
-    scope: str,
 ) -> IntegrationConnection:
-    require(ctx, P.CALENDAR_READ)
-    owner, visibility = _scope(ctx, scope)
+    _require_manager(ctx)
+    await ensure_room(session, ctx, "ical")
     try:
         normalised = ical.normalise_feed_url(url)
     except ical.FeedError as exc:
@@ -115,8 +123,8 @@ async def add_ical(
     connection = IntegrationConnection(
         id=connection_id,
         tenant_id=ctx.tenant_id,
-        owner_membership_id=owner,
-        visibility=visibility,
+        owner_membership_id=None,
+        visibility="family_shared",
         kind="ical",
         display_name=name.strip()[:120] or "Calendar",
         # Only the host is kept in clear, for display; the full link is a secret.
@@ -133,7 +141,7 @@ async def add_ical(
         "integration.connected",
         resource_type="integration",
         resource_id=connection_id,
-        metadata={"kind": "ical", "scope": scope},
+        metadata={"kind": "ical"},
     )
     return connection
 
@@ -172,17 +180,8 @@ async def remove(session: AsyncSession, ctx: TenantContext, connection_id: uuid.
 async def microsoft_connection(
     session: AsyncSession, ctx: TenantContext
 ) -> IntegrationConnection | None:
-    """The member's own Microsoft connection (Microsoft accounts are always personal)."""
-    return (
-        await session.execute(
-            select(IntegrationConnection).where(
-                IntegrationConnection.tenant_id == ctx.tenant_id,
-                IntegrationConnection.owner_membership_id == ctx.membership_id,
-                IntegrationConnection.kind == "microsoft",
-                IntegrationConnection.status.in_(("active", "error")),
-            )
-        )
-    ).scalar_one_or_none()
+    """The family's Microsoft (Outlook) account, if it has one."""
+    return next((c for c in await family.connections(session, ctx) if c.kind == "microsoft"), None)
 
 
 async def save_microsoft(
@@ -193,15 +192,15 @@ async def save_microsoft(
     account: str,
     tokens: dict[str, Any],
 ) -> IntegrationConnection:
-    if ctx.is_child:
-        raise PermissionDeniedError("Children can't connect accounts.")
+    _require_manager(ctx)
     connection = await microsoft_connection(session, ctx)
     if connection is None:
+        await ensure_room(session, ctx, "microsoft")
         connection = IntegrationConnection(
             id=uuid.uuid4(),
             tenant_id=ctx.tenant_id,
-            owner_membership_id=ctx.membership_id,
-            visibility="private",
+            owner_membership_id=None,
+            visibility="family_shared",
             kind="microsoft",
             display_name="Microsoft",
             created_by_membership_id=ctx.membership_id,
@@ -244,17 +243,16 @@ async def add_account(
     config: dict[str, Any],
     secret: dict[str, Any],
 ) -> IntegrationConnection:
-    """A personal account with a password (CalDAV calendar, IMAP/SMTP email). The caller
+    """A family account with a password (CalDAV calendar, IMAP/SMTP email). The caller
     has already checked that the credentials work."""
-    if ctx.is_child:
-        raise PermissionDeniedError("Children can't connect accounts.")
-    require(ctx, P.CALENDAR_READ if kind == "caldav" else P.EMAIL_READ)
+    _require_manager(ctx)
+    await ensure_room(session, ctx, kind)
     connection_id = uuid.uuid4()
     connection = IntegrationConnection(
         id=connection_id,
         tenant_id=ctx.tenant_id,
-        owner_membership_id=ctx.membership_id,
-        visibility="private",
+        owner_membership_id=None,
+        visibility="family_shared",
         kind=kind,
         display_name=display_name.strip()[:120],
         config=config,
@@ -278,24 +276,15 @@ async def add_account(
 def own_accounts(
     connections: list[IntegrationConnection], ctx: TenantContext
 ) -> list[IntegrationConnection]:
-    """Only the member's own: a personal account is never used on someone else's behalf."""
-    return [c for c in connections if c.owner_membership_id == ctx.membership_id]
+    """The family's accounts among `connections` (there are no personal ones)."""
+    return [c for c in connections if c.visibility == "family_shared"]
 
 
 async def google_connection(
     session: AsyncSession, ctx: TenantContext
 ) -> IntegrationConnection | None:
-    """The member's own Google connection (always personal)."""
-    return (
-        await session.execute(
-            select(IntegrationConnection).where(
-                IntegrationConnection.tenant_id == ctx.tenant_id,
-                IntegrationConnection.owner_membership_id == ctx.membership_id,
-                IntegrationConnection.kind == "google",
-                IntegrationConnection.status.in_(("active", "error")),
-            )
-        )
-    ).scalar_one_or_none()
+    """The family's Google account, if it has one."""
+    return next((c for c in await family.connections(session, ctx) if c.kind == "google"), None)
 
 
 async def save_google(
@@ -307,15 +296,15 @@ async def save_google(
     tokens: dict[str, Any],
     calendars: list[dict[str, str]],
 ) -> IntegrationConnection:
-    if ctx.is_child:
-        raise PermissionDeniedError("Children can't connect accounts.")
+    _require_manager(ctx)
     connection = await google_connection(session, ctx)
     if connection is None:
+        await ensure_room(session, ctx, "google")
         connection = IntegrationConnection(
             id=uuid.uuid4(),
             tenant_id=ctx.tenant_id,
-            owner_membership_id=ctx.membership_id,
-            visibility="private",
+            owner_membership_id=None,
+            visibility="family_shared",
             kind="google",
             display_name="Google",
             created_by_membership_id=ctx.membership_id,

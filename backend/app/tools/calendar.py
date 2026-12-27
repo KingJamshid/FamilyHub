@@ -16,19 +16,16 @@ from pydantic import Field
 from sqlalchemy import select, update
 
 from app.database.entities import IntegrationConnection, Tenant
-from app.integrations import caldav, event_cache, google, ical, microsoft
+from app.integrations import caldav, event_cache, family, google, ical, microsoft
 from app.integrations.service import (
-    active_connections,
-    google_connection,
     microsoft_connection,
     open_secret,
-    own_accounts,
 )
 from app.tasks.recurrence import zone
 from app.tenancy.catalogue import P
 from app.tenancy.transactions import tenant_transaction
 from app.tools.base import Risk, ToolArgs, ToolContext, ToolDefinition, ToolResult
-from app.tools.email import graph_client, has_microsoft
+from app.tools.email import graph_client
 
 logger = structlog.get_logger(__name__)
 
@@ -70,16 +67,31 @@ class Feed:
     url: str
 
 
+async def _family_calendar(tool_ctx: ToolContext) -> family.FamilyAccounts:
+    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
+        return await family.family_accounts(session, tool_ctx.ctx)
+
+
+def _chosen(accounts: family.FamilyAccounts, kind: str) -> IntegrationConnection | None:
+    """The family's calendar account, if it's of this kind (one calendar per family)."""
+    return accounts.calendar if accounts.calendar and accounts.calendar.kind == kind else None
+
+
+def _ticked(accounts: family.FamilyAccounts, key: str) -> bool:
+    """Whether a calendar of the family's account counts as the family's."""
+    return accounts.calendars is None or key in accounts.calendars
+
+
 async def _feeds(tool_ctx: ToolContext) -> tuple[list[Feed], tzinfo]:
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        connections = await active_connections(session, tool_ctx.ctx, "ical")
+        accounts = await family.family_accounts(session, tool_ctx.ctx)
         tz_name = (
             await session.execute(
                 select(Tenant.timezone).where(Tenant.id == tool_ctx.ctx.tenant_id)
             )
         ).scalar_one()
-    if tool_ctx.family_only:
-        connections = [c for c in connections if c.visibility == "family_shared"]
+    chosen = _chosen(accounts, "ical")
+    connections = [chosen] if chosen is not None else []
     feeds: list[Feed] = []
     for c in connections:
         secret = open_secret(tool_ctx.secrets, c)
@@ -90,7 +102,7 @@ async def _feeds(tool_ctx: ToolContext) -> tuple[list[Feed], tzinfo]:
 
 @dataclass(frozen=True, slots=True)
 class DavAccount:
-    """A member's own CalDAV account (e.g. iCloud) and the calendars found in it."""
+    """The family's CalDAV account (e.g. iCloud) and the family's calendars in it."""
 
     connection: IntegrationConnection
     account: caldav.Account
@@ -103,16 +115,15 @@ class DavAccount:
 
 
 async def _dav_accounts(tool_ctx: ToolContext) -> list[DavAccount]:
-    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        connections = own_accounts(
-            await active_connections(session, tool_ctx.ctx, "caldav"), tool_ctx.ctx
-        )
+    chosen = await _family_calendar(tool_ctx)
+    connection = _chosen(chosen, "caldav")
     accounts: list[DavAccount] = []
-    for c in connections:
+    for c in [connection] if connection is not None else []:
         secret = open_secret(tool_ctx.secrets, c)
         calendars = [
             caldav.RemoteCalendar(str(x["href"]), str(x["name"]))
             for x in cast(list[dict[str, Any]], c.config.get("calendars") or [])
+            if _ticked(chosen, str(x["href"]))
         ]
         if secret and calendars:
             account = caldav.Account(
@@ -143,13 +154,14 @@ class GoogleAccount:
 
 
 async def _google_account(tool_ctx: ToolContext) -> GoogleAccount | None:
-    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        connection = await google_connection(session, tool_ctx.ctx)
+    chosen = await _family_calendar(tool_ctx)
+    connection = _chosen(chosen, "google")
     if connection is None:
         return None
     calendars = [
         {str(k): str(v) for k, v in c.items()}
         for c in cast(list[dict[str, Any]], connection.config.get("calendars") or [])
+        if _ticked(chosen, str(c.get("id")))
     ]
     if not calendars:
         return None
@@ -208,19 +220,21 @@ async def _google_events(
     return events
 
 
+async def _outlook_calendar(tool_ctx: ToolContext) -> bool:
+    """Whether the family's calendar is its Outlook account's."""
+    return _chosen(await _family_calendar(tool_ctx), "microsoft") is not None
+
+
 async def _has_calendars(tool_ctx: ToolContext) -> bool:
-    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        if await active_connections(session, tool_ctx.ctx, "ical"):
-            return True
-    return await _has_writable(tool_ctx)
+    return (await _family_calendar(tool_ctx)).calendar is not None
 
 
 async def _has_writable(tool_ctx: ToolContext) -> bool:
-    return (
-        await has_microsoft(tool_ctx)
-        or bool(await _dav_accounts(tool_ctx))
-        or await _google_account(tool_ctx) is not None
-    )
+    """Parents can change the family calendar (a read-only calendar link can't be)."""
+    if not family.can_change_calendar(tool_ctx.ctx):
+        return False
+    calendar = (await _family_calendar(tool_ctx)).calendar
+    return calendar is not None and calendar.kind in ("caldav", "google", "microsoft")
 
 
 def _graph_time(value: dict[str, Any]) -> datetime:
@@ -299,10 +313,9 @@ async def gather_events(
     family-wide feeds), soonest first. Shared by the tool and the calendar pre-search."""
     feeds, _ = await _feeds(tool_ctx)
     # Seen by the whole family: family-shared feeds only, none of the person's accounts.
-    personal = not tool_ctx.family_only
-    outlook = personal and await has_microsoft(tool_ctx)
-    dav_accounts = await _dav_accounts(tool_ctx) if personal else []
-    google_account = await _google_account(tool_ctx) if personal else None
+    outlook = await _outlook_calendar(tool_ctx)
+    dav_accounts = await _dav_accounts(tool_ctx)
+    google_account = await _google_account(tool_ctx)
     if not feeds and not outlook and not dav_accounts and google_account is None:
         return Gathered([], [], connected=False)
     events: list[ical.CalendarEvent] = []
@@ -546,8 +559,10 @@ class WritableCalendar:
 
 
 async def writable_calendars(tool_ctx: ToolContext) -> list[WritableCalendar]:
-    """Default first: the one the member chose (Settings > Connections), else their
-    iCloud default, then Google, then Outlook. Reads only stored settings (no network)."""
+    """The family calendars parents can add to, default first (Connections). Children
+    can't add. Reads only stored settings (no network)."""
+    if not family.can_change_calendar(tool_ctx.ctx):
+        return []
     found: list[WritableCalendar] = []
     chosen: str | None = None
     for dav in await _dav_accounts(tool_ctx):
@@ -582,7 +597,11 @@ async def writable_calendars(tool_ctx: ToolContext) -> list[WritableCalendar]:
             for c in ordered
         ]
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        outlook = await microsoft_connection(session, tool_ctx.ctx)
+        outlook = (
+            await microsoft_connection(session, tool_ctx.ctx)
+            if await _outlook_calendar(tool_ctx)
+            else None
+        )
     if outlook is not None:
         key = f"outlook:{outlook.id}"
         if outlook.config.get("preferred"):

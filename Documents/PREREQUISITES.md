@@ -257,30 +257,46 @@ uv run python -c "from app.integrations.secrets import generate_key; print(gener
 To rotate, put the new key first and keep the old one after a comma until connections are
 re-saved. Losing every key means people have to reconnect their accounts.
 
+### The family's accounts
+
+Accounts belong to the family, not to one person. The **Connections** page has an **Email**
+card and a **Calendar** card, and a family has one of each:
+
+- **Email:** the family mailbox (for example an Outlook.com address the family shares).
+  Everyone in the family can ask Jarvis about it, children included. Parents can also
+  draft and send, and sending always needs a confirmation. The Inbox page scans it.
+- **Calendar:** the family calendar (iCloud, Google, Outlook's calendar, or a read-only
+  calendar link). Everyone can ask about it. Parents can also add and change events,
+  always after confirming. For iCloud or Google, tick which of the account's calendars
+  count as the family's.
+- Only the owner or an admin connects or removes them, and children never can. If the
+  family's Outlook account is its email *and* another calendar is connected, choose on
+  the Calendar card which one is the family calendar.
+
 ### iPhone (iCloud) calendar
 
-There are two ways to connect it. Neither needs anything in `.env`.
+There are two ways to connect it. Neither needs anything in `.env`. If you use iCloud,
+connect it with changes; you don't need the read-only link as well.
 
 **With changes (recommended): Jarvis can read, add, change and delete events.**
 
 1. At <https://account.apple.com>, go to **Sign-In and Security > App-Specific Passwords**
    and create one called "Jarvis". Two-factor authentication must be on. This is not your
    Apple ID password, and you can revoke it there at any time.
-2. In Jarvis, go to **Connections > iPhone calendar (with changes)**. Enter your Apple ID
-   email and that password.
+2. In Jarvis, go to **Connections > Calendar > iCloud**. Enter the Apple ID email and
+   that password.
 
-Jarvis signs in to check the password, finds your calendars, then stores the password
-encrypted. The account is private to you: other family members never use it. New events
-go to your first calendar unless you name another ("add it to Work"). Changing or deleting
-an event always asks you to confirm first. Other CalDAV services (Fastmail, Nextcloud) work
+Jarvis signs in to check the password, finds the calendars, then stores the password
+encrypted. Tick the calendars that are the family's, and choose where new events go
+when nobody names a calendar. Adding, changing or deleting an event always asks for a
+confirmation first. Other CalDAV services (Fastmail, Nextcloud) work
 the same way: tick **Another CalDAV server** and enter its address.
 
-**Read-only link (also for sharing a calendar with the whole family):**
+**Read-only link (when the calendar can't be connected another way):**
 
 1. On the iPhone, open **Calendar**, tap **Calendars**, then the **(i)** next to a calendar.
 2. Turn on **Public Calendar** and tap **Share Link**. Copy the `webcal://` link.
-3. In Jarvis, go to **Connections**, choose **Add calendar link** and paste it. Pick
-   **Just me** or **Whole family** (parents only).
+3. In Jarvis, go to **Connections > Calendar > Calendar link** and paste it.
 
 Anyone holding a public link can read that calendar, so Jarvis encrypts it and never shows it again.
 Turning off **Public Calendar** on the phone revokes it.
@@ -320,8 +336,8 @@ Microsoft account.
 5. In Jarvis, the family's owner or an admin opens **Connections**. The **Outlook email
    and calendar** card has a **Set up Microsoft sign-in** form (it also shows the exact
    redirect address to register). Paste the client ID and secret and save. They're
-   stored encrypted for your family, and the secret is never shown again. Then each adult
-   presses **Connect Microsoft** and signs in.
+   stored encrypted for your family, and the secret is never shown again. Then press
+   **Connect Outlook** and sign in with the family's mailbox.
 
    (Running Jarvis for several families? You can instead set `MICROSOFT_CLIENT_ID` and
    `MICROSOFT_CLIENT_SECRET` in `backend/.env` as a server-wide default. A family's own
@@ -332,8 +348,8 @@ serve Jarvis at another address, add that redirect URI to the registration too.
 
 What Jarvis does with it:
 
-- Each person connects their own account. It's always private to them, and children can't
-  connect one.
+- It's the family's account (see "The family's accounts" above). Children can read the
+  mail but can't connect, draft or send.
 - It can search, read and draft email without asking.
 - **Sending an email, or adding, changing or deleting an event, always waits for the person
   to press Confirm.** A child's request also needs a parent's approval.
@@ -343,8 +359,8 @@ What Jarvis does with it:
 
 ### Other email accounts (Gmail, iCloud Mail, Yahoo, Fastmail…)
 
-No `.env` setup is needed. Each person connects their own account under **Connections >
-Other email** with their address and an **app password**:
+No `.env` setup is needed. The owner or an admin connects the family's mailbox under
+**Connections > Email > Gmail, iCloud, other** with its address and an **app password**:
 
 - **Gmail:** turn on 2-Step Verification, then create an app password at
   <https://myaccount.google.com/apppasswords>.
@@ -356,8 +372,7 @@ Other email** with their address and an **app password**:
 Jarvis signs in to both servers to check the password, then stores it encrypted. It uses
 encrypted connections only (IMAP on port 993; SMTP on port 465 or 587), and only to public
 server addresses. Jarvis can search, read and draft email, and always asks before sending.
-The account is private to its owner. For Outlook.com and Hotmail, use **Connect Microsoft**
-instead, because Microsoft no longer accepts app passwords for most of those accounts.
+For Outlook.com and Hotmail, use **Outlook** instead, because Microsoft no longer accepts app passwords for most of those accounts.
 
 ### Google Calendar
 
@@ -371,11 +386,12 @@ Needs a free OAuth client in the [Google Cloud Console](https://console.cloud.go
    - **Data access:** add the scopes `.../auth/calendar.events` and `.../auth/calendar.readonly`.
 3. Under **Clients > Create client**, choose **Web application** and add the authorised
    redirect URI `http://localhost:5173/api/v1/integrations/google/callback` (the
-   **Google Calendar** card on the Connections page shows the exact address). Copy the
+   **Calendar > Google** card on the Connections page shows the exact address). Copy the
    client ID and secret.
 4. The owner or an admin pastes them into the **Set up Google sign-in** form on that card
    (or sets `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `backend/.env` as a
-   server-wide default). Then each person presses **Connect Google** and signs in.
+   server-wide default). Then press **Connect Google** and sign in with the account that
+   holds the family calendar.
 
 While the app is in **Testing**, Google expires the sign-in after 7 days, so people would
 have to reconnect weekly. To avoid that, choose **Publish app**. Google then shows an "app
@@ -586,10 +602,15 @@ replies), for either parent to accept or dismiss on the **Inbox** page (ADR 0010
 1. Set up Outlook sign-in first, on the Connections page
    ([Microsoft 365 email and calendar](#microsoft-365-email-and-calendar)): it needs a
    free Microsoft app registration. Outlook.com mailboxes can only be read that way.
-2. Sign in to the family mailbox (e.g. tavakolifamily@outlook.com) in **Connections >
-   Outlook**, as one of the parents.
+2. Connect the family mailbox (e.g. tavakolifamily@outlook.com) on the **Email** card in
+   **Connections > Outlook**.
 3. On the **Inbox** page, tick **Scan … for the family checklist**. The first scan reads
-   the last 7 days; after that Jarvis checks every 20 minutes, or press **Scan now**.
+   the last 7 days; after that Jarvis checks every 20 minutes, or press **Scan now**. Any
+   parent can do this.
+4. Fill in **About the family** on the Inbox page: a line for each person with their year
+   group, school, clubs and activities (e.g. "Year 7 at Hampton High; netball,
+   swimming"). School and club emails often cover several year groups or teams, and Jarvis
+   then suggests only the parts that apply to your family.
 
 Suggestions use the family's cloud model if it's allowed for everything (more accurate),
 otherwise the model on this PC. Nothing is added until a parent accepts it. Email text

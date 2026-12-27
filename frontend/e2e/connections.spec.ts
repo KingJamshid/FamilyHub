@@ -7,7 +7,9 @@ import { expect, test } from "@playwright/test";
 const unique = Date.now().toString(36);
 const password = "correct horse battery staple";
 
-test("connections page offers calendar links and rejects bad ones", async ({ page }) => {
+test("connections page has family email and calendar cards and rejects bad links", async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
 
@@ -25,11 +27,11 @@ test("connections page offers calendar links and rejects bad ones", async ({ pag
 
   await page.getByRole("link", { name: "Connections" }).click();
   await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible();
-  await expect(page.getByText("Nothing is connected yet.")).toBeVisible();
-
-  // The family owner can share a calendar with everyone.
-  const scope = page.getByLabel("Who can see it");
-  await expect(scope.locator("option")).toHaveText(["Just me", "Whole family"]);
+  // One email account and one calendar for the family, each on its own card.
+  await expect(page.getByRole("heading", { name: "Email", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Calendar", exact: true })).toBeVisible();
+  await expect(page.getByTestId("connection")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Calendar link" }).click();
 
   // Plain http (and anything that isn't webcal/https) is refused by the server.
   await page.getByLabel("Name", { exact: true }).fill("School");

@@ -17,7 +17,7 @@ from app.integrations import google
 from app.models.base import ChatMessage, ToolCall, ToolSpec
 from app.models.fake import FakeLLM
 from app.models.services import AIServices, default_tools
-from tests.integration.world import Actor, World
+from tests.integration.world import Actor, World, remove_family_calendar
 
 PRIMARY = "alice@gmail.com"
 FAMILY = "family123@group.calendar.google.com"
@@ -121,7 +121,10 @@ def _query(response: httpx.Response) -> dict[str, list[str]]:
     return parse_qs(urlparse(url).query)
 
 
-async def _connect(client: httpx.AsyncClient, actor: Actor, fake: FakeGoogle) -> httpx.Response:
+async def _connect(
+    client: httpx.AsyncClient, world: World, actor: Actor, fake: FakeGoogle
+) -> httpx.Response:
+    await remove_family_calendar(client, world)
     start = await client.get("/api/v1/integrations/google/start", headers=actor.headers)
     assert start.status_code == 200, start.text
     query = _query(start)
@@ -158,7 +161,7 @@ async def test_sign_in_with_pkce_and_tokens_encrypted(
         start = await client.get("/api/v1/integrations/google/start", headers=world.alice.headers)
         query = _query(start)
         child = await client.get("/api/v1/integrations/google/start", headers=world.dan.headers)
-        done = await _connect(client, world.alice, fake_google)
+        done = await _connect(client, world, world.alice, fake_google)
         listed = (await client.get("/api/v1/integrations", headers=world.alice.headers)).json()
     assert (query["access_type"], query["code_challenge_method"]) == (["offline"], ["S256"])
     assert "https://www.googleapis.com/auth/calendar.events" in query["scope"][0]
@@ -197,7 +200,7 @@ async def test_google_calendar_list_create_and_delete(
     world: World, fake_google: FakeGoogle, fake_llm: FakeLLM
 ) -> None:
     async with world.client() as client:
-        await _connect(client, world.alice, fake_google)
+        await _connect(client, world, world.alice, fake_google)
         fake_llm.tool_script = _calls(
             [ToolCall("calendar_list", {"start_date": "2026-12-28", "days": 7})]
         )

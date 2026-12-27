@@ -1,7 +1,7 @@
 import uuid
 from dataclasses import asdict
 from datetime import date, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Query, Request, status
@@ -15,7 +15,7 @@ from app.api.schemas import RequestModel
 from app.audit.service import record
 from app.database.entities import AuthSession, IntegrationConnection
 from app.database.session import set_rls_context, transaction
-from app.integrations import caldav, google, mail, microsoft, oauth_apps
+from app.integrations import caldav, event_cache, family, google, mail, microsoft, oauth_apps
 from app.integrations import service as integrations
 from app.integrations.service import ConnectionView, InvalidIntegrationError
 from app.models.services import AIServices
@@ -46,7 +46,6 @@ class ConnectionOut(BaseModel):
 class AddICalRequest(RequestModel):
     name: str = Field(min_length=1, max_length=120)
     url: str = Field(min_length=10, max_length=2000)
-    scope: str = Field(default="personal", pattern=r"^(personal|family)$")
 
 
 class CalendarOut(BaseModel):
@@ -90,7 +89,7 @@ async def add_ical(
     body: AddICalRequest, request: Request, session: DbSession, ctx: CurrentTenant
 ) -> ConnectionOut:
     connection = await integrations.add_ical(
-        session, ctx, _ai(request).secrets, name=body.name, url=body.url, scope=body.scope
+        session, ctx, _ai(request).secrets, name=body.name, url=body.url
     )
     return _out(ConnectionView(connection, True))
 
@@ -111,7 +110,9 @@ async def add_caldav(
     is checked by signing in and listing calendars before anything is stored."""
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
-    require(ctx, P.CALENDAR_READ)
+    require(ctx, P.ADMIN_INTEGRATIONS)  # family accounts: owners and admins
+    async with tenant_transaction(engine, ctx) as session:  # refused before the password is tried
+        await integrations.ensure_room(session, ctx, "caldav")
     account = caldav.Account(body.url.strip(), body.username.strip(), body.password)
     calendars = await caldav.discover(account)
     async with tenant_transaction(engine, ctx) as session:
@@ -150,7 +151,9 @@ async def add_imap(
     password is checked by signing in to both servers before anything is stored."""
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
-    require(ctx, P.EMAIL_READ)
+    require(ctx, P.ADMIN_INTEGRATIONS)  # family accounts: owners and admins
+    async with tenant_transaction(engine, ctx) as session:  # refused before the password is tried
+        await integrations.ensure_room(session, ctx, "imap")
     address = str(body.address).lower()
     preset = mail.preset_for(address)
     imap_host = body.imap_host or (preset[0] if preset else None)
@@ -227,7 +230,7 @@ class SetDefaultCalendar(RequestModel):
 async def writable(
     request: Request, engine: EngineDep, settings: SettingsDep, ctx: CurrentTenant
 ) -> list[WritableCalendarOut]:
-    """The calendars Jarvis can add your events to (your own accounts), default first."""
+    """The family calendars Jarvis can add events to (parents only), default first."""
     require(ctx, P.CALENDAR_READ)
     found = await writable_calendars(ToolContext(engine, ctx, settings, _ai(request).secrets))
     return [
@@ -245,18 +248,18 @@ async def set_default_calendar(
     session: DbSession,
     ctx: CurrentTenant,
 ) -> list[WritableCalendarOut]:
-    """Where new events go when you don't name a calendar. Only your own calendars."""
+    """Where new events go when nobody names a calendar."""
     require(ctx, P.CALENDAR_WRITE)
     tool_ctx = ToolContext(engine, ctx, settings, _ai(request).secrets)
     calendars = await writable_calendars(tool_ctx)
     chosen = next((c for c in calendars if c.key == body.key), None)
     if chosen is None:
-        raise InvalidIntegrationError("That isn't one of your calendars.")
+        raise InvalidIntegrationError("That isn't one of the family's calendars.")
     owned = (
         await session.execute(
             select(IntegrationConnection).where(
                 IntegrationConnection.tenant_id == ctx.tenant_id,
-                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.visibility == "family_shared",
                 IntegrationConnection.kind.in_(("caldav", "google", "microsoft")),
             )
         )
@@ -282,6 +285,120 @@ async def set_default_calendar(
         WritableCalendarOut(key=c.key, name=c.name, account=c.account, is_default=c is chosen)
         for c in [chosen, *(c for c in calendars if c is not chosen)]
     ]
+
+
+# --- The family's accounts (one email, one calendar) ---------------------------------
+
+
+class AccountChoice(BaseModel):
+    id: uuid.UUID
+    name: str
+    kind: str
+
+
+class CalendarChoice(BaseModel):
+    key: str  # an iCloud calendar's address or a Google calendar's id
+    name: str
+    included: bool
+
+
+class FamilyAccountsOut(BaseModel):
+    email: AccountChoice | None
+    calendar: AccountChoice | None
+    # Accounts that could be the family calendar (Outlook and one calendar account).
+    calendar_options: list[AccountChoice]
+    # The calendar account's calendars, and which of them are the family's.
+    calendars: list[CalendarChoice]
+    can_manage: bool
+
+
+class SetFamilyAccounts(RequestModel):
+    calendar: uuid.UUID | None = None
+    calendars: list[str] | None = Field(default=None, max_length=100)
+
+
+def _choice(c: IntegrationConnection | None) -> AccountChoice | None:
+    return None if c is None else AccountChoice(id=c.id, name=c.display_name, kind=c.kind)
+
+
+def _calendars_of(c: IntegrationConnection | None) -> list[tuple[str, str]]:
+    if c is None or c.kind not in ("caldav", "google"):
+        return []
+    field = "href" if c.kind == "caldav" else "id"
+    return [
+        (str(x[field]), str(x.get("name") or "Calendar"))
+        for x in cast(list[dict[str, Any]], c.config.get("calendars") or [])
+        if x.get(field)
+    ]
+
+
+async def _family_out(session: DbSession, ctx: TenantContext) -> FamilyAccountsOut:
+    accounts = await family.family_accounts(session, ctx)
+    rows = await family.connections(session, ctx)
+    return FamilyAccountsOut(
+        email=_choice(accounts.email),
+        calendar=_choice(accounts.calendar),
+        calendar_options=[
+            AccountChoice(id=c.id, name=c.display_name, kind=c.kind)
+            for c in rows
+            if c.kind in family.CALENDAR_KINDS
+        ],
+        calendars=[
+            CalendarChoice(
+                key=key,
+                name=name,
+                included=accounts.calendars is None or key in accounts.calendars,
+            )
+            for key, name in _calendars_of(accounts.calendar)
+        ],
+        can_manage=ctx.has(P.ADMIN_INTEGRATIONS) and not ctx.is_child,
+    )
+
+
+@router.get("/integrations/family")
+async def family_accounts(session: DbSession, ctx: CurrentTenant) -> FamilyAccountsOut:
+    """Which account is the family's email and which its calendar (every member sees)."""
+    return await _family_out(session, ctx)
+
+
+@router.put("/integrations/family")
+async def set_family_accounts(
+    body: SetFamilyAccounts, session: DbSession, ctx: CurrentTenant
+) -> FamilyAccountsOut:
+    """Choose the family calendar account, and which of its calendars are the family's."""
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't change the family's accounts.")
+    require(ctx, P.ADMIN_INTEGRATIONS)
+    rows = await family.connections(session, ctx)
+    calendar = None
+    if body.calendar is not None:
+        calendar = next(
+            (c for c in rows if c.id == body.calendar and c.kind in family.CALENDAR_KINDS), None
+        )
+        if calendar is None:
+            raise InvalidIntegrationError("That isn't one of the family's calendar accounts.")
+    if body.calendars is not None:
+        target = calendar or (await family.family_accounts(session, ctx)).calendar
+        known = {key for key, _ in _calendars_of(target)}
+        if not body.calendars or not set(body.calendars) <= known:
+            raise InvalidIntegrationError("Choose at least one of the account's calendars.")
+    await family.choose(
+        session,
+        ctx,
+        calendar=str(calendar.id) if calendar is not None else None,
+        calendars=body.calendars,
+        set_calendars=body.calendars is not None,
+    )
+    event_cache.forget_tenant(ctx.tenant_id)  # different calendars from now on
+    await record(
+        session,
+        ctx,
+        "integrations.family_accounts_changed",
+        resource_type="tenant",
+        resource_id=ctx.tenant_id,
+        metadata={"calendar": str(body.calendar) if body.calendar else None},
+    )
+    return await _family_out(session, ctx)
 
 
 # --- Microsoft sign-in --------------------------------------------------------------
@@ -319,7 +436,7 @@ async def microsoft_start(
 ) -> StartOut:
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
-    require(ctx, P.EMAIL_READ)
+    require(ctx, P.ADMIN_INTEGRATIONS)  # family accounts: owners and admins
     box = _ai(request).secrets
     app = await oauth_apps.app_for(session, ctx, settings, box, "microsoft")
     return StartOut(authorize_url=microsoft.authorization_url(settings, box, ctx, app))
@@ -393,7 +510,7 @@ async def google_start(
 ) -> StartOut:
     if ctx.is_child:
         raise PermissionDeniedError("Children can't connect accounts.")
-    require(ctx, P.CALENDAR_READ)
+    require(ctx, P.ADMIN_INTEGRATIONS)  # family accounts: owners and admins
     box = _ai(request).secrets
     app = await oauth_apps.app_for(session, ctx, settings, box, "google")
     return StartOut(authorize_url=google.authorization_url(settings, box, ctx, app))

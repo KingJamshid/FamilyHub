@@ -16,6 +16,8 @@ import type {
   Connection,
   Conversation,
   FactItem,
+  FamilyAccounts,
+  FamilyProfile,
   MemoryItem,
   MessagingConfig,
   Child,
@@ -279,11 +281,11 @@ export const deleteFact = (id: string) =>
 export const listConnections = () => apiRequest<Connection[]>("/api/v1/integrations");
 export const integrationAvailability = () =>
   apiRequest<IntegrationAvailability>("/api/v1/integrations/available");
-export const addCalendarLink = (name: string, url: string, scope: "personal" | "family") =>
-  apiRequest<Connection>("/api/v1/integrations/ical", {
-    method: "POST",
-    body: { name, url, scope },
-  });
+export const addCalendarLink = (name: string, url: string) =>
+  apiRequest<Connection>("/api/v1/integrations/ical", { method: "POST", body: { name, url } });
+export const familyAccounts = () => apiRequest<FamilyAccounts>("/api/v1/integrations/family");
+export const setFamilyAccounts = (body: { calendar?: string; calendars?: string[] }) =>
+  apiRequest<FamilyAccounts>("/api/v1/integrations/family", { method: "PUT", body });
 export const addCalDav = (account: {
   username: string;
   password: string;
@@ -413,6 +415,9 @@ export const setDefaultCalendar = (key: string) =>
   apiRequest<WritableCalendar[]>("/api/v1/calendar/default", { method: "PUT", body: { key } });
 
 // The family inbox: suggestions found in the family mailbox, for parents to review.
+export const familyProfile = () => apiRequest<FamilyProfile>("/api/v1/inbox/profile");
+export const setFamilyProfile = (body: FamilyProfile) =>
+  apiRequest<FamilyProfile>("/api/v1/inbox/profile", { method: "PUT", body });
 export const inboxSources = () => apiRequest<InboxSource[]>("/api/v1/inbox/sources");
 export const setInboxSource = (connectionId: string, enabled: boolean) =>
   apiRequest<InboxSource[]>(`/api/v1/inbox/sources/${enc(connectionId)}`, {

@@ -479,6 +479,17 @@ async def _inbox_item(engine: AsyncEngine, alice: Actor) -> uuid.UUID:
         return item.id
 
 
+async def remove_family_calendar(client: httpx.AsyncClient, world: "World") -> None:
+    """Remove the world's calendar link ("Smith school"): a family has one calendar
+    account, so tests connecting another calendar remove it first."""
+    for c in (await client.get("/api/v1/integrations", headers=world.alice.headers)).json():
+        if c["kind"] in ("ical", "caldav", "google"):
+            response = await client.delete(
+                f"/api/v1/integrations/{c['id']}", headers=world.alice.headers
+            )
+            assert response.status_code == 204, response.text
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -559,7 +570,6 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
             {
                 "name": "Smith school",
                 "url": "https://school.example.com/smith.ics",
-                "scope": "family",
             },
         )
         connection_id = uuid.UUID(calendar["id"])

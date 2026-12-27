@@ -53,7 +53,11 @@ SELF_SCOPED = {
     ("DELETE", "/api/v1/ai/key"),  # the caller's own tenant
     ("PUT", "/api/v1/voice/settings"),  # the caller's own tenant
     ("POST", "/api/v1/voice/preview"),  # a fixed sample, no stored data
-    ("PUT", "/api/v1/calendar/default"),  # key must be one of the caller's own calendars
+    ("PUT", "/api/v1/calendar/default"),  # key must be one of the family's own calendars
+    # The account id must be one of the caller's family's own connections (checked against
+    # them; another family's id is refused like an unknown one).
+    ("PUT", "/api/v1/integrations/family"),
+    ("PUT", "/api/v1/inbox/profile"),  # names and descriptions only, no ids
     # {provider} is "microsoft" or "google", not an id: the caller's own family's app.
     ("PUT", "/api/v1/integrations/apps/{provider}"),
     ("DELETE", "/api/v1/integrations/apps/{provider}"),
@@ -102,6 +106,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/voice/settings"),
     ("GET", "/api/v1/calendar/writable"),
     ("GET", "/api/v1/inbox/sources"),
+    ("GET", "/api/v1/inbox/profile"),
+    ("GET", "/api/v1/integrations/family"),
     ("GET", "/api/v1/inbox/items"),
     ("GET", "/api/v1/integrations/apps"),
     ("GET", "/api/v1/whatsapp/setup"),

@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
 // An owner sets up Outlook sign-in from the Connections page (no server file to edit):
-// the form shows the redirect address to register, and once saved, "Connect Microsoft"
+// the form shows the redirect address to register, and once saved, "Connect Outlook"
 // appears. The secret is never shown again.
 
 const unique = Date.now().toString(36);
@@ -28,13 +28,13 @@ test("set up Outlook sign-in on the Connections page", async ({ page }) => {
   await expect(page.getByTestId("redirect-uri").first()).toContainText(
     "/api/v1/integrations/microsoft/callback",
   );
-  await expect(page.getByRole("button", { name: "Connect Microsoft" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Connect Outlook" })).toHaveCount(0);
 
   await page.locator("#microsoft-client-id").fill("00000000-1111-2222-3333-444444444444");
   await page.locator("#microsoft-client-secret").fill("e2e-secret-value-not-real");
   await page.getByRole("button", { name: "Save" }).first().click();
 
-  await expect(page.getByRole("button", { name: "Connect Microsoft" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect Outlook" })).toBeVisible();
   await expect(page.getByText("Using the family's own Microsoft app")).toBeVisible();
   await expect(page.getByText("e2e-secret-value-not-real")).toHaveCount(0);
   expect(errors).toEqual([]);

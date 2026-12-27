@@ -277,11 +277,25 @@ export interface Connection {
   id: string;
   kind: "ical" | "microsoft" | "caldav" | "imap" | "google";
   display_name: string;
-  scope: "personal" | "family";
   status: "pending" | "active" | "error" | "revoked";
   last_error: string | null;
   last_synced_at: string | null;
   details: { host?: string; account?: string; calendars?: string[] };
+  can_manage: boolean;
+}
+
+export interface AccountChoice {
+  id: string;
+  name: string;
+  kind: Connection["kind"];
+}
+
+/** The family's email account and calendar account (one of each). */
+export interface FamilyAccounts {
+  email: AccountChoice | null;
+  calendar: AccountChoice | null;
+  calendar_options: AccountChoice[];
+  calendars: { key: string; name: string; included: boolean }[];
   can_manage: boolean;
 }
 
@@ -426,6 +440,12 @@ export interface WritableCalendar {
   name: string;
   account: string;
   is_default: boolean;
+}
+
+/** What the family is like, for Inbox relevance. */
+export interface FamilyProfile {
+  people: { name: string; about: string }[];
+  notes: string;
 }
 
 export interface InboxSource {

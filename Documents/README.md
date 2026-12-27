@@ -47,13 +47,17 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   paraphrased. Jarvis only ever sees what the person asking is allowed to see.
 - **Jarvis can use tools** in chat, each shown under the reply:
   - Google web search (with SafeSearch for children) and reading web pages.
-  - Calendars: iPhone/iCloud (read and change, or a read-only link shared with the family),
-    Google Calendar and Outlook.
-  - Email: Outlook.com/Microsoft 365, plus Gmail, iCloud Mail and other IMAP accounts.
-    Jarvis can search, read and draft.
+  - The family's calendar: iPhone/iCloud (read and change, or a read-only link), Google
+    Calendar or Outlook. One per family; everyone can ask about it, parents can change it.
+  - The family's email: Outlook.com/Microsoft 365, or Gmail, iCloud Mail and other IMAP
+    accounts. One per family; everyone can ask about it, parents can draft and send
+    ([ADR 0011](adr/0011-family-accounts.md)).
   - **Sending email and changing or deleting events always wait for you to press Confirm**
     in the chat. A child's request also needs a parent's approval.
   - Set up on the **Connections** page. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).
+- **Tasks in chat:** "what's left to do this week?", "what does Lila still have to do?",
+  "add sign Ayda's trip form by Friday", "tick that off". Jarvis only sees the tasks the
+  person asking can see.
 - **Reminders:** "remind me at 5 to pick up Dan", repeating reminders ("every weekday"), and
   parents can remind children. Set them in chat or on the dashboard. There's also an
   optional **morning briefing** (today's calendar and tasks, in Settings). They reach you for
@@ -68,6 +72,7 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   Jarvis asks before using any tool that isn't marked read-only.
 - **Family inbox:** Jarvis reads the family mailbox, messages forwarded to it on WhatsApp
   and the family WhatsApp group, and suggests what needs doing (forms, payments, dates).
+  It only suggests what applies to the family ("About the family": year groups, clubs).
   Either parent accepts each one as a task or a calendar entry, or dismisses it ([setup](PREREQUISITES.md#family-inbox-emails-become-a-checklist)).
 - **Use Jarvis from other AI apps:** create a personal access token in Settings, and apps
   like Claude Desktop can use Jarvis's tools as you over MCP

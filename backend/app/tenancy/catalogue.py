@@ -206,6 +206,8 @@ ROLE_TEMPLATES: Final[tuple[RoleTemplateDef, ...]] = (
             P.MEMORY_PERSONAL_WRITE,
             P.MEMORY_FAMILY_READ,
             P.CALENDAR_READ,
+            # The family's email, read-only (ADR 0010 amendment): no drafting or sending.
+            P.EMAIL_READ,
             P.WEB_SEARCH,
             P.TASKS_PERSONAL_WRITE,
             P.TASKS_FAMILY_READ,

@@ -16,12 +16,10 @@ from bs4 import BeautifulSoup
 from pydantic import EmailStr, Field
 
 from app.database.entities import IntegrationConnection
-from app.integrations import mail, microsoft
+from app.integrations import family, mail, microsoft
 from app.integrations.service import (
-    active_connections,
     microsoft_connection,
     open_secret,
-    own_accounts,
 )
 from app.tenancy.catalogue import P
 from app.tenancy.transactions import tenant_transaction
@@ -30,7 +28,16 @@ from app.tools.base import Risk, ToolArgs, ToolContext, ToolDefinition, ToolResu
 MAX_BODY_CHARS = 4000
 
 
+async def _family_email(tool_ctx: ToolContext) -> IntegrationConnection | None:
+    if not family.can_read_email(tool_ctx.ctx):
+        return None
+    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
+        return (await family.family_accounts(session, tool_ctx.ctx)).email
+
+
 async def graph_client(tool_ctx: ToolContext) -> microsoft.GraphClient | None:
+    """For the family's Outlook account: its email (if that's the family's email) and its
+    calendar. The calendar tool checks it's the family's calendar itself."""
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
         connection = await microsoft_connection(session, tool_ctx.ctx)
     if connection is None:
@@ -41,8 +48,9 @@ async def graph_client(tool_ctx: ToolContext) -> microsoft.GraphClient | None:
 
 
 async def has_microsoft(tool_ctx: ToolContext) -> bool:
-    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        return await microsoft_connection(session, tool_ctx.ctx) is not None
+    """Whether the family's email is its Outlook account."""
+    email = await _family_email(tool_ctx)
+    return email is not None and email.kind == "microsoft"
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,12 +60,9 @@ class MailAccount:
 
 
 async def imap_accounts(tool_ctx: ToolContext) -> list[MailAccount]:
-    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
-        connections = own_accounts(
-            await active_connections(session, tool_ctx.ctx, "imap"), tool_ctx.ctx
-        )
+    email = await _family_email(tool_ctx)
     accounts: list[MailAccount] = []
-    for c in connections:
+    for c in [email] if email is not None and email.kind == "imap" else []:
         secret = open_secret(tool_ctx.secrets, c)
         if secret:
             accounts.append(MailAccount(c, mail.Account(**secret)))
