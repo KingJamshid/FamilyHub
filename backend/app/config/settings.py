@@ -6,7 +6,7 @@ hard-coded. Secrets are typed as `SecretStr` so they are never rendered in logs 
 
 from enum import StrEnum
 from functools import lru_cache
-from typing import Literal, Self
+from typing import Self
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -104,21 +104,13 @@ class Settings(BaseSettings):
     # --- Messaging and delivery (Phase 4b, ADR 0008) ---
     # Hard block (BUILD_SPEC §70.4): while false, nothing chargeable is ever sent.
     allow_paid_messages: bool = False
-    # "off", "cloud" (official WhatsApp Cloud API) or "personal" (linked-device bridge).
-    whatsapp_mode: Literal["off", "cloud", "personal"] = "off"
-    # Jarvis's own WhatsApp number in international format, e.g. +447700900123.
-    whatsapp_number: str = ""
-    # Cloud API (WHATSAPP_MODE=cloud): from the Meta developer app's WhatsApp settings.
-    whatsapp_cloud_token: SecretStr = SecretStr("")
-    whatsapp_phone_number_id: str = ""
-    # Signs Meta's webhook calls (App settings > Basic > App secret).
-    whatsapp_app_secret: SecretStr = SecretStr("")
-    # Any long random string; entered in Meta's webhook settings to prove the URL is ours.
-    whatsapp_verify_token: SecretStr = SecretStr("")
-    whatsapp_graph_version: str = "v21.0"
-    # Linked-device bridge (WHATSAPP_MODE=personal): scripts/whatsapp-bridge, local only.
-    whatsapp_bridge_url: str = "http://127.0.0.1:3010"
-    whatsapp_bridge_secret: SecretStr = SecretStr("")
+    # WhatsApp: each family sets up its own Jarvis number on the Connections page, and
+    # Jarvis runs a linked-device bridge for it (app/messaging/bridges.py).
+    whatsapp_bridge_dir: str = "../bridge/whatsapp"
+    whatsapp_base_port: int = 3010  # each family's bridge gets the next free port
+    # Where bridges send incoming messages (this API, directly).
+    whatsapp_api_url: str = "http://127.0.0.1:8000"
+    run_whatsapp_bridges: bool = True  # false: don't start bridge processes (tests)
     # Web Push (VAPID). Generate with scripts/setup.ps1. Empty = push notifications off.
     vapid_private_key: SecretStr = SecretStr("")
     vapid_public_key: str = ""

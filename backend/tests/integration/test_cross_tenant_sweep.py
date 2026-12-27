@@ -57,6 +57,13 @@ SELF_SCOPED = {
     # {provider} is "microsoft" or "google", not an id: the caller's own family's app.
     ("PUT", "/api/v1/integrations/apps/{provider}"),
     ("DELETE", "/api/v1/integrations/apps/{provider}"),
+    # The caller's own family's WhatsApp number.
+    ("PUT", "/api/v1/whatsapp/setup"),
+    ("DELETE", "/api/v1/whatsapp/setup"),
+    ("POST", "/api/v1/whatsapp/setup/relink"),
+    # No session: each family's bridge signs its requests with that family's secret
+    # (test_whatsapp.py checks another family's secret is refused).
+    ("POST", "/api/v1/webhooks/whatsapp-bridge/{bridge_id}"),
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }
@@ -97,6 +104,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/inbox/sources"),
     ("GET", "/api/v1/inbox/items"),
     ("GET", "/api/v1/integrations/apps"),
+    ("GET", "/api/v1/whatsapp/setup"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {

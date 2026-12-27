@@ -7,17 +7,18 @@ they're installed (`uv sync --extra voice`) and a Piper voice is present.
 import base64
 import importlib.util
 import json
+import uuid
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
 
 from app.api.routes import webhooks
 from app.config.settings import Settings
-from app.messaging import inbound, whatsapp
+from app.messaging import bridges, inbound, whatsapp
+from app.messaging.bridges import BridgeChannel, BridgeRow, Channels
 from app.models.services import AIServices
 from app.voice import PiperSynthesizer, VoiceOption, VoiceServices, WhisperTranscriber
 from tests.integration.world import ALICE_WHATSAPP, World
@@ -128,129 +129,80 @@ async def test_voice_off_is_explained(world: World, fake_ai: AIServices) -> None
 
 # --- WhatsApp voice notes -----------------------------------------------------------
 
-APP_SECRET = "meta-app-secret"
-
 
 @pytest.fixture
-def cloud(
+def family_number(
     world: World, settings: Settings, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[list[dict[str, Any]]]:
-    for name, value in {
-        "whatsapp_mode": "cloud",
-        "whatsapp_cloud_token": SecretStr("cloud-token"),
-        "whatsapp_phone_number_id": "123456789",
-        "whatsapp_app_secret": SecretStr(APP_SECRET),
-        "whatsapp_verify_token": SecretStr("verify"),
-    }.items():
-        monkeypatch.setattr(settings, name, value)
-    sent: list[dict[str, Any]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["authorization"] == "Bearer cloud-token"
-        if request.url.path == "/v21.0/987654321":
-            return httpx.Response(
-                200, json={"url": "https://lookaside.fbsbx.com/whatsapp/media/abc"}
-            )
-        if request.url.host == "lookaside.fbsbx.com":
-            return httpx.Response(200, content=b"ogg-opus-voice-note")
-        sent.append(json.loads(request.content))
-        return httpx.Response(200, json={"messages": [{"id": "wamid.out"}]})
-
-    monkeypatch.setattr(whatsapp, "transport_override", httpx.MockTransport(handler))
-    world.app.state.channels["whatsapp"] = whatsapp.CloudChannel(settings)
-    yield sent
-    world.app.state.channels.pop("whatsapp", None)
-
-
-def _voice_note(sender: str, message_id: str, media_id: str = "987654321") -> bytes:
-    message = {
-        "from": sender,
-        "id": message_id,
-        "type": "audio",
-        "audio": {"id": media_id, "voice": True},
-    }
-    return json.dumps({"entry": [{"changes": [{"value": {"messages": [message]}}]}]}).encode()
-
-
-async def _post(client: httpx.AsyncClient, body: bytes) -> None:
-    response = await client.post(
-        "/api/v1/webhooks/whatsapp",
-        content=body,
-        headers={"X-Hub-Signature-256": "sha256=" + whatsapp.sign(APP_SECRET, body)},
-    )
-    assert response.status_code == 200
-    await webhooks.drain()
-
-
-async def test_whatsapp_voice_notes_are_transcribed_and_answered(
-    world: World, cloud: list[dict[str, Any]], voice: tuple[FakeTranscriber, FakeSynthesizer]
-) -> None:
-    ears, _ = voice
-    async with world.client() as client:
-        await _post(client, _voice_note(ALICE_WHATSAPP.lstrip("+"), "wamid.v1"))
-        # A media id that isn't a plain number is never looked up.
-        await _post(
-            client, _voice_note(ALICE_WHATSAPP.lstrip("+"), "wamid.v2", media_id="../../me")
-        )
-    assert ears.heard == [b"ogg-opus-voice-note"]
-    assert "Alice" in ears.hints[0]  # the family's names help the model
-    texts = [m["text"]["body"] for m in cloud]
-    assert texts == ["Got it. I'll remember that.", inbound.UNHEARD]
-
-
-async def test_voice_notes_when_voice_is_off(
-    world: World, cloud: list[dict[str, Any]], fake_ai: AIServices
-) -> None:
-    saved = fake_ai.voice
-    fake_ai.voice = VoiceServices()
-    try:
-        async with world.client() as client:
-            await _post(client, _voice_note(ALICE_WHATSAPP.lstrip("+"), "wamid.v3"))
-    finally:
-        fake_ai.voice = saved
-    assert [m["text"]["body"] for m in cloud] == [inbound.NO_VOICE]
-
-
-async def test_bridge_voice_notes(
-    world: World,
-    settings: Settings,
-    monkeypatch: pytest.MonkeyPatch,
-    voice: tuple[FakeTranscriber, FakeSynthesizer],
-) -> None:
-    ears, _ = voice
-    secret = "b" * 40
-    monkeypatch.setattr(settings, "whatsapp_mode", "personal")
-    monkeypatch.setattr(settings, "whatsapp_bridge_secret", SecretStr(secret))
+) -> Iterator[tuple[BridgeChannel, list[dict[str, Any]]]]:
+    """Family A's own Jarvis number, as a bridge (no Node.js process is started)."""
     sent: list[dict[str, Any]] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         sent.append(json.loads(request.content))
         return httpx.Response(200, json={"id": "b1"})
 
-    monkeypatch.setattr(whatsapp, "transport_override", httpx.MockTransport(handler))
-    world.app.state.channels["whatsapp"] = whatsapp.BridgeChannel(settings)
+    monkeypatch.setattr(bridges, "transport_override", httpx.MockTransport(handler))
+    registry: Channels = world.app.state.channels
+    assert registry.bridges is not None and world.a.tenant_id is not None
+    box = world.app.state.ai.secrets
+    bridge_id = uuid.uuid4()
+    sealed = box.seal(world.a.tenant_id, bridge_id, {"secret": "b" * 40})
+    registry.bridges.run(
+        BridgeRow(bridge_id, world.a.tenant_id, "+447700900100", True, 3990, sealed)
+    )
+    channel = registry.bridges.channel_for_tenant(world.a.tenant_id)
+    assert channel is not None
+    yield channel, sent
+    registry.bridges.stop_all()
+
+
+async def _voice_note(client: httpx.AsyncClient, channel: BridgeChannel, message_id: str) -> int:
     body = json.dumps(
         {
-            "id": "3EB0VOICE",
+            "id": message_id,
             "from": ALICE_WHATSAPP.lstrip("+"),
             "type": "audio",
             "text": "",
-            "audio": base64.b64encode(b"bridge-voice").decode(),
+            "audio": base64.b64encode(b"ogg-opus-voice-note").decode(),
         }
     ).encode()
+    response = await client.post(
+        f"/api/v1/webhooks/whatsapp-bridge/{channel.bridge_id}",
+        content=body,
+        headers=whatsapp.bridge_headers(channel.secret, body),
+    )
+    await webhooks.drain()
+    return response.status_code
+
+
+async def test_whatsapp_voice_notes_are_transcribed_and_answered(
+    world: World,
+    family_number: tuple[BridgeChannel, list[dict[str, Any]]],
+    voice: tuple[FakeTranscriber, FakeSynthesizer],
+) -> None:
+    channel, sent = family_number
+    ears, _ = voice
+    async with world.client() as client:
+        assert await _voice_note(client, channel, "3EB0VOICE") == 200
+    assert ears.heard == [b"ogg-opus-voice-note"]
+    assert "Alice" in ears.hints[0]  # the family's names help the model
+    assert [m["text"] for m in sent] == ["Got it. I'll remember that."]
+
+
+async def test_voice_notes_when_voice_is_off(
+    world: World,
+    family_number: tuple[BridgeChannel, list[dict[str, Any]]],
+    fake_ai: AIServices,
+) -> None:
+    channel, sent = family_number
+    saved = fake_ai.voice
+    fake_ai.voice = VoiceServices()
     try:
         async with world.client() as client:
-            response = await client.post(
-                "/api/v1/webhooks/whatsapp-bridge",
-                content=body,
-                headers=whatsapp.bridge_headers(secret, body),
-            )
-            await webhooks.drain()
+            await _voice_note(client, channel, "3EB0VOICE2")
     finally:
-        world.app.state.channels.pop("whatsapp", None)
-    assert response.status_code == 200
-    assert ears.heard == [b"bridge-voice"]
-    assert [m["text"] for m in sent] == ["Got it. I'll remember that."]
+        fake_ai.voice = saved
+    assert [m["text"] for m in sent] == [inbound.NO_VOICE]
 
 
 VOICE_MODEL = Path(__file__).resolve().parents[2] / "var" / "voices" / "en_GB-alba-medium.onnx"

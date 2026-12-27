@@ -307,7 +307,8 @@ export interface ConfirmationOutcome {
 }
 
 export interface MessagingConfig {
-  whatsapp: { mode: "off" | "cloud" | "personal"; number: string | null; running: boolean };
+  // This family's own Jarvis number (set up on the Connections page), if any.
+  whatsapp: { number: string | null; running: boolean };
   push_public_key: string | null;
   email: boolean;
   paid_messages_allowed: boolean;
@@ -474,4 +475,13 @@ export interface InboxEmail {
   body: string;
   has_attachments: boolean;
   link: string | null;
+}
+
+export interface WhatsAppSetup {
+  number: string | null;
+  enabled: boolean;
+  state: string;
+  qr: string | null;
+  error: string | null;
+  can_change: boolean;
 }

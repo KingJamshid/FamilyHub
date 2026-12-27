@@ -52,6 +52,7 @@ from app.database.entities.tenancy import (
     TenantType,
 )
 from app.database.entities.vaults import StoredObject, Vault, VaultMember
+from app.database.entities.whatsapp import WhatsAppBridge
 
 __all__ = [
     "AccessCode",
@@ -104,4 +105,5 @@ __all__ = [
     "UserCredential",
     "Vault",
     "VaultMember",
+    "WhatsAppBridge",
 ]

@@ -47,6 +47,7 @@ import type {
   User,
   Vault,
   VoiceSettings,
+  WhatsAppSetup,
   WritableCalendar,
 } from "../types/api";
 import {
@@ -444,3 +445,15 @@ export const removeSignInApp = (provider: SignInApp["provider"]) =>
   apiRequest<undefined>(`/api/v1/integrations/apps/${provider}`, { method: "DELETE" });
 export const inboxEmail = (id: string) =>
   apiRequest<InboxEmail>(`/api/v1/inbox/items/${enc(id)}/email`);
+
+// The family's own Jarvis WhatsApp number (Connections page).
+export const whatsappSetup = () => apiRequest<WhatsAppSetup>("/api/v1/whatsapp/setup");
+export const saveWhatsappSetup = (number: string, enabled: boolean) =>
+  apiRequest<WhatsAppSetup>("/api/v1/whatsapp/setup", {
+    method: "PUT",
+    body: { number, enabled },
+  });
+export const relinkWhatsapp = () =>
+  apiRequest<WhatsAppSetup>("/api/v1/whatsapp/setup/relink", { method: "POST" });
+export const removeWhatsappSetup = () =>
+  apiRequest<undefined>("/api/v1/whatsapp/setup", { method: "DELETE" });

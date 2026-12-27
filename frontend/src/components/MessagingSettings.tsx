@@ -10,7 +10,7 @@ const ATTEMPT_HELP: Record<string, string> = {
   "whatsapp: would be charged (paid messages are off)":
     "WhatsApp: you haven't messaged Jarvis in the last 24 hours, so it would cost money",
   "whatsapp: not linked": "WhatsApp: not linked",
-  "whatsapp: not running": "WhatsApp: not running on this Jarvis",
+  "whatsapp: not running": "WhatsApp: this family doesn't have a Jarvis number yet",
   "push: not set up": "Notifications: not set up on this Jarvis",
   "push: no devices with notifications on": "Notifications: not turned on on any device",
   "email: not set up": "Email: not set up on this Jarvis",
@@ -75,11 +75,12 @@ function WhatsAppCard({ config }: { config: MessagingConfig }) {
   const approve = useMutation({ mutationFn: jarvis.approveChannel, onSuccess: refresh });
   const unlink = useMutation({ mutationFn: jarvis.unlinkChannel, onSuccess: refresh });
 
-  if (config.whatsapp.mode === "off") {
+  if (!config.whatsapp.number) {
     return (
       <Card title="WhatsApp">
         <p className="text-sm text-slate-600">
-          WhatsApp isn't set up on this Jarvis yet. See Documents/PREREQUISITES.md.
+          This family doesn't have a Jarvis WhatsApp number yet. The owner or an admin can set one
+          up on the Connections page.
         </p>
       </Card>
     );

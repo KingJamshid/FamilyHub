@@ -388,111 +388,41 @@ or deleting any event.
 ### WhatsApp (primary messaging channel)
 
 WhatsApp is Jarvis's main messaging channel (BUILD_SPEC §70,
-[ADR 0004](adr/0004-whatsapp-primary-messaging-channel.md)).
+[ADR 0004](adr/0004-whatsapp-primary-messaging-channel.md),
+[ADR 0008](adr/0008-whatsapp-connection-and-free-delivery.md)). **Each family has its own
+Jarvis number**, set up on the Connections page. There's no server-wide number.
 
-- **A dedicated pay-as-you-go SIM.** Its number becomes Jarvis's WhatsApp number. Don't
-  use your personal number: once a number is connected to Jarvis it generally can't be used
-  in the normal WhatsApp app at the same time.
-- **Keep the SIM active.** UK networks can disconnect and recycle pay-as-you-go numbers
-  that go unused for several months. Top it up and use it occasionally, and note the
-  network's inactivity rules. Losing the number means losing Jarvis's WhatsApp identity.
-- **Keep the SIM somewhere you can receive a text.** Connecting (and later re-verifying)
-  the number uses an SMS or voice code.
-- **How Jarvis connects:** both the official Cloud API and a linked personal account are
-  supported; `WHATSAPP_MODE` picks one
-  ([ADR 0008](adr/0008-whatsapp-connection-and-free-delivery.md) compares them). Set up
-  one of the two options below.
-- **Linking your own number:** in Jarvis, go to **Settings > WhatsApp > Link WhatsApp**,
-  send the `LINK` code it shows to Jarvis's number from your phone, then approve your
-  number back in Settings.
-- **No paid messages.** Jarvis is built to refuse any message WhatsApp would charge for.
-  Reminders that can't go out free on WhatsApp arrive as web push notifications or email.
+You need:
 
-#### Option A: official WhatsApp Cloud API (`WHATSAPP_MODE=cloud`)
+- **A spare SIM (or phone) just for Jarvis**, with WhatsApp installed and registered on
+  it. Jarvis runs that WhatsApp account as a linked device. That's free (no per-message
+  charges) and needs no public address, **but it's against WhatsApp's terms and the
+  number can be banned without warning**. Never use your own number.
+- **Node.js 20 or later** on the computer running Jarvis (`winget install
+  OpenJS.NodeJS.LTS`), and the bridge's packages: `cd bridge/whatsapp; npm ci` (once).
 
-Allowed by WhatsApp's terms. Replies are free for 24 hours after someone messages Jarvis.
-Outside that window, reminders go to notifications or email instead.
+Then:
 
-1. **Free up the number.** A number used with the Cloud API can't also be used in the
-   WhatsApp app. If you already registered the SIM in WhatsApp, delete that account in the
-   app first (Settings > Account > Delete account).
-2. At <https://developers.facebook.com>, go to **My Apps > Create app**, choose the
-   **WhatsApp** (connect with customers) use case, and create or pick a Meta business
-   portfolio when asked.
-3. Under **WhatsApp > API Setup**, choose **Add phone number**, enter the SIM's number and
-   verify it with the SMS or voice code. Copy its **Phone number ID** into
-   `WHATSAPP_PHONE_NUMBER_ID`.
-4. **Get a permanent token.** The token on the API Setup page expires after 24 hours.
-   - In **Business settings > Users > System users**, add a system user with admin access.
-   - Assign it the app and the WhatsApp account, with full control.
-   - Generate a token with the `whatsapp_business_messaging` and
-     `whatsapp_business_management` permissions.
+1. The family's owner or an admin opens **Connections > WhatsApp for Jarvis**, enters
+   the Jarvis number and presses **Set up**.
+2. Jarvis starts the family's bridge and shows a QR code. On the Jarvis phone, open
+   **WhatsApp > Settings > Linked devices > Link a device** and scan it. The card shows
+   **Connected** when it's done.
+3. Each person links their own phone number in **Settings > WhatsApp** (Jarvis sends a
+   code to type into WhatsApp), so Jarvis knows who's writing.
 
-   Put it in `WHATSAPP_CLOUD_TOKEN`.
-5. Under **App settings > Basic**, copy the **App secret** into `WHATSAPP_APP_SECRET`.
-   Jarvis uses it to check that each webhook really came from Meta.
-6. Set `WHATSAPP_MODE=cloud` and `WHATSAPP_NUMBER=+44…` in `backend/.env`, then restart the API.
-7. Start a tunnel (see [Public HTTPS for webhooks](#public-https-for-webhooks)). Then:
-   - In **WhatsApp > Configuration > Webhook > Edit**, set the callback URL to
-     `https://<your tunnel>/api/v1/webhooks/whatsapp`.
-   - Set the verify token to the value of `WHATSAPP_VERIFY_TOKEN` in `backend/.env`
-     (setup.ps1 generates it).
-   - Under **Webhook fields**, subscribe to **messages**.
-8. While the app is in Development mode, Meta only delivers to numbers you list under
-   **API Setup > To**. Add each family member's number, or switch the app to Live.
-   Meta may ask for a payment method for the business account. Jarvis never sends paid
-   messages (`ALLOW_PAID_MESSAGES=false`).
+How it behaves:
 
-#### Option B: linked personal account (`WHATSAPP_MODE=personal`)
-
-Free in every case, including reminders at any time, and needs no public address. But it
-**is against WhatsApp's terms, and the number can be banned without warning**. Use only
-the dedicated Jarvis SIM, never your own number.
-
-1. Put the SIM in a phone, install WhatsApp and register the number as normal.
-2. In `backend/.env`, set `WHATSAPP_MODE=personal` and `WHATSAPP_NUMBER=+44…`. setup.ps1
-   already generated `WHATSAPP_BRIDGE_SECRET`. Restart the API.
-3. Run `.\scripts\whatsapp-bridge.ps1` (it needs Node.js). The first time, it shows a QR
-   code. On the Jarvis phone, open **WhatsApp > Settings > Linked devices > Link a device**
-   and scan it.
-4. Keep the bridge running alongside the API. The link is saved in `bridge/whatsapp/auth`,
-   which is private: never share or commit it. Open WhatsApp on the Jarvis phone every
-   week or so, because linked devices disconnect if the phone stays offline for about
-   two weeks.
-
-The bridge listens only on `127.0.0.1`. Every message between it and the API is signed
-with the shared secret.
-
-### Public HTTPS for webhooks
-
-Only Option A needs this: Meta delivers incoming messages to a public `https://` address.
-Cloudflare Tunnel does it for free without opening your router:
-`winget install Cloudflare.cloudflared`.
-
-- **Quick test:** `cloudflared tunnel --url http://localhost:8000` prints an address like
-  `https://random-words.trycloudflare.com`. It changes every time you run it, so you'd
-  have to update Meta's callback URL each time. It also exposes the whole API (which
-  still requires sign-in).
-- **Stable, webhook only (recommended):** this needs a free Cloudflare account and a domain
-  on Cloudflare.
-  1. Run `cloudflared tunnel login`.
-  2. Run `cloudflared tunnel create jarvis`.
-  3. Run `cloudflared tunnel route dns jarvis jarvis.example.com`.
-  4. Create `%USERPROFILE%\.cloudflared\config.yml` with:
-
-     ```yaml
-     tunnel: jarvis
-     credentials-file: C:\Users\<you>\.cloudflared\<tunnel-id>.json
-     ingress:
-       # Only the webhooks are reachable from the internet; everything else is refused.
-       - hostname: jarvis.example.com
-         path: ^/api/v1/webhooks/
-         service: http://localhost:8000
-       - service: http_status:404
-     ```
-
-  5. Run `cloudflared tunnel run jarvis`. Meta's callback URL is then
-     `https://jarvis.example.com/api/v1/webhooks/whatsapp`.
+- A message to a family's number can only ever be about that family. Someone in two
+  families messages each family's number; people who aren't in a family get a generic
+  reply that reveals nothing.
+- Jarvis starts every family's bridge with the API and restarts one that stops. Each
+  bridge has its own secret (stored encrypted), local port (from 3010) and linked-phone
+  session (in `bridge/whatsapp/auth/<family id>`; private, never share or commit it).
+- Open WhatsApp on the Jarvis phone every week or so: linked devices disconnect if the
+  phone stays offline for about two weeks. If WhatsApp logs Jarvis out, press **Link the
+  phone again**.
+- One number can belong to only one family on a Jarvis server.
 
 ### Web push notifications (free reminder delivery)
 

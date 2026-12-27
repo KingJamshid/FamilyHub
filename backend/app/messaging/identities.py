@@ -272,8 +272,12 @@ class Sender:
     previous_inbound_at: datetime | None
 
 
-async def resolve_sender(engine: AsyncEngine, channel: str, address: str) -> Sender | None:
-    """Who sent this, re-validated on every message like a browser request."""
+async def resolve_sender(
+    engine: AsyncEngine, channel: str, address: str, *, tenant_id: uuid.UUID | None = None
+) -> Sender | None:
+    """Who sent this, re-validated on every message like a browser request. With
+    `tenant_id` (the family whose number it was sent to), `ctx` is their membership in
+    that family, or None if they aren't in it."""
     async with transaction(engine) as session:
         row = (
             await session.execute(
@@ -312,7 +316,7 @@ async def resolve_sender(engine: AsyncEngine, channel: str, address: str) -> Sen
         auth.last_seen_at = _now()
         auth.expires_at = max(auth.expires_at, _now() + SESSION_TTL)  # sliding expiry
         ctx = await resolve_tenant_context(
-            session, UserContext(user_id, auth.id), auth.active_tenant_id
+            session, UserContext(user_id, auth.id), tenant_id or auth.active_tenant_id
         )
         return Sender(row.identity_id, user_id, auth.id, ctx, previous)
 

@@ -1,17 +1,20 @@
-// Jarvis WhatsApp bridge (WHATSAPP_MODE=personal, ADR 0008).
+// Jarvis WhatsApp bridge (ADR 0008): one family's Jarvis number.
 //
 // Runs Jarvis's WhatsApp number as a linked device (like WhatsApp Web). It only moves
 // text between WhatsApp and the Jarvis API; who someone is and what Jarvis replies are
 // decided by Jarvis. Note: automating a personal account is against WhatsApp's terms and
 // the number can be banned. Use the dedicated Jarvis SIM, never your own number.
 //
-//   WHATSAPP_BRIDGE_SECRET=... npm start      (scan the QR code once: WhatsApp > Linked devices)
+// Jarvis runs one bridge per family (app/messaging/bridges.py), set up on the Connections
+// page, where the QR code is shown to scan once: WhatsApp > Settings > Linked devices.
 //
-// Environment:
-//   WHATSAPP_BRIDGE_SECRET  required; the same value as in backend/.env
+// Environment (set by Jarvis):
+//   WHATSAPP_BRIDGE_SECRET  this family's shared secret (at least 32 characters)
 //   JARVIS_API_URL          default http://127.0.0.1:8000
 //   BRIDGE_PORT             default 3010 (listens on 127.0.0.1 only)
 //   AUTH_DIR                default ./auth (the linked-device session; keep it private)
+//   BRIDGE_ID               this family's bridge id (Jarvis sets it): messages go to
+//                           /api/v1/webhooks/whatsapp-bridge/<BRIDGE_ID>
 //   JARVIS_MANAGED          "1" when Jarvis runs the bridge itself (Connections page): the
 //                           QR code and status are reported as JARVIS-STATUS lines on
 //                           stdout instead of being drawn in the terminal
@@ -35,6 +38,8 @@ const PORT = Number(process.env.BRIDGE_PORT ?? 3010);
 const AUTH_DIR = process.env.AUTH_DIR ?? "./auth";
 const MAX_BODY = 64 * 1024;
 const MAX_AUDIO = 10 * 1024 * 1024;
+const BRIDGE_ID = process.env.BRIDGE_ID ?? "";
+const WEBHOOK = `${JARVIS}/api/v1/webhooks/whatsapp-bridge/${encodeURIComponent(BRIDGE_ID)}`;
 const MANAGED = process.env.JARVIS_MANAGED === "1";
 
 // One machine-readable line per status change, for Jarvis when it runs the bridge.
@@ -42,8 +47,8 @@ function status(state, extra = {}) {
   if (MANAGED) console.log(`JARVIS-STATUS ${JSON.stringify({ state, ...extra })}`);
 }
 
-if (SECRET.length < 32) {
-  console.error("Set WHATSAPP_BRIDGE_SECRET (at least 32 characters, same as backend/.env).");
+if (SECRET.length < 32 || !BRIDGE_ID) {
+  console.error("Jarvis starts this bridge (Connections page > WhatsApp); it sets the secret and id.");
   process.exit(1);
 }
 
@@ -79,7 +84,7 @@ async function forward(msg) {
   }
   const body = JSON.stringify({ id: msg.key.id, from, type, text, audio });
   try {
-    const response = await fetch(`${JARVIS}/api/v1/webhooks/whatsapp-bridge`, {
+    const response = await fetch(WEBHOOK, {
       method: "POST",
       headers: signedHeaders(SECRET, body),
       body,

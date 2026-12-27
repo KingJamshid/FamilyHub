@@ -1,7 +1,8 @@
 """Messaging channels: linking, inbound handling and free delivery (BUILD_SPEC §70, ADR 0008).
 
-A fake WhatsApp channel stands in for the real adapters; it behaves like the Cloud API
-(replies free for 24 hours after the person's last message).
+A fake WhatsApp channel stands in for Family A's own Jarvis number; it behaves like a
+paid provider (replies free for 24 hours after the person's last message), so the
+paid-message block is tested too.
 """
 
 from collections.abc import Iterator
@@ -20,7 +21,14 @@ from app.conversations.service import TEXT_CONFIRM_NOTE
 from app.messaging import email, push
 from app.messaging.fake import FakeChannel
 from app.messaging.identities import ClaimOutcome, mask
-from app.messaging.inbound import CLAIM_REPLIES, UNLINKED, InboundResult, handle_inbound
+from app.messaging.inbound import (
+    CLAIM_REPLIES,
+    HELP,
+    NOT_THIS_FAMILY,
+    UNLINKED,
+    InboundResult,
+    handle_inbound,
+)
 from app.models.base import ToolCall
 from app.models.fake import FakeLLM
 from app.models.services import AIServices
@@ -36,7 +44,7 @@ _counter = iter(range(1_000_000))
 
 @pytest.fixture
 def whatsapp(world: World) -> Iterator[FakeChannel]:
-    channel = FakeChannel()
+    channel = FakeChannel(tenant_id=world.a.tenant_id)  # Family A's number
     world.app.state.channels["whatsapp"] = channel
     yield channel
     world.app.state.channels.pop("whatsapp", None)
@@ -194,22 +202,19 @@ async def test_unlinking_or_revoking_cuts_the_number_off(
     assert (await _receive(world, whatsapp, ALICE_WHATSAPP, "hi")).reply == UNLINKED
 
 
-async def test_switch_changes_family_for_the_number_only(
+async def test_each_familys_number_answers_only_for_that_family(
     world: World, whatsapp: FakeChannel
 ) -> None:
+    business = FakeChannel(tenant_id=world.c.tenant_id)  # Business C's own number
     async with world.client() as client:
-        await _link(world, client, whatsapp, world.bob, BOB_PHONE)
-        listing = (await _receive(world, whatsapp, BOB_PHONE, "switch")).reply or ""
-        lines = [line for line in listing.splitlines() if line[:1].isdigit()]
-        business = next(line for line in lines if world.c.name in line)
-        assert "(current)" in next(line for line in lines if world.a.name in line)
-        switched = await _receive(world, whatsapp, BOB_PHONE, f"SWITCH {business[0]}")
-        assert switched.reply == f"Switched to {world.c.name}."
-        again = (await _receive(world, whatsapp, BOB_PHONE, "SWITCH")).reply or ""
-        web = await client.get("/api/v1/tenants/current", headers=world.bob.headers)
-    assert f"{world.c.name} (current)" in again
-    assert web.json()["id"] == str(world.a.tenant_id)  # the browser session is unchanged
-    assert (await _receive(world, whatsapp, BOB_PHONE, "SWITCH 9")).reply.startswith("There's no")  # type: ignore[union-attr]
+        await _link(world, client, whatsapp, world.bob, BOB_PHONE)  # Bob: in A and C
+    at_home = await _receive(world, whatsapp, BOB_PHONE, "help")
+    at_work = await _receive(world, business, BOB_PHONE, "help")
+    # Alice is only in Family A, so Business C's number won't talk to her.
+    not_hers = await _receive(world, business, ALICE_WHATSAPP, "What's on today?")
+    assert at_home.reply == at_work.reply == HELP
+    assert not_hers.reply == NOT_THIS_FAMILY
+    assert business.sent == [(BOB_PHONE, HELP), (ALICE_WHATSAPP, NOT_THIS_FAMILY)]
 
 
 async def test_yes_confirms_and_no_cancels_from_whatsapp(

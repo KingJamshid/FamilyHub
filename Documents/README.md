@@ -59,11 +59,11 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   optional **morning briefing** (today's calendar and tasks, in Settings). They reach you for
   free: WhatsApp (when free), then notifications on your devices (web push), then email.
   Jarvis never sends anything that costs money.
-- **Chat with Jarvis on WhatsApp.** Connect it through the official Cloud API or as a linked
-  personal account
-  ([setup](PREREQUISITES.md#option-a-official-whatsapp-cloud-api-whatsapp_modecloud)). Then
-  link your own number in Settings: send the code from your phone and approve the number.
-  Reply YES or NO when Jarvis asks before doing something, and SWITCH to change family.
+- **Chat with Jarvis on WhatsApp.** Each family has its own Jarvis number (a spare SIM),
+  set up and linked on the Connections page
+  ([setup](PREREQUISITES.md#whatsapp-primary-messaging-channel)). Then link your own number
+  in Settings: send the code from your phone and approve the number. Reply YES or NO when
+  Jarvis asks before doing something.
 - **Extra tools through MCP servers:** owners switch individual tools on in **Connections**.
   Jarvis asks before using any tool that isn't marked read-only.
 - **Family inbox:** Jarvis reads the family mailbox and suggests what needs doing (forms,

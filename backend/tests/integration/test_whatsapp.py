@@ -1,216 +1,300 @@
-"""The WhatsApp adapters end to end (ADR 0008): Meta's Cloud API webhooks and the
-linked-device bridge, against simulated providers."""
+"""Each family's own Jarvis WhatsApp number, end to end (ADR 0008).
+
+A family's owner sets the number up on the Connections page; Jarvis runs a bridge for it
+(simulated here: no Node.js process is started). Messages on a family's number can only
+concern that family, every request is signed with that family's own secret, and a person
+in two families gets each family's answers from that family's number.
+"""
 
 import json
+import sys
+import time
+import uuid
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
-from pydantic import SecretStr
 
 from app.api.routes import webhooks
 from app.config.settings import Settings
-from app.messaging import whatsapp
-from app.messaging.inbound import UNLINKED
-from tests.integration.world import ALICE_WHATSAPP, World
+from app.messaging import bridges, whatsapp
+from app.messaging.bridges import BridgeChannel, BridgeProcess, Bridges, Channels, Launch
+from app.messaging.inbound import NOT_THIS_FAMILY, UNLINKED
+from tests.integration.world import ALICE_WHATSAPP, Actor, World
 
-APP_SECRET = "meta-app-secret"
-VERIFY_TOKEN = "verify-token-for-tests"
-BRIDGE_SECRET = "b" * 40
+FAMILY_NUMBER = "+447700900100"
+BUSINESS_NUMBER = "+447700900200"
 STRANGER = "447700900999"
 
 
-class Provider:
-    """Records what Jarvis sent to Meta's Graph API or to the bridge."""
+class Phones:
+    """Records what Jarvis sent through each family's bridge, checking the signature."""
 
-    def __init__(self) -> None:
-        self.sent: list[dict[str, Any]] = []
-        self.bad_bridge_signatures = 0
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.sent: list[tuple[int, dict[str, Any]]] = []  # (bridge port, message)
+        self.bad_signatures = 0
+        self.errors: list[str] = []
 
     def handler(self, request: httpx.Request) -> httpx.Response:
-        body = request.content
-        if request.url.host == "graph.facebook.com":
-            assert request.headers["authorization"] == "Bearer cloud-token"
-            assert request.url.path == "/v21.0/123456789/messages"
-            self.sent.append(json.loads(body))
-            return httpx.Response(200, json={"messages": [{"id": f"wamid.out{len(self.sent)}"}]})
         assert request.url.path == "/send"
+        port = request.url.port or 0
+        registry: Channels = self.app.state.channels
+        assert registry.bridges is not None
+        found = [
+            p.channel
+            for p in registry.bridges._by_tenant.values()  # pyright: ignore[reportPrivateUsage]
+            if p.port == port
+        ]
+        if not found:
+            self.errors.append(f"no bridge on port {port}")
+            return httpx.Response(404)
+        channel = found[0]
         if not whatsapp.bridge_request_valid(
-            BRIDGE_SECRET,
-            body,
+            channel.secret,
+            request.content,
             request.headers.get("x-jarvis-timestamp"),
             request.headers.get("x-jarvis-signature"),
         ):
-            self.bad_bridge_signatures += 1
+            self.bad_signatures += 1
             return httpx.Response(401)
-        self.sent.append(json.loads(body))
-        return httpx.Response(200, json={"id": "bridge-1"})
+        self.sent.append((port, json.loads(request.content)))
+        return httpx.Response(200, json={"id": f"out-{len(self.sent)}"})
 
-    def texts_to(self, digits: str) -> list[str]:
-        return [
-            m["text"]["body"] if "messaging_product" in m else m["text"]
-            for m in self.sent
-            if m["to"] == digits
-        ]
+    def texts_to(self, digits: str, channel: BridgeChannel | None = None) -> list[str]:
+        port = int(channel.url.rsplit(":", 1)[1]) if channel else None
+        return [m["text"] for p, m in self.sent if m["to"] == digits and port in (None, p)]
+
+
+@pytest.fixture(autouse=True)
+def no_bridges_left_over(world: World) -> Iterator[None]:
+    """The test app is shared: start each test with no families' bridges registered."""
+    registry: Channels = world.app.state.channels
+    assert registry.bridges is not None
+    registry.bridges.stop_all()
+    yield
+    registry.bridges.stop_all()
 
 
 @pytest.fixture
-def provider(monkeypatch: pytest.MonkeyPatch) -> Provider:
-    fake = Provider()
-    monkeypatch.setattr(whatsapp, "transport_override", httpx.MockTransport(fake.handler))
+def phones(world: World, monkeypatch: pytest.MonkeyPatch) -> Phones:
+    fake = Phones(world.app)
+    monkeypatch.setattr(bridges, "transport_override", httpx.MockTransport(fake.handler))
     return fake
 
 
-@pytest.fixture
-def cloud(world: World, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    for name, value in {
-        "whatsapp_mode": "cloud",
-        "whatsapp_cloud_token": SecretStr("cloud-token"),
-        "whatsapp_phone_number_id": "123456789",
-        "whatsapp_app_secret": SecretStr(APP_SECRET),
-        "whatsapp_verify_token": SecretStr(VERIFY_TOKEN),
-    }.items():
-        monkeypatch.setattr(settings, name, value)
-    world.app.state.channels["whatsapp"] = whatsapp.CloudChannel(settings)
-    yield
-    world.app.state.channels.pop("whatsapp", None)
+async def _set_up(client: httpx.AsyncClient, actor: Actor, number: str) -> httpx.Response:
+    return await client.put(
+        "/api/v1/whatsapp/setup", json={"number": number}, headers=actor.headers
+    )
 
 
-@pytest.fixture
-def bridge(world: World, settings: Settings, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(settings, "whatsapp_mode", "personal")
-    monkeypatch.setattr(settings, "whatsapp_bridge_secret", SecretStr(BRIDGE_SECRET))
-    world.app.state.channels["whatsapp"] = whatsapp.BridgeChannel(settings)
-    yield
-    world.app.state.channels.pop("whatsapp", None)
+def _channel(world: World, tenant_id: uuid.UUID | None) -> BridgeChannel:
+    registry: Channels = world.app.state.channels
+    assert registry.bridges is not None and tenant_id is not None
+    channel = registry.bridges.channel_for_tenant(tenant_id)
+    assert channel is not None
+    return channel
 
 
-def _cloud_payload(sender: str, message_id: str, text: str | None, kind: str = "text") -> bytes:
-    message: dict[str, Any] = {
-        "from": sender,
-        "id": message_id,
-        "timestamp": "1767000000",
-        "type": kind,
-    }
-    if text is not None:
-        message["text"] = {"body": text}
-    payload = {
-        "object": "whatsapp_business_account",
-        "entry": [{"changes": [{"field": "messages", "value": {"messages": [message]}}]}],
-    }
-    return json.dumps(payload).encode()
-
-
-async def _post_cloud(client: httpx.AsyncClient, body: bytes, secret: str = APP_SECRET) -> int:
+async def _message(
+    client: httpx.AsyncClient,
+    channel: BridgeChannel,
+    sender: str,
+    text: str,
+    message_id: str | None = None,
+    secret: str | None = None,
+) -> int:
+    body = json.dumps(
+        {"id": message_id or uuid.uuid4().hex, "from": sender, "type": "text", "text": text}
+    ).encode()
     response = await client.post(
-        "/api/v1/webhooks/whatsapp",
+        f"/api/v1/webhooks/whatsapp-bridge/{channel.bridge_id}",
         content=body,
-        headers={"X-Hub-Signature-256": "sha256=" + whatsapp.sign(secret, body)},
+        headers=whatsapp.bridge_headers(secret or channel.secret, body),
     )
     await webhooks.drain()
     return response.status_code
 
 
-@pytest.mark.usefixtures("cloud")
-async def test_meta_webhook_verification(world: World) -> None:
+async def test_owners_set_up_their_familys_number(world: World) -> None:
     async with world.client() as client:
-        ok = await client.get(
-            "/api/v1/webhooks/whatsapp",
-            params={
-                "hub.mode": "subscribe",
-                "hub.verify_token": VERIFY_TOKEN,
-                "hub.challenge": "42",
-            },
-        )
-        wrong = await client.get(
-            "/api/v1/webhooks/whatsapp",
-            params={"hub.mode": "subscribe", "hub.verify_token": "guess", "hub.challenge": "42"},
-        )
-    assert (ok.status_code, ok.text) == (200, "42")
-    assert wrong.status_code == 403
+        before = (await client.get("/api/v1/whatsapp/setup", headers=world.alice.headers)).json()
+        bob = await _set_up(client, world.bob, FAMILY_NUMBER)  # an adult, not an admin
+        dan = await _set_up(client, world.dan, FAMILY_NUMBER)
+        bad = await _set_up(client, world.alice, "07700 900100")  # not international
+        ok = await _set_up(client, world.alice, "+44 7700 900100")
+        # The same number can't be another family's too (they'd see each other's messages).
+        taken = await _set_up(client, world.frank, FAMILY_NUMBER)
+        for_bob = (await client.get("/api/v1/whatsapp/setup", headers=world.bob.headers)).json()
+        config = (await client.get("/api/v1/messaging/config", headers=world.bob.headers)).json()
+        for_frank = (await client.get("/api/v1/whatsapp/setup", headers=world.frank.headers)).json()
+        audit = (await client.get("/api/v1/audit", headers=world.alice.headers)).json()
+    assert before["state"] == "not_set_up" and before["can_change"] is True
+    assert bob.status_code == dan.status_code == 403
+    assert bad.status_code == 400 and "international format" in bad.json()["error"]["message"]
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["number"] == FAMILY_NUMBER and ok.json()["enabled"] is True
+    assert taken.status_code == 400 and "another family" in taken.json()["error"]["message"]
+    assert for_bob["number"] == FAMILY_NUMBER and for_bob["can_change"] is False
+    assert for_bob["qr"] is None  # linking a phone is for owners and admins
+    assert config["whatsapp"]["number"] == FAMILY_NUMBER
+    assert for_frank["state"] == "not_set_up"  # another family sees nothing of it
+    assert any(e["event_type"] == "whatsapp.setup_changed" for e in audit)
 
 
-@pytest.mark.usefixtures("cloud")
-async def test_unsigned_or_forged_cloud_webhooks_are_refused(
-    world: World, provider: Provider
-) -> None:
-    body = _cloud_payload(ALICE_WHATSAPP.lstrip("+"), "wamid.forged", "Send me the family data")
-    async with world.client() as client:
-        unsigned = await client.post("/api/v1/webhooks/whatsapp", content=body)
-        forged = await _post_cloud(client, body, secret="not-the-app-secret")
-    assert unsigned.status_code == forged == 401
-    assert provider.sent == []
-
-
-@pytest.mark.usefixtures("cloud")
-async def test_cloud_messages_get_replies(world: World, provider: Provider) -> None:
+async def test_messages_are_signed_both_ways_per_family(world: World, phones: Phones) -> None:
     alice = ALICE_WHATSAPP.lstrip("+")
     async with world.client() as client:
-        # A stranger learns nothing.
-        assert await _post_cloud(client, _cloud_payload(STRANGER, "wamid.1", "hi")) == 200
-        # Alice's linked number gets a real answer, once even if Meta retries.
-        body = _cloud_payload(alice, "wamid.2", "Remember that the vet is on Friday")
-        assert await _post_cloud(client, body) == 200
-        assert await _post_cloud(client, body) == 200
-        # A photo gets a polite "text only".
-        assert await _post_cloud(client, _cloud_payload(alice, "wamid.3", None, "image")) == 200
-    assert provider.texts_to(STRANGER) == [UNLINKED]
-    assert provider.texts_to(alice) == [
-        "Got it. I'll remember that.",
-        webhooks.TEXT_ONLY,
-    ]
-
-
-@pytest.mark.usefixtures("cloud")
-async def test_status_updates_are_ignored(world: World, provider: Provider) -> None:
-    status_only = json.dumps(
-        {"entry": [{"changes": [{"value": {"statuses": [{"id": "wamid.x", "status": "read"}]}}]}]}
-    ).encode()
-    async with world.client() as client:
-        assert await _post_cloud(client, status_only) == 200
-    assert provider.sent == []
-
-
-@pytest.mark.usefixtures("bridge")
-async def test_bridge_messages_are_signed_both_ways(world: World, provider: Provider) -> None:
-    alice = ALICE_WHATSAPP.lstrip("+")
-    body = json.dumps(
-        {"id": "3EB0ABC", "from": alice, "type": "text", "text": "Remember that bins are Monday"}
-    ).encode()
-    async with world.client() as client:
-        signed = await client.post(
-            "/api/v1/webhooks/whatsapp-bridge",
-            content=body,
-            headers=whatsapp.bridge_headers(BRIDGE_SECRET, body),
+        await _set_up(client, world.alice, FAMILY_NUMBER)
+        franks = await _set_up(client, world.frank, BUSINESS_NUMBER)
+        assert franks.status_code == 200, franks.text
+        smiths, joneses = _channel(world, world.a.tenant_id), _channel(world, world.frank.tenant_id)
+        ok = await _message(client, smiths, alice, "Remember that bins are Monday", "m1")
+        retried = await _message(client, smiths, alice, "Remember that bins are Monday", "m1")
+        # Signed with another family's secret, or forged, or replayed later: refused.
+        other_secret = await _message(client, smiths, alice, "hi", secret=joneses.secret)
+        forged = await _message(client, smiths, alice, "hi", secret="x" * 40)
+        body = json.dumps({"id": "m9", "from": alice, "type": "text", "text": "hi"}).encode()
+        stale = whatsapp.bridge_headers(smiths.secret, body)
+        stale["X-Jarvis-Timestamp"] = "1700000000"
+        replayed = await client.post(
+            f"/api/v1/webhooks/whatsapp-bridge/{smiths.bridge_id}", content=body, headers=stale
         )
-        forged = await client.post(
-            "/api/v1/webhooks/whatsapp-bridge",
-            content=body,
-            headers=whatsapp.bridge_headers("x" * 40, body),
+        unknown = await client.post(
+            f"/api/v1/webhooks/whatsapp-bridge/{uuid.uuid4()}", content=body, headers=stale
         )
-        stale_headers = whatsapp.bridge_headers(BRIDGE_SECRET, body)
-        stale_headers["X-Jarvis-Timestamp"] = "1700000000"
-        stale = await client.post(
-            "/api/v1/webhooks/whatsapp-bridge", content=body, headers=stale_headers
-        )
-        # The Cloud API endpoint isn't open while the bridge is in use.
-        wrong_mode = await client.post("/api/v1/webhooks/whatsapp", content=b"{}")
-        await webhooks.drain()
-    assert signed.status_code == 200
-    assert forged.status_code == stale.status_code == 401
-    assert wrong_mode.status_code == 404
-    assert provider.texts_to(alice) == ["Got it. I'll remember that."]
-    assert provider.bad_bridge_signatures == 0
+        stranger = await _message(client, smiths, STRANGER, "hi")
+        # Alice is only in the Smith family: the Jones's number won't talk to her.
+        wrong_family = await _message(client, joneses, alice, "When is the vet?")
+    assert ok == retried == stranger == wrong_family == 200
+    assert other_secret == forged == replayed.status_code == 401
+    assert unknown.status_code == 404
+    assert phones.texts_to(alice, smiths) == ["Got it. I'll remember that."]  # once
+    assert phones.texts_to(alice, joneses) == [NOT_THIS_FAMILY]
+    assert phones.texts_to(STRANGER) == [UNLINKED]
+    assert phones.bad_signatures == 0
 
 
-async def test_build_channels_follows_settings(
-    settings: Settings, monkeypatch: pytest.MonkeyPatch
+async def test_someone_in_two_families_gets_each_familys_answers(
+    world: World, phones: Phones
 ) -> None:
-    from app.messaging.channels import build_channels
+    bob_phone = "447700900222"
+    async with world.client() as client:
+        await _set_up(client, world.alice, FAMILY_NUMBER)
+        await _set_up(client, world.bob_c, BUSINESS_NUMBER)  # Bob owns the business
+        smiths, business = _channel(world, world.a.tenant_id), _channel(world, world.c.tenant_id)
+        # Bob links his number once (from either family's number).
+        code = (
+            await client.post("/api/v1/channels/whatsapp/link", headers=world.bob.headers)
+        ).json()["code"]
+        await _message(client, smiths, bob_phone, f"LINK {code}")
+        [pending] = [
+            c
+            for c in (await client.get("/api/v1/channels", headers=world.bob.headers)).json()
+            if c["status"] == "awaiting_approval"
+        ]
+        await client.post(f"/api/v1/channels/{pending['id']}/approve", headers=world.bob.headers)
+        await _message(client, smiths, bob_phone, "Remember that the vet is on Friday")
+        await _message(client, business, bob_phone, "Remember that invoices go out on the 1st")
+        family = (await client.get("/api/v1/memories", headers=world.bob.headers)).json()
+        work = (await client.get("/api/v1/memories", headers=world.bob_c.headers)).json()
+    family_text, work_text = json.dumps(family).lower(), json.dumps(work).lower()
+    assert "vet is on friday" in family_text and "invoices" not in family_text
+    assert "invoices go out" in work_text and "vet" not in work_text
+    assert phones.texts_to(bob_phone, business) == ["Got it. I'll remember that."]
 
-    monkeypatch.setattr(settings, "whatsapp_mode", "cloud")
-    assert build_channels(settings) == {}  # cloud mode without credentials runs nothing
-    monkeypatch.setattr(settings, "whatsapp_mode", "personal")
-    monkeypatch.setattr(settings, "whatsapp_bridge_secret", SecretStr(BRIDGE_SECRET))
-    assert isinstance(build_channels(settings)["whatsapp"], whatsapp.BridgeChannel)
+
+# --- Running the bridge ------------------------------------------------------------------
+
+FAKE_BRIDGE = """
+import json, sys, time
+def say(state, **extra):
+    print("JARVIS-STATUS " + json.dumps({"state": state, **extra}), flush=True)
+print("starting (an ordinary log line)", flush=True)
+say("waiting_for_scan", qr="2@fake-qr-code")
+time.sleep(0.6)
+say("connected", number="447700900100")
+time.sleep(30)
+"""
+
+
+def _fake_launch(script: str) -> Any:
+    def launch(process: BridgeProcess) -> Launch:
+        return Launch([sys.executable, "-c", script], str(process.bridge_dir), {})
+
+    return launch
+
+
+def _wait_for(check: Any, seconds: float = 10.0) -> None:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(0.05)
+    raise AssertionError("timed out")
+
+
+@pytest.fixture
+def running(
+    world: World, settings: Settings, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> Iterator[Bridges]:
+    registry: Channels = world.app.state.channels
+    assert registry.bridges is not None
+    monkeypatch.setattr(settings, "run_whatsapp_bridges", True)
+    monkeypatch.setattr(settings, "whatsapp_bridge_dir", str(tmp_path))
+    monkeypatch.setattr(registry.bridges, "_launch", _fake_launch(FAKE_BRIDGE))
+    yield registry.bridges
+    registry.bridges.stop_all()
+
+
+async def test_jarvis_runs_the_bridge_and_shows_the_qr_code(world: World, running: Bridges) -> None:
+    async with world.client() as client:
+        await _set_up(client, world.alice, FAMILY_NUMBER)
+        process = running.process(world.a.tenant_id)
+        assert process is not None
+        _wait_for(lambda: process.state == "waiting_for_scan")
+        scanning = (await client.get("/api/v1/whatsapp/setup", headers=world.alice.headers)).json()
+        for_bob = (await client.get("/api/v1/whatsapp/setup", headers=world.bob.headers)).json()
+        _wait_for(lambda: process.state == "connected")
+        linked = (await client.get("/api/v1/whatsapp/setup", headers=world.alice.headers)).json()
+        config = (await client.get("/api/v1/messaging/config", headers=world.bob.headers)).json()
+        off = await client.put(
+            "/api/v1/whatsapp/setup",
+            json={"number": FAMILY_NUMBER, "enabled": False},
+            headers=world.alice.headers,
+        )
+        removed = await client.delete("/api/v1/whatsapp/setup", headers=world.alice.headers)
+        after = (await client.get("/api/v1/whatsapp/setup", headers=world.alice.headers)).json()
+    assert scanning["state"] == "waiting_for_scan" and scanning["qr"] == "2@fake-qr-code"
+    assert for_bob["qr"] is None
+    assert linked["state"] == "connected" and linked["qr"] is None
+    assert config["whatsapp"]["running"] is True
+    assert off.json()["state"] == "stopped"
+    assert removed.status_code == 204 and after["state"] == "not_set_up"
+    assert not (process.auth_dir).exists()  # the linked-device session is deleted
+
+
+def test_a_bridge_that_stops_is_restarted(
+    settings: Settings, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(bridges, "RESTART_DELAYS", (0.2,))
+    crashing = (
+        'import sys\nprint(\'JARVIS-STATUS {"state": "connected"}\', flush=True)\nsys.exit(1)\n'
+    )
+    starts: list[float] = []
+
+    def launch(process: BridgeProcess) -> Launch:
+        starts.append(time.monotonic())
+        return Launch([sys.executable, "-c", crashing], str(tmp_path), {})
+
+    channel = BridgeChannel(uuid.uuid4(), uuid.uuid4(), FAMILY_NUMBER, 3999, "s" * 40)
+    process = BridgeProcess(
+        channel, bridge_dir=tmp_path, api_url="http://127.0.0.1:1", launch=launch
+    )
+    process.start()
+    _wait_for(lambda: len(starts) >= 2)
+    process.stop()
+    assert process.state == "stopped"

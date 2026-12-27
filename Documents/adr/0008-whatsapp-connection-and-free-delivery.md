@@ -2,6 +2,8 @@
 
 - **Status:** Accepted (2026-12-24). Implemented in Phase 4b. Completes the decision deferred
   in [ADR 0004](0004-whatsapp-primary-messaging-channel.md) and BUILD_SPEC §70.2.
+  **Amended 2026-12-27:** WhatsApp is now per family, linked device only (see "Per-family
+  numbers" at the end). The Cloud API adapter and the server-wide settings were removed.
 
 ## Context
 
@@ -71,3 +73,25 @@ options trade off differently:
   - Provider retries are de-duplicated by message ID (`inbound_receipts`).
   - Push endpoints come from browsers, so they must be public HTTPS addresses before Jarvis
     posts to them.
+
+## Per-family numbers (amendment, 2026-12-27)
+
+- **Each family has its own Jarvis number**, set up by its owner or an admin on the
+  Connections page. Jarvis runs one linked-device bridge per family (its own Node.js
+  process, local port, shared secret sealed to the tenant, and linked-phone session), starts
+  them with the API, restarts one that stops, and shows the QR code to link the phone.
+- **The family comes from the number.** A message on a family's bridge is handled only as
+  that family: the sender must be a linked member of it, otherwise they get a generic reply.
+  So the SWITCH command is gone; someone in two families messages each family's number.
+  Proactive messages go out on the recipient family's own number.
+- **Each bridge posts to its own address** (`/webhooks/whatsapp-bridge/<bridge id>`),
+  signed with that family's secret, so one family's bridge can't speak for another.
+- **One number per family, and per server:** two families on one number would receive each
+  other's messages.
+- **Why:** it keeps each family's messages on that family's own phone (with a shared
+  number, whoever held the Jarvis phone could read every family's chats), and fits a
+  family organiser. The family chose the linked device (free, can join the family group)
+  over the Cloud API (official, but paid outside 24 hours, no groups, needs public HTTPS),
+  and didn't want a server-wide fallback.
+- `whatsapp_bridges` has RLS enabled but not forced, so a SECURITY DEFINER function can list
+  every family's bridge at startup, like the channel lookups in migration 0006.

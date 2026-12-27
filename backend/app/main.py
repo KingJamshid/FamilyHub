@@ -30,6 +30,7 @@ from app.api.routes import (
     vaults,
     voice,
     webhooks,
+    whatsapp_setup,
 )
 from app.api.routes import ai as ai_routes  # `ai` is create_app's parameter
 from app.audit.service import record_detached
@@ -39,7 +40,7 @@ from app.diagnostics import format_results, startup_checks
 from app.inbox.service import INBOX_JOB, scan_handler
 from app.mcp_server import JarvisMcp
 from app.messaging.base import MessagingChannel
-from app.messaging.channels import build_channels
+from app.messaging.bridges import Bridges, Channels
 from app.models.services import AIServices, build_ai_services
 from app.observability.logging import configure_logging
 from app.observability.middleware import RequestIdMiddleware
@@ -93,7 +94,12 @@ def create_app(
         app.state.engine = create_engine(settings)
         app.state.storage = LocalFileStorage(settings.storage_root)
         app.state.ai = ai or build_ai_services(settings)
-        app.state.channels = build_channels(settings) if channels is None else channels
+        # Each family's WhatsApp number runs as its own bridge; `channels` (tests) are
+        # shared by every family.
+        bridges = Bridges(settings, app.state.ai.secrets)
+        app.state.channels = Channels(bridges, channels)
+        if settings.run_whatsapp_bridges:
+            await bridges.load(app.state.engine)
         if run_startup_checks:
             results = await startup_checks(settings, app.state.engine)
             logger.info("startup_checks", report=format_results(results))
@@ -118,6 +124,7 @@ def create_app(
         finally:
             await stop_worker(worker)
             await webhooks.drain()  # let in-flight WhatsApp messages finish
+            bridges.stop_all()
             await jarvis_mcp.stop()
             await app.state.engine.dispose()
 
@@ -160,6 +167,7 @@ def create_app(
         reminders,
         voice,
         webhooks,
+        whatsapp_setup,
     ):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     app.include_router(websocket.router)

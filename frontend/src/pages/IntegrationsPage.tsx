@@ -5,6 +5,7 @@ import { useSearchParams } from "react-router";
 import { ConnectEmail, ConnectGoogle, ConnectICloud } from "../components/ConnectAccounts";
 import DefaultCalendarCard from "../components/DefaultCalendar";
 import { SignInAppSetup } from "../components/SignInApp";
+import WhatsAppSetupCard from "../components/WhatsAppSetup";
 import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
@@ -241,6 +242,7 @@ export default function IntegrationsPage() {
 
       {permissions.has("calendar.read") && mine.length > 0 && <Upcoming />}
       {!isChild && permissions.has("calendar.write") && <DefaultCalendarCard />}
+      {!isChild && <WhatsAppSetupCard />}
 
       {!isChild && available.data?.encryption && (
         <div className="grid gap-6 md:grid-cols-2">

@@ -8,6 +8,7 @@ Every outbound message goes through `send`, which refuses anything the channel w
 charge for unless `ALLOW_PAID_MESSAGES` is explicitly turned on.
 """
 
+import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -48,6 +49,12 @@ class SendResult:
 class MessagingChannel(Protocol):
     name: str
     capabilities: Capabilities
+
+    @property
+    def tenant_id(self) -> uuid.UUID | None:
+        """The family this channel belongs to (each family has its own WhatsApp
+        number); None for a channel shared by every family."""
+        ...
 
     async def send_text(self, address: str, text: str) -> SendResult: ...
 

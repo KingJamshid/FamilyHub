@@ -1,5 +1,6 @@
 """An in-memory channel for tests: records what Jarvis sent."""
 
+import uuid
 from dataclasses import dataclass, field
 from datetime import timedelta
 
@@ -15,6 +16,7 @@ CLOUD_LIKE = Capabilities(
 class FakeChannel:
     name: str = "whatsapp"
     capabilities: Capabilities = CLOUD_LIKE
+    tenant_id: uuid.UUID | None = None  # set: one family's number
     sent: list[tuple[str, str]] = field(default_factory=list[tuple[str, str]])
     fail: bool = False
 

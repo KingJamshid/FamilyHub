@@ -17,16 +17,15 @@ from app.api.errors import NotFoundError
 from app.api.schemas import RequestModel
 from app.database.entities import ChannelIdentity
 from app.messaging import email, identities, push
-from app.messaging.base import MessagingChannel
+from app.messaging.bridges import Channels
 from app.messaging.delivery import deliver
 
 router = APIRouter(tags=["messaging"])
 
 
 class WhatsAppConfig(BaseModel):
-    mode: str
-    number: str | None
-    running: bool
+    number: str | None  # this family's Jarvis number, if it has one
+    running: bool  # its bridge is connected to WhatsApp
 
 
 class MessagingConfig(BaseModel):
@@ -74,8 +73,21 @@ class TestDeliveryOut(BaseModel):
     attempts: list[str]
 
 
-def _channels(request: Request) -> dict[str, MessagingChannel]:
+def _channels(request: Request) -> Channels:
     return request.app.state.channels
+
+
+def _family_number(request: Request, tenant_id: uuid.UUID) -> str | None:
+    channel = _channels(request).for_tenant(tenant_id).get("whatsapp")
+    return getattr(channel, "number", None)
+
+
+def _family_connected(request: Request, tenant_id: uuid.UUID) -> bool:
+    bridges = _channels(request).bridges
+    process = bridges.process(tenant_id) if bridges else None
+    if process is not None:
+        return process.state == "connected"
+    return "whatsapp" in _channels(request).for_tenant(tenant_id)  # a shared (test) channel
 
 
 def _out(identity: ChannelIdentity) -> IdentityOut:
@@ -90,12 +102,11 @@ def _out(identity: ChannelIdentity) -> IdentityOut:
 
 
 @router.get("/messaging/config")
-async def config(request: Request, settings: SettingsDep, _ctx: CurrentTenant) -> MessagingConfig:
+async def config(request: Request, settings: SettingsDep, ctx: CurrentTenant) -> MessagingConfig:
     return MessagingConfig(
         whatsapp=WhatsAppConfig(
-            mode=settings.whatsapp_mode,
-            number=settings.whatsapp_number or None,
-            running="whatsapp" in _channels(request),
+            number=_family_number(request, ctx.tenant_id),
+            running=_family_connected(request, ctx.tenant_id),
         ),
         push_public_key=settings.vapid_public_key if push.available(settings) else None,
         email=email.available(settings),
@@ -110,16 +121,17 @@ async def list_channels(session: DbSession, ctx: CurrentTenant) -> list[Identity
 
 @router.post("/channels/whatsapp/link", status_code=status.HTTP_201_CREATED)
 async def start_whatsapp_link(
-    session: DbSession, settings: SettingsDep, ctx: CurrentTenant
+    request: Request, session: DbSession, ctx: CurrentTenant
 ) -> LinkStarted:
     identity, code = await identities.start_link(session, ctx, "whatsapp")
     message = f"LINK {code}"
-    digits = "".join(c for c in settings.whatsapp_number if c.isdigit())
+    number = _family_number(request, ctx.tenant_id)
+    digits = "".join(c for c in (number or "") if c.isdigit())
     return LinkStarted(
         identity=_out(identity),
         code=code,
         message=message,
-        number=settings.whatsapp_number or None,
+        number=number,
         link_url=f"https://wa.me/{digits}?text={quote(message)}" if digits else None,
     )
 
@@ -167,7 +179,7 @@ async def test_notification(
     result = await deliver(
         engine,
         settings,
-        _channels(request),
+        _channels(request).for_tenant(ctx.tenant_id),
         ctx,
         recipient_membership_id=ctx.membership_id,
         kind="test",

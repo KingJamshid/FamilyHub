@@ -73,6 +73,10 @@ EXEMPT = {
     "alembic_version": "migration bookkeeping",
     "inbound_receipts": "provider message ids for de-duplicating webhooks; no content",
     "channel_link_attempts": "throttling data; hash of channel and address only",
+    "whatsapp_bridges": (
+        "RLS enabled per family but not forced, so Jarvis's SECURITY DEFINER list can start"
+        " every family's bridge; secrets are sealed per tenant (migration 0017)"
+    ),
 }
 
 

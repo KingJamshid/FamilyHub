@@ -6,15 +6,16 @@ the provider:
 1. Drop provider retries (same message id seen before).
 2. "LINK <code>": first step of linking a number. Nothing else is revealed.
 3. Identify the sender from the linked number and re-validate their channel session,
-   account and membership. Unlinked numbers get a generic reply with no tenant data.
-4. Commands: YES / NO (pending confirmation), SWITCH (change family), HELP.
+   account and membership *in the family whose number this is* (each family has its own
+   Jarvis number). Unlinked numbers, and people not in that family, get a generic reply
+   with no tenant data.
+4. Commands: YES / NO (pending confirmation), HELP.
 5. Otherwise a normal chat turn in the member's rolling conversation for this channel.
 
 The message text is untrusted: it only ever becomes the user's turn in the
-conversation. The tenant is never taken from the content.
+conversation. The tenant comes from the number it was sent to, never from the content.
 """
 
-import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -25,7 +26,6 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.auth import service as auth_service
 from app.config.settings import Settings
 from app.conversations.service import chat_turn, decide_and_record
 from app.database.entities import (
@@ -34,14 +34,13 @@ from app.database.entities import (
     InboundReceipt,
     ToolConfirmation,
 )
-from app.database.session import set_rls_context, transaction
+from app.database.session import transaction
 from app.messaging import identities
 from app.messaging.base import MessagingChannel, PaidMessageBlockedError, send
 from app.messaging.identities import ClaimOutcome, Sender
 from app.models.services import AIServices
-from app.tenancy import service as tenancy_service
 from app.tenancy.catalogue import P
-from app.tenancy.context import TenantContext, UserContext
+from app.tenancy.context import TenantContext
 from app.tenancy.transactions import tenant_transaction
 from app.voice import family_names
 
@@ -53,7 +52,6 @@ CONVERSATION_GAP = timedelta(hours=12)
 
 YES = {"yes", "y", "confirm", "ok", "go ahead"}
 NO = {"no", "n", "cancel", "stop"}
-SWITCH = re.compile(r"^\s*switch(?:\s+(\d{1,2}))?\s*$", re.IGNORECASE)
 
 UNLINKED = (
     "Hi, I'm Jarvis. This number isn't linked to a Jarvis account yet. To link it, open"
@@ -72,10 +70,12 @@ CLAIM_REPLIES = {
 HELP = (
     "Just message me like you would in the Jarvis app.\n"
     "• YES or NO: answer when I ask before doing something\n"
-    "• SWITCH: see your families and switch between them\n"
     "• To unlink this number, go to Settings in the Jarvis app."
 )
-NO_TENANT = "You're not in an active family on Jarvis right now. Reply SWITCH to choose one."
+NOT_THIS_FAMILY = (
+    "Hi, I'm Jarvis. This number isn't linked to anyone in this family on Jarvis. If you're"
+    " in another family, message that family's Jarvis number."
+)
 NO_VOICE = "Voice notes aren't set up on this Jarvis yet. Please type your message."
 UNHEARD = "Sorry, I couldn't make out that voice note. Could you type it instead?"
 
@@ -202,28 +202,6 @@ async def _decide(
     return message
 
 
-async def _switch(engine: AsyncEngine, sender: Sender, choice: str | None) -> str:
-    user = UserContext(sender.user_id, sender.session_id)
-    async with transaction(engine) as session:
-        await set_rls_context(session, user_id=sender.user_id)
-        memberships = await tenancy_service.list_my_memberships(session, user)
-        if not memberships:
-            return "You're not a member of any family on Jarvis."
-        if choice is None:
-            active = sender.ctx.tenant_id if sender.ctx else None
-            lines = [
-                f"{i}. {m.tenant_name}{' (current)' if m.tenant_id == active else ''}"
-                for i, m in enumerate(memberships, start=1)
-            ]
-            return "Your families:\n" + "\n".join(lines) + "\nReply SWITCH and a number."
-        index = int(choice) - 1
-        if not 0 <= index < len(memberships):
-            return "There's no family with that number. Reply SWITCH to see the list."
-        chosen = memberships[index]
-        await auth_service.switch_tenant(session, user, chosen.membership_id)
-        return f"Switched to {chosen.tenant_name}."
-
-
 @dataclass(frozen=True, slots=True)
 class Heard:
     text: str | None  # the transcript, or None when `reply` should be sent instead
@@ -274,7 +252,9 @@ async def handle_inbound(
         await _reply(channel, settings, normalised, reply)
         return InboundResult(True, reply, [f"link_{outcome.value}"])
 
-    sender = await identities.resolve_sender(engine, channel.name, normalised)
+    sender = await identities.resolve_sender(
+        engine, channel.name, normalised, tenant_id=channel.tenant_id
+    )
     if sender is None:
         await _reply(channel, settings, normalised, UNLINKED)
         return InboundResult(True, UNLINKED, ["unlinked"])
@@ -287,14 +267,11 @@ async def handle_inbound(
         content = heard.text[:MAX_INBOUND_CHARS]
 
     word = content.lower().rstrip(".!")
-    switch = SWITCH.match(content)
     events: list[str] = []
-    if switch is not None:
-        reply = await _switch(engine, sender, switch.group(1))
+    if sender.ctx is None:
+        reply = NOT_THIS_FAMILY
     elif word in ("help", "?"):
         reply = HELP
-    elif sender.ctx is None:
-        reply = NO_TENANT
     elif not sender.ctx.has(P.MESSAGING_READ):
         reply = "Messaging Jarvis isn't turned on for your account. Ask a parent or the owner."
     elif word in YES or word in NO:

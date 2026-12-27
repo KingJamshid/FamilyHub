@@ -10,7 +10,7 @@ hours afterwards; repeating ones skip ahead to their next future time.
 """
 
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Any
@@ -23,7 +23,7 @@ from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
 from app.config.settings import Settings
 from app.database.entities import Reminder, Task, Tenant, TenantMembership, User
-from app.messaging.base import MessagingChannel
+from app.messaging.bridges import Channels
 from app.messaging.delivery import deliver
 from app.scheduler.jobs import enqueue
 from app.tasks.recurrence import next_occurrence, validate_rule, zone
@@ -282,7 +282,7 @@ async def _tasks_due(
 def reminder_handler(
     engine: AsyncEngine,
     settings: Settings,
-    channels: Callable[[], Mapping[str, MessagingChannel]],
+    channels: Callable[[], Channels],
     calendar_today: Callable[[TenantContext, date], Any] | None = None,
 ) -> Any:
     """The job handler. `calendar_today(ctx, day)` returns today's events as text for the
@@ -309,7 +309,7 @@ def reminder_handler(
             result = await deliver(
                 engine,
                 settings,
-                channels(),
+                channels().for_tenant(ctx.tenant_id),  # the family's own WhatsApp number
                 ctx,
                 recipient_membership_id=reminder.membership_id,
                 kind=reminder.kind,
