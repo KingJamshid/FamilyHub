@@ -19,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
 from app.database.entities import IntegrationConnection
-from app.integrations import ical
+from app.integrations import event_cache, ical
 from app.integrations.secrets import SecretBox, SecretMismatchError
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
@@ -125,6 +125,7 @@ async def add_ical(
         created_by_membership_id=ctx.membership_id,
     )
     session.add(connection)
+    event_cache.forget_tenant(ctx.tenant_id)
     await session.flush()
     await record(
         session,
@@ -154,6 +155,7 @@ async def remove(session: AsyncSession, ctx: TenantContext, connection_id: uuid.
     connection.secret_ciphertext = None
     connection.updated_at = datetime.now(UTC)
     ical.forget(ctx.tenant_id, connection.id)
+    event_cache.forget_tenant(ctx.tenant_id)
     await record(
         session,
         ctx,
@@ -205,6 +207,7 @@ async def save_microsoft(
             created_by_membership_id=ctx.membership_id,
         )
         session.add(connection)
+    event_cache.forget_tenant(ctx.tenant_id)  # reconnecting may change calendars
     connection.config = {"account": account}
     connection.display_name = f"Microsoft ({account})"[:120]
     connection.secret_ciphertext = box.seal(ctx.tenant_id, connection.id, tokens)
@@ -249,6 +252,7 @@ async def add_account(
         created_by_membership_id=ctx.membership_id,
     )
     session.add(connection)
+    event_cache.forget_tenant(ctx.tenant_id)
     await session.flush()
     await record(
         session,
@@ -307,6 +311,7 @@ async def save_google(
             created_by_membership_id=ctx.membership_id,
         )
         session.add(connection)
+    event_cache.forget_tenant(ctx.tenant_id)  # reconnecting may change calendars
     connection.config = {"account": account, "calendars": calendars}
     connection.display_name = f"Google ({account})"[:120]
     connection.secret_ciphertext = box.seal(ctx.tenant_id, connection.id, tokens)

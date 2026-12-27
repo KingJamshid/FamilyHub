@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 from alembic import command
 from app.config.settings import AppEnv, Settings
 from app.database.base import Base
+from app.integrations import event_cache, ical
 from app.integrations.secrets import SecretBox, generate_key
 from app.main import create_app
 from app.models.base import ChatMessage
@@ -48,6 +49,28 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
     for item in items:
         if "integration" in item.path.parts:
             item.add_marker(pytest.mark.db)
+
+
+EMPTY_CALENDAR = """BEGIN:VCALENDAR
+VERSION:2.0
+END:VCALENDAR
+"""
+
+
+@pytest.fixture(autouse=True)
+def no_real_calendar_downloads(
+    request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Calendar feeds read as empty unless a test supplies its own (the calendar
+    pre-search may look at them on any calendar-style question)."""
+
+    async def empty(url: str) -> str:
+        return EMPTY_CALENDAR
+
+    if request.node.get_closest_marker("real_downloads") is None:
+        monkeypatch.setattr(ical, "download_feed", empty)
+    ical._cache.clear()  # pyright: ignore[reportPrivateUsage]
+    event_cache.clear()
 
 
 @pytest.fixture(scope="session")

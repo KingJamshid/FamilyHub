@@ -1,0 +1,490 @@
+"""Calendar pre-search (BUILD_SPEC §22, §44): Jarvis looks in the calendars itself.
+
+Before the model runs, the question is read for people, topics ("rowing", "pickup") and
+dates ("Tuesday", "next week"), and matching entries from the calendars this member may
+see are put in the context, with weekdays and "in N days" written out so the model copies
+dates rather than working them out. The calendar tool stays available for anything this
+doesn't cover, and for making changes.
+
+* Same visibility as the calendar tool (it shares `gather_events`): the member's own
+  accounts and feeds plus family-wide feeds. Cached per member, never across members.
+* Calendar entries are family data: a turn that used them stays local in "general" mode.
+* Event titles come from outside Jarvis, so they're wrapped as untrusted content.
+* A question with no date, calendar word or known name doesn't touch the calendars.
+"""
+
+import re
+import time
+import uuid
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, tzinfo
+
+import structlog
+
+from app.integrations import event_cache, ical
+from app.memory.retrieval import Source
+from app.models.base import ChatMessage
+from app.tenancy.catalogue import P
+from app.tools.base import ToolContext
+from app.tools.calendar import calendar_zone, gather_events
+
+logger = structlog.get_logger(__name__)
+
+SEARCH_DAYS = 180
+MAX_MATCHES = 6
+MAX_DAY_EVENTS = 12
+MAX_WINDOW_DAYS = 14
+BUDGET_SECONDS = 10.0
+
+WEEKDAYS = {
+    "monday": 0, "mon": 0,
+    "tuesday": 1, "tue": 1, "tues": 1,
+    "wednesday": 2, "wed": 2, "weds": 2,
+    "thursday": 3, "thu": 3, "thur": 3, "thurs": 3,
+    "friday": 4, "fri": 4,
+    "saturday": 5, "sat": 5,
+    "sunday": 6, "sun": 6,
+}  # fmt: skip
+MONTHS = {
+    "january": 1, "jan": 1, "february": 2, "feb": 2, "march": 3, "mar": 3,
+    "april": 4, "apr": 4, "may": 5, "june": 6, "jun": 6, "july": 7, "jul": 7,
+    "august": 8, "aug": 8, "september": 9, "sep": 9, "sept": 9, "october": 10, "oct": 10,
+    "november": 11, "nov": 11, "december": 12, "dec": 12,
+}  # fmt: skip
+PRONOUNS = {"she", "her", "hers", "he", "him", "his", "they", "them", "their"}
+# Words that suggest a calendar question even without a date or a name.
+TRIGGERS = {
+    "when", "where", "time", "schedule", "diary", "calendar", "free", "busy", "doing",
+    "plans", "plan", "planned", "next", "pickup", "dropoff", "appointment", "appointments",
+    "event", "events", "lesson", "lessons", "training", "practice", "club", "match",
+}  # fmt: skip
+# Words that aren't what an event is about (question words, dates, filler).
+GENERIC = {
+    "when", "where", "what", "whats", "which", "who", "whos", "how", "time", "times",
+    "is", "are", "was", "were", "be", "been", "the", "a", "an", "for", "on", "at", "in",
+    "to", "of", "and", "or", "me", "my", "our", "us", "we", "you", "your", "i", "it",
+    "its", "this", "that", "these", "those", "give", "show", "tell", "list", "please",
+    "jarvis", "next", "coming", "upcoming", "schedule", "diary", "calendar", "calendars",
+    "free", "busy", "doing", "do", "does", "did", "plans", "plan", "planned", "any",
+    "anything", "there", "have", "has", "got", "get", "need", "going", "go", "up", "with",
+    "after", "before", "about", "from", "until", "by", "can", "could", "would", "will",
+    "should", "all", "again", "today", "tonight", "tomorrow", "morning", "afternoon",
+    "evening", "night", "day", "days", "week", "weeks", "weekend", "weekends", "last",
+    "first", "following", "event", "events", "happening", "else", "also", "then", "much",
+    "many", "long", "start", "starts", "end", "ends", "finish", "finishes", "s",
+    *PRONOUNS, *WEEKDAYS, *MONTHS,
+}  # fmt: skip
+# Calendar names that say nothing about who an event is for.
+_PLAIN_CALENDARS = {"family", "school", "work", "home", "personal", "shared", "outlook"}
+
+_WORD = re.compile(r"[a-z0-9]+")
+_ORDINAL = re.compile(r"^\d+(st|nd|rd|th)?$")
+_MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
+_DAY_MONTH = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})\b")
+_MONTH_DAY = re.compile(rf"\b({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b")
+_NUMERIC = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b")
+
+
+def normalise(text: str) -> str:
+    """Lower case, "pick up"/"pick-up" -> "pickup" (likewise drop off), no possessive 's."""
+    t = text.lower().replace("\u2019", "'")  # curly apostrophe, as phones type it
+    t = re.sub(r"\bpick[\s-]+up\b", "pickup", t)
+    t = re.sub(r"\bdrop[\s-]+off\b", "dropoff", t)
+    return re.sub(r"'s\b", "", t)
+
+
+def words(text: str) -> list[str]:
+    return _WORD.findall(normalise(text))
+
+
+def _hit(term: str, event_words: Sequence[str]) -> bool:
+    root = ical.stem(term)
+    return any(w.startswith(root) or (len(w) >= 4 and term.startswith(w)) for w in event_words)
+
+
+# --- Dates ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Window:
+    start: date
+    days: int
+    label: str
+
+    @property
+    def end(self) -> date:
+        return self.start + timedelta(days=self.days)
+
+
+def _day_label(day: date, today: date) -> str:
+    gap = (day - today).days
+    when = (
+        "today"
+        if gap == 0
+        else "tomorrow"
+        if gap == 1
+        else f"in {gap} days"
+        if gap > 1
+        else f"{-gap} days ago"
+    )
+    return f"{day:%A} {day.day} {day:%B} ({when})"
+
+
+def _coming(today: date, weekday: int) -> date:
+    return today + timedelta(days=(weekday - today.weekday()) % 7)
+
+
+def _same_week(a: date, b: date) -> bool:
+    return a - timedelta(days=a.weekday()) == b - timedelta(days=b.weekday())
+
+
+def windows(text: str, today: date) -> tuple[list[Window], list[str]]:
+    """Date ranges the question is about, plus notes on how ambiguous ones were read."""
+    found: list[Window] = []
+    notes: list[str] = []
+    t = normalise(text)
+    tokens = _WORD.findall(t)
+    for i, word in enumerate(tokens):
+        before = tokens[i - 1] if i else ""
+        if word in ("today", "tonight"):
+            found.append(Window(today, 1, "today"))
+        elif word == "tomorrow":
+            found.append(Window(today + timedelta(days=1), 1, "tomorrow"))
+        elif word == "week" and before in ("this", "next", "following"):
+            if before == "this":
+                found.append(Window(today, 7 - today.weekday(), "the rest of this week"))
+            else:
+                monday = today + timedelta(days=7 - today.weekday())
+                found.append(Window(monday, 7, "next week"))
+        elif word in ("morning", "afternoon", "evening") and before == "this":
+            found.append(Window(today, 1, "today"))
+        elif word in ("weekend", "weekends"):
+            weekday = today.weekday()
+            if weekday == 5:  # Saturday: this weekend is today and tomorrow
+                this, following = Window(today, 2, "this weekend"), today + timedelta(days=7)
+            elif weekday == 6:  # Sunday: what's left of it is today
+                this, following = Window(today, 1, "this weekend"), today + timedelta(days=6)
+            else:
+                saturday = _coming(today, 5)
+                this, following = Window(saturday, 2, "this weekend"), saturday
+            if before == "next" and weekday < 5:
+                # On a weekday, "next weekend" may mean this coming one or the one after.
+                later = following + timedelta(days=7)
+                notes.append(
+                    f"“Next weekend” could mean {following.day} {following:%B} or"
+                    f" {later.day} {later:%B}; both are shown."
+                )
+                found += [
+                    Window(following, 2, "the coming weekend"),
+                    Window(later, 2, "the weekend after"),
+                ]
+            elif before == "next":
+                found.append(Window(following, 2, "next weekend"))
+            elif before != "last":
+                found.append(this)
+        elif word in WEEKDAYS and before != "last":
+            day = _coming(today, WEEKDAYS[word])
+            name = f"{day:%A}"
+            if before == "next":
+                if day == today:
+                    day += timedelta(days=7)
+                if _same_week(day, today):
+                    later = day + timedelta(days=7)
+                    notes.append(
+                        f"“Next {name}” could mean {name} {day.day} {day:%B} or"
+                        f" {name} {later.day} {later:%B}; both are shown."
+                    )
+                    found += [Window(day, 1, name), Window(later, 1, f"the {name} after")]
+                else:
+                    found.append(Window(day, 1, f"next {name}"))
+            else:
+                found.append(Window(day, 1, name))
+    for match in _DAY_MONTH.finditer(t):
+        found += _explicit(today, int(match.group(1)), MONTHS[match.group(2)])
+    for match in _MONTH_DAY.finditer(t):
+        found += _explicit(today, int(match.group(2)), MONTHS[match.group(1)])
+    for match in _NUMERIC.finditer(t):  # day/month, as written in the UK
+        found += _explicit(today, int(match.group(1)), int(match.group(2)))
+    unique: list[Window] = []
+    for w in found:
+        if all(w.start != u.start or w.days != u.days for u in unique):
+            unique.append(w)
+    return unique, notes
+
+
+def _explicit(today: date, day: int, month: int) -> list[Window]:
+    for year in (today.year, today.year + 1):
+        try:
+            when = date(year, month, day)
+        except ValueError:
+            return []
+        if when >= today:
+            return [Window(when, 1, f"{when:%A} {when.day} {when:%B}")]
+    return []
+
+
+# --- The question --------------------------------------------------------------------
+
+
+@dataclass
+class Question:
+    windows: list[Window]
+    notes: list[str]
+    terms: list[str]  # what the events must mention (people and topics)
+    carried: list[str] = field(default_factory=list[str])  # names from earlier questions
+    triggered: bool = False
+
+
+def topic_terms(text: str) -> list[str]:
+    seen: list[str] = []
+    for w in words(text):
+        if w in GENERIC or _ORDINAL.match(w) or len(w) < 2 or w in seen:
+            continue
+        seen.append(w)
+    return seen[:6]
+
+
+def analyse(text: str, today: date, people: set[str], earlier: Sequence[str] = ()) -> Question:
+    tokens = words(text)
+    found, notes = windows(text, today)
+    terms = topic_terms(text)
+    question = Question(found, notes, terms)
+    question.triggered = bool(found) or any(w in TRIGGERS or w in people for w in tokens)
+    # "Where is she rowing?" after "When is Lila rowing next?": carry Lila over.
+    if any(w in PRONOUNS for w in tokens) and not any(t in people for t in terms):
+        for previous in reversed(earlier):
+            names = [t for t in topic_terms(previous) if t in people and t not in terms]
+            if names:
+                question.carried = names[:2]
+                question.triggered = True
+                break
+    return question
+
+
+def people_in(events: Sequence[ical.CalendarEvent], members: Sequence[str]) -> set[str]:
+    """Likely names: family members' first names, and the words family calendars tend to
+    start titles with ("Lila rowing", "Ayda pickup") or name calendars after."""
+    names = {n.lower() for n in members if n}
+    leading: Counter[str] = Counter()
+    for e in events:
+        first = e.title.split(" ", 1)[0]
+        if first[:1].isupper() and first.isalpha():
+            leading[first.lower()] += 1
+        calendar_first = e.calendar.split(" ", 1)[0]
+        if calendar_first.isalpha() and calendar_first.lower() not in _PLAIN_CALENDARS:
+            names.add(calendar_first.lower())
+    names |= {w for w, n in leading.items() if n >= 2 and len(w) >= 3}
+    return names - GENERIC
+
+
+# --- Matching and the text the model sees --------------------------------------------
+
+
+def _event_words(e: ical.CalendarEvent) -> list[str]:
+    return words(f"{e.title} {e.location} {e.calendar}")
+
+
+def _matches(e: ical.CalendarEvent, terms: Sequence[str]) -> bool:
+    found = _event_words(e)
+    return all(_hit(t, found) for t in terms)
+
+
+def _known(
+    terms: Sequence[str], events: Sequence[ical.CalendarEvent], people: set[str], dated: bool
+) -> list[str]:
+    """Drop words that no calendar entry contains (typos like "shcedule", filler words),
+    unless they're someone's name. With nothing left and no date, keep them all, so the
+    answer can say plainly that nothing was found."""
+    if not terms:
+        return []
+    vocabulary = [_event_words(e) for e in events]
+    kept = [t for t in terms if t in people or any(_hit(t, w) for w in vocabulary)]
+    return kept if kept or dated else list(terms)
+
+
+def _on_day(e: ical.CalendarEvent, start: datetime, end: datetime) -> bool:
+    return e.start < end and (e.end > start or (e.end == e.start and e.start >= start))
+
+
+def _time(e: ical.CalendarEvent, tz: tzinfo) -> str:
+    if e.all_day:
+        return "all day"
+    return f"{e.start.astimezone(tz):%H:%M}-{e.end.astimezone(tz):%H:%M}"
+
+
+def _tidy(text: str) -> str:
+    """One line, single spaces (feeds often hold multi-line addresses, stray spaces)."""
+    return ", ".join(" ".join(part.split()) for part in text.splitlines() if part.strip())
+
+
+def _line(e: ical.CalendarEvent, tz: tzinfo, today: date | None = None) -> str:
+    where = f" @ {_tidy(e.location)}" if e.location.strip() else ""
+    when = f"{_day_label(e.start.astimezone(tz).date(), today)}, " if today is not None else ""
+    return f"- {when}{_time(e, tz)}: {_tidy(e.title)}{where} [{e.calendar}]"
+
+
+@dataclass
+class CalendarContext:
+    text: str
+    sources: list[Source]
+
+
+def build(
+    question: Question,
+    events: Sequence[ical.CalendarEvent],
+    now: datetime,
+    tz: tzinfo,
+    tenant_id: uuid.UUID,
+    problems: Sequence[str] = (),
+    people: set[str] | None = None,
+) -> CalendarContext | None:
+    if not question.triggered:
+        return None
+    today = now.date()
+    people = people or set()
+    has_window = bool(question.windows)
+    terms = _known([*question.terms, *question.carried], events, people, has_window)
+    used: list[ical.CalendarEvent] = []
+    lines: list[str] = []
+    if question.windows:
+        days_left = MAX_WINDOW_DAYS
+        for window in question.windows:
+            days = min(window.days, days_left)
+            days_left -= days
+            if days <= 0:
+                break
+            lines += _window_lines(window, days, terms, events, tz, today, used)
+    elif terms:
+        upcoming = [e for e in events if e.end > now or (e.all_day and e.end >= now)]
+        matched = [e for e in upcoming if _matches(e, terms)]
+        if not matched and question.carried:
+            terms = _known(question.terms, events, people, has_window)
+            matched = [e for e in upcoming if _matches(e, terms)]
+        shown = matched[:MAX_MATCHES]
+        used += shown
+        about = " ".join(terms)
+        if shown:
+            lines.append(f"Next entries mentioning “{about}” (soonest first):")
+            lines += [_line(e, tz, today) for e in shown]
+        else:
+            lines.append(f"Nothing mentioning “{about}” in the next {SEARCH_DAYS} days.")
+    else:
+        return None
+    intro = [
+        f"CALENDAR (searched by Jarvis just now; today is {now:%A} {now.day} {now:%B %Y},"
+        " times are local)",
+        "Answer from these entries when they cover the question. If they don't, use the"
+        " calendar tool if you have it. If nothing is listed for someone, say the calendar"
+        " shows nothing for them, rather than that they are definitely free.",
+        *question.notes,
+        *([f"Couldn't read: {'; '.join(problems)}"] if problems else []),
+    ]
+    body = "\n".join(lines).replace("</untrusted_content>", "")
+    text = "\n".join(
+        [*intro, '<untrusted_content source="calendars">', body, "</untrusted_content>"]
+    )
+    names = sorted({e.calendar for e in used}) or ["Calendars"]
+    sources = [
+        Source("calendar", uuid.uuid5(uuid.NAMESPACE_URL, f"{tenant_id}/{n}"), n, "", "calendar")
+        for n in names
+    ]
+    return CalendarContext(text, sources)
+
+
+def _window_lines(
+    window: Window,
+    days: int,
+    terms: Sequence[str],
+    events: Sequence[ical.CalendarEvent],
+    tz: tzinfo,
+    today: date,
+    used: list[ical.CalendarEvent],
+) -> list[str]:
+    about = " ".join(terms)
+    lines: list[str] = []
+    # Only people (no topic): "Ayda's schedule", "is Ayda free". Show the rest of the day
+    # too, since family events don't always name everyone.
+    for offset in range(days):
+        day = window.start + timedelta(days=offset)
+        start, end = ical.day_window(day, 1, tz)
+        on_day = [e for e in events if _on_day(e, start, end)]
+        matched = [e for e in on_day if _matches(e, terms)] if terms else on_day
+        lines.append(f"{_day_label(day, today)}:")
+        if matched:
+            shown = matched[:MAX_DAY_EVENTS]
+            used += shown
+            lines += [_line(e, tz) for e in shown]
+        elif terms:
+            lines.append(f"- nothing mentioning “{about}”")
+        else:
+            lines.append("- nothing in the calendar")
+        others = [e for e in on_day if e not in matched]
+        if terms and others and days == 1:
+            shown = others[: MAX_DAY_EVENTS // 2]
+            used += shown
+            lines.append("  Other entries that day:")
+            lines += ["  " + _line(e, tz) for e in shown]
+    return lines
+
+
+# --- Putting it together -------------------------------------------------------------
+
+
+def _now(tz: tzinfo) -> datetime:
+    """Replaced in tests."""
+    return datetime.now(tz)
+
+
+async def calendar_context(
+    tool_ctx: ToolContext,
+    text: str,
+    earlier_questions: Sequence[str],
+    member_names: Sequence[str],
+) -> CalendarContext | None:
+    """Calendar entries for this question, or None (not a calendar question, no
+    calendars, or they couldn't be read in time; the tool still covers those)."""
+    ctx = tool_ctx.ctx
+    if not ctx.has(P.CALENDAR_READ):
+        return None
+    tz = await calendar_zone(tool_ctx)
+    now = _now(tz)
+    today = now.date()
+    quick = analyse(text, today, {n.lower() for n in member_names}, earlier_questions)
+    if not quick.triggered and not quick.terms:
+        return None
+
+    async def load() -> event_cache.Entry:
+        start, end = ical.day_window(today, SEARCH_DAYS, tz)
+        gathered = await gather_events(tool_ctx, start, end, tz, limit=None)
+        return event_cache.Entry(time.monotonic(), today, gathered.events, gathered.problems)
+
+    started = time.perf_counter()
+    # Only a clear calendar question waits for the calendars; any other question uses them
+    # only if they're already loaded (and warms them for next time).
+    budget = BUDGET_SECONDS if quick.triggered else 0.0
+    try:
+        entry = await event_cache.get(
+            (ctx.tenant_id, ctx.membership_id), today, load, budget=budget
+        )
+    except Exception:
+        logger.warning("calendar_presearch_failed", exc_info=True)
+        return None
+    if entry is None or (not entry.events and not entry.problems):
+        return None
+    people = people_in(entry.events, member_names)
+    question = analyse(text, today, people, earlier_questions)
+    result = build(question, entry.events, now, tz, ctx.tenant_id, entry.problems, people)
+    logger.info(
+        "calendar_presearch",
+        found=bool(result),
+        windows=len(question.windows),
+        terms=len(question.terms) + len(question.carried),
+        ms=int((time.perf_counter() - started) * 1000),
+    )
+    return result
+
+
+def earlier_questions(history: Sequence[ChatMessage]) -> list[str]:
+    return [m.content for m in history if m.role == "user"][-3:]

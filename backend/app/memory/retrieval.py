@@ -73,7 +73,7 @@ def keywords(text: str) -> list[str]:
 
 @dataclass(frozen=True, slots=True)
 class Source:
-    kind: str  # "memory" | "fact" | "document"
+    kind: str  # "memory" | "fact" | "document" | "calendar"
     id: uuid.UUID
     label: str
     text: str
@@ -88,10 +88,13 @@ class RetrievedContext:
     memories: list[Source] = field(default_factory=list[Source])
     facts: list[Source] = field(default_factory=list[Source])
     documents: list[Source] = field(default_factory=list[Source])
+    # Calendar entries found for the question (app/agent/calendar_context.py).
+    calendar: str | None = None
+    calendars: list[Source] = field(default_factory=list[Source])
 
     @property
     def sources(self) -> list[Source]:
-        return [*self.facts, *self.memories, *self.documents]
+        return [*self.facts, *self.memories, *self.documents, *self.calendars]
 
 
 def _scope(visibility: str) -> str:

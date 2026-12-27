@@ -106,7 +106,7 @@ def forget(tenant_id: uuid.UUID, connection_id: uuid.UUID) -> None:
     _cache.pop((tenant_id, connection_id), None)
 
 
-def _stem(word: str) -> str:
+def stem(word: str) -> str:
     """Crude English stem so 'rowing' finds 'Lila row pick up' and 'swims' finds 'swim'."""
     for suffix in ("ing", "es", "ed", "s"):
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
@@ -121,7 +121,7 @@ def matches(event: "CalendarEvent", query: str) -> bool:
     """Every query word (or its stem) starts some word of the title or location, so
     'rowing' matches 'Lila row pick up' but not 'tomorrow'."""
     words = _WORD.findall(f"{event.title} {event.location}".lower())
-    return all(any(w.startswith(_stem(q)) for w in words) for q in _WORD.findall(query.lower()))
+    return all(any(w.startswith(stem(q)) for w in words) for q in _WORD.findall(query.lower()))
 
 
 def _as_datetime(value: date | datetime, tz: tzinfo) -> datetime:
@@ -138,9 +138,10 @@ def events_between(
     tz: tzinfo,
     *,
     query: str | None = None,
+    limit: int | None = MAX_EVENTS,
 ) -> list[CalendarEvent]:
-    """Events in the window (recurrences expanded), filtered *before* the cap is applied.
-    CPU-heavy on big calendars: call it via asyncio.to_thread."""
+    """Events in the window (recurrences expanded), filtered *before* the cap is applied
+    (`limit=None`: no cap). CPU-heavy on big calendars: call it via asyncio.to_thread."""
     calendar = parse_feed(source) if isinstance(source, str) else source
     raw_events = cast(list[Any], recurring_ical_events.of(calendar).between(start, end))
     events: list[CalendarEvent] = []
@@ -165,7 +166,7 @@ def events_between(
     if query:
         events = [e for e in events if matches(e, query)]
     events.sort(key=lambda e: e.start)
-    return events[:MAX_EVENTS]
+    return events if limit is None else events[:limit]
 
 
 def day_window(start_day: date, days: int, tz: tzinfo) -> tuple[datetime, datetime]:

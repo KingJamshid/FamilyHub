@@ -54,7 +54,7 @@ function toolName(name: string): string {
 }
 
 function sourceIcon(kind: ChatSource["kind"]): string {
-  return { document: "📄", fact: "📌", memory: "🧠", tool: "🔧" }[kind];
+  return { document: "📄", fact: "📌", memory: "🧠", tool: "🔧", calendar: "📅" }[kind];
 }
 
 function Sources({ sources, model }: { sources: ChatSource[]; model: string | null }) {

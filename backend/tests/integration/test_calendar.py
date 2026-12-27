@@ -252,6 +252,7 @@ async def test_removing_a_calendar_revokes_it(world: World, owner_engine: AsyncE
     assert "Swimming" not in events
 
 
+@pytest.mark.real_downloads
 async def test_real_downloads_are_ssrf_protected() -> None:
     with pytest.raises(ical.FeedError, match="private network"):
         await ical.download_feed("https://127.0.0.1/calendar.ics")

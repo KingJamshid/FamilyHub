@@ -266,18 +266,30 @@ def _format(event: ical.CalendarEvent, tz: tzinfo) -> str:
     return f"- {when}: {event.title}{where} [{event.calendar}]{ref}"
 
 
-async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult:
-    feeds, tz = await _feeds(tool_ctx)
+@dataclass(frozen=True, slots=True)
+class Gathered:
+    events: list[ical.CalendarEvent]
+    problems: list[str]
+    connected: bool  # False when the member has no calendars at all
+
+
+async def gather_events(
+    tool_ctx: ToolContext,
+    window_start: datetime,
+    window_end: datetime,
+    tz: tzinfo,
+    *,
+    query: str | None = None,
+    limit: int | None = ical.MAX_EVENTS,
+) -> Gathered:
+    """Events from every calendar this member may see (their own accounts and feeds plus
+    family-wide feeds), soonest first. Shared by the tool and the calendar pre-search."""
+    feeds, _ = await _feeds(tool_ctx)
     outlook = await has_microsoft(tool_ctx)
     dav_accounts = await _dav_accounts(tool_ctx)
     google_account = await _google_account(tool_ctx)
     if not feeds and not outlook and not dav_accounts and google_account is None:
-        return ToolResult(True, "No calendars are connected yet.")
-    first = args.start_date or datetime.now(tz).date()
-    query = (args.query or "").strip() or None
-    # Searching looks well ahead; a full listing is kept to a month.
-    days = (args.days or DEFAULT_SEARCH_DAYS) if query else min(args.days or 1, MAX_LIST_DAYS)
-    window_start, window_end = ical.day_window(first, days, tz)
+        return Gathered([], [], connected=False)
     events: list[ical.CalendarEvent] = []
     problems: list[str] = []
     if outlook:
@@ -312,6 +324,7 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
                 feed.connection.display_name,
                 tz,
                 query=query,
+                limit=limit,
             )
             status, error = "active", None
         except ical.FeedError as exc:
@@ -324,6 +337,24 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
                 .values(status=status, last_error=error, last_synced_at=datetime.now(tz))
             )
     events.sort(key=lambda e: e.start)
+    return Gathered(events, problems, connected=True)
+
+
+async def calendar_zone(tool_ctx: ToolContext) -> tzinfo:
+    return (await _tenant_zone(tool_ctx))[0]
+
+
+async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult:
+    tz = await calendar_zone(tool_ctx)
+    first = args.start_date or datetime.now(tz).date()
+    query = (args.query or "").strip() or None
+    # Searching looks well ahead; a full listing is kept to a month.
+    days = (args.days or DEFAULT_SEARCH_DAYS) if query else min(args.days or 1, MAX_LIST_DAYS)
+    window_start, window_end = ical.day_window(first, days, tz)
+    gathered = await gather_events(tool_ctx, window_start, window_end, tz, query=query)
+    if not gathered.connected:
+        return ToolResult(True, "No calendars are connected yet.")
+    events, problems = gathered.events, gathered.problems
     last_day = window_end.date() - timedelta(days=1)
     span = f"{window_start:%a %d %b %Y}" + (f" to {last_day:%a %d %b %Y}" if days > 1 else "")
     if query:

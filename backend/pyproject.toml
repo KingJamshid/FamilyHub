@@ -87,4 +87,5 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 markers = [
     "db: requires a running PostgreSQL test database",
+    "real_downloads: use the real calendar feed downloader (not the empty stand-in)",
 ]

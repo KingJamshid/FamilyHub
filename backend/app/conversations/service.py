@@ -24,6 +24,7 @@ import structlog
 from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.agent.calendar_context import calendar_context, earlier_questions
 from app.agent.prompts import Persona, build_messages, wrap_tool_result
 from app.api.errors import AppError, NotFoundError
 from app.config.settings import Settings
@@ -31,6 +32,7 @@ from app.database.entities import (
     Conversation,
     ConversationMessage,
     Tenant,
+    TenantMembership,
     ToolConfirmation,
     UsageRecord,
     User,
@@ -204,6 +206,21 @@ async def _persona(session: AsyncSession, ctx: TenantContext) -> Persona:
     )
 
 
+async def _member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
+    """First names of the family's members (to recognise them in calendar questions)."""
+    names = (
+        await session.execute(
+            select(User.display_name)
+            .join(TenantMembership, TenantMembership.user_id == User.id)
+            .where(
+                TenantMembership.tenant_id == ctx.tenant_id,
+                TenantMembership.status == "active",
+            )
+        )
+    ).scalars()
+    return sorted({n.split(" ")[0] for n in names if n})
+
+
 async def _history(
     session: AsyncSession, conversation_id: uuid.UUID, exclude: uuid.UUID
 ) -> list[ChatMessage]:
@@ -346,6 +363,15 @@ async def chat_turn(
         retrieved = await retrieve(session, ctx, router, content)
         persona = await _persona(session, ctx)
         history = await _history(session, conversation.id, user_message.id)
+        # Jarvis looks in the calendars itself, so the model needn't decide to.
+        found = await calendar_context(
+            ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation.id),
+            content,
+            earlier_questions(history),
+            await _member_names(session, ctx),
+        )
+        if found is not None:
+            retrieved.calendar, retrieved.calendars = found.text, found.sources
         policy = await cloud_policy(session, ctx)
         cloud = await tenant_cloud(session, ctx, settings, ai.secrets, ai.cloud)
         cloud_reason, local_note = await _cloud_decision(

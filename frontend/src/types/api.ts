@@ -227,7 +227,7 @@ export interface Conversation {
 }
 
 export interface ChatSource {
-  kind: "memory" | "fact" | "document" | "tool";
+  kind: "memory" | "fact" | "document" | "tool" | "calendar";
   id: string;
   label: string;
   scope: string;
