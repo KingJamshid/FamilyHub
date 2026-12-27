@@ -61,7 +61,8 @@ class Conversation(Base):
         UniqueConstraint("tenant_id", "id"),
         _membership_fk("owner_membership_id"),
         CheckConstraint(
-            "channel IN ('web', 'whatsapp', 'voice', 'telegram')", name="channel_valid"
+            "channel IN ('web', 'whatsapp', 'whatsapp_group', 'voice', 'telegram')",
+            name="channel_valid",
         ),
         Index("ix_conversations_owner", "tenant_id", "owner_membership_id", "updated_at"),
     )

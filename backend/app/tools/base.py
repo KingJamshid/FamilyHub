@@ -37,6 +37,9 @@ class ToolContext:
     settings: Settings
     secrets: SecretBox
     conversation_id: Any = None
+    # True when the answer is seen by the whole family (the family WhatsApp group): only
+    # family-shared data may be used, never anyone's personal accounts.
+    family_only: bool = False
 
 
 @dataclass(frozen=True, slots=True)

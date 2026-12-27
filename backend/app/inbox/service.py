@@ -695,3 +695,51 @@ async def view_email(
         "That email couldn't be read from the family mailbox. It may have been deleted, or"
         " the mailbox has been disconnected."
     )
+
+
+# --- WhatsApp: forwards to Jarvis, and the family group ----------------------------------
+
+
+async def suggest_from_message(
+    engine: AsyncEngine, settings: Settings, ai: AIServices, ctx: TenantContext, message: Message
+) -> list[str]:
+    """What needs doing in one WhatsApp message, added as suggestions for the parents to
+    review. Returns the new suggestions' titles (repeats of existing ones are merged).
+    Read as `ctx` (the member who forwarded or wrote it); the text isn't stored."""
+    async with tenant_transaction(engine, ctx) as session:
+        seen = (
+            await session.execute(
+                select(InboxMessage.id).where(
+                    InboxMessage.source == message.source, InboxMessage.message_ref == message.ref
+                )
+            )
+        ).first()
+        if seen is not None:
+            return []
+        choice = await _model(session, ctx, settings, ai)
+        members = await member_names(session, ctx)
+        tz = zone(
+            (
+                await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
+            ).scalar_one()
+        )
+    items = await extract(choice, message, datetime.now(tz).date(), members)
+    async with tenant_transaction(engine, ctx) as session:
+        added = await _store(session, ctx, message, items, tz)
+        session.add(
+            InboxMessage(
+                tenant_id=ctx.tenant_id,
+                source=message.source,
+                message_ref=message.ref,
+                received_at=message.received_at,
+                items_found=added,
+            )
+        )
+        await session.flush()
+        titles = [
+            row.title
+            for row in (
+                await session.execute(select(InboxItem).where(InboxItem.message_ref == message.ref))
+            ).scalars()
+        ]  # all new: this message hadn't been read before
+    return titles

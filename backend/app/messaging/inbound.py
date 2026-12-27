@@ -16,6 +16,7 @@ The message text is untrusted: it only ever becomes the user's turn in the
 conversation. The tenant comes from the number it was sent to, never from the content.
 """
 
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -33,6 +34,7 @@ from app.database.entities import (
     ConversationMessage,
     InboundReceipt,
     ToolConfirmation,
+    User,
 )
 from app.database.session import transaction
 from app.messaging import identities
@@ -136,6 +138,8 @@ async def _chat(
     ctx: TenantContext,
     channel: str,
     content: str,
+    *,
+    family_only: bool = False,
 ) -> tuple[str, list[str]]:
     conversation_id = await _current_conversation(engine, ctx, channel)
     message_id: str | None = None
@@ -149,6 +153,7 @@ async def _chat(
         content=content,
         conversation_id=conversation_id,
         channel=channel,
+        family_only=family_only,
     ):
         events.append(str(event["type"]))
         if event["type"] == "done":
@@ -233,9 +238,11 @@ async def handle_inbound(
     text: str,
     provider_message_id: str,
     audio: Callable[[], Awaitable[bytes]] | None = None,
+    forwarded: bool = False,
 ) -> InboundResult:
     """`audio` fetches a voice note. It is only called once the sender is identified, so
-    a stranger's recording is never downloaded or transcribed."""
+    a stranger's recording is never downloaded or transcribed. A `forwarded` message from
+    a parent becomes Inbox suggestions (ADR 0010) rather than a question."""
     normalised = identities.normalise_address(channel.name, address)
     if normalised is None:
         return InboundResult(False)
@@ -276,7 +283,136 @@ async def handle_inbound(
         reply = "Messaging Jarvis isn't turned on for your account. Ask a parent or the owner."
     elif word in YES or word in NO:
         reply = await _decide(engine, ai, settings, sender.ctx, channel.name, word in YES)
+    elif forwarded and _is_parent(sender.ctx):
+        reply = await _forwarded(engine, ai, settings, sender.ctx, provider_message_id, content)
+        events = ["forwarded"]
     else:
         reply, events = await _chat(engine, ai, settings, sender.ctx, channel.name, content)
     await _reply(channel, settings, normalised, reply)
     return InboundResult(True, reply, events)
+
+
+# --- Forwards to Jarvis, and the family group (ADR 0010) ---------------------------------
+
+# "Jarvis, ...", "Hey Jarvis ...", "@Jarvis ...": a message in the group meant for Jarvis.
+ADDRESSED = re.compile(r"^\s*(?:hey\s+|hi\s+|ok\s+)?@?jarvis\b[\s,:!.-]*", re.IGNORECASE)
+GROUP_CHANNEL = "whatsapp_group"
+# Too short to hold anything to do ("ok", "thanks!", an emoji).
+MIN_GROUP_WORDS = 4
+
+
+def _is_parent(ctx: TenantContext) -> bool:
+    return ctx.has(P.TASKS_ASSIGN) and not ctx.is_child
+
+
+async def _member_name(engine: AsyncEngine, ctx: TenantContext) -> str:
+    async with tenant_transaction(engine, ctx) as session:
+        name = (
+            await session.execute(select(User.display_name).where(User.id == ctx.user_id))
+        ).scalar_one_or_none()
+    return (name or "a family member").split(" ")[0]
+
+
+async def _suggest(
+    engine: AsyncEngine,
+    ai: AIServices,
+    settings: Settings,
+    ctx: TenantContext,
+    *,
+    ref: str,
+    sender: str,
+    subject: str,
+    text: str,
+) -> list[str]:
+    from app.inbox.extract import Message  # the inbox imports the conversation service
+    from app.inbox.service import suggest_from_message
+
+    message = Message("whatsapp", f"wa:{ref}", sender, subject, datetime.now(UTC), text)
+    return await suggest_from_message(engine, settings, ai, ctx, message)
+
+
+async def _forwarded(
+    engine: AsyncEngine,
+    ai: AIServices,
+    settings: Settings,
+    ctx: TenantContext,
+    ref: str,
+    text: str,
+) -> str:
+    name = await _member_name(engine, ctx)
+    titles = await _suggest(
+        engine,
+        ai,
+        settings,
+        ctx,
+        ref=ref,
+        sender=f"Forwarded by {name}",
+        subject="WhatsApp message",
+        text=text,
+    )
+    if not titles:
+        return "I didn't find anything to do in that. If something needs doing, just tell me."
+    listed = "\n".join(f"• {t}" for t in titles)
+    return f"Added to the Inbox for the parents to review:\n{listed}"
+
+
+async def handle_group(
+    engine: AsyncEngine,
+    ai: AIServices,
+    settings: Settings,
+    channel: MessagingChannel,
+    *,
+    group: str,
+    group_name: str,
+    address: str,
+    text: str,
+    provider_message_id: str,
+    mentioned: bool = False,
+    send_to_group: Callable[[str, str], Awaitable[object]] | None = None,
+) -> InboundResult:
+    """A message in a group Jarvis is in (the family group).
+
+    Only messages from people linked to *this* family are read at all; others in the
+    group are ignored, so their messages never reach a model. Jarvis stays quiet, reading
+    messages for things to do (Inbox suggestions), and replies in the group only when
+    addressed ("Jarvis, ..." or an @mention), using only what the whole family may see."""
+    normalised = identities.normalise_address(channel.name, address)
+    if normalised is None or not group:
+        return InboundResult(False)
+    if not await first_time(engine, channel.name, provider_message_id):
+        return InboundResult(False)
+    sender = await identities.resolve_sender(
+        engine, channel.name, normalised, tenant_id=channel.tenant_id
+    )
+    if sender is None or sender.ctx is None or not sender.ctx.has(P.MESSAGING_READ):
+        return InboundResult(True, None, ["group_ignored"])
+    content = text.strip()[:MAX_INBOUND_CHARS]
+    addressed = ADDRESSED.match(content)
+    if mentioned or addressed:
+        question = content[addressed.end() :] if addressed else content
+        reply, events = await _chat(
+            engine,
+            ai,
+            settings,
+            sender.ctx,
+            GROUP_CHANNEL,
+            question.strip() or "Hello",
+            family_only=True,
+        )
+        if send_to_group is not None:
+            await send_to_group(group, reply)
+        return InboundResult(True, reply, ["group_answered", *events])
+    if len(content.split()) < MIN_GROUP_WORDS:
+        return InboundResult(True, None, ["group_skipped"])
+    name = await _member_name(engine, sender.ctx)
+    titles = await _suggest(
+        engine,
+        ai,
+        settings,
+        sender.ctx,
+        ref=provider_message_id,
+        sender=f"{name} in {group_name or 'the family group'}",
+        subject=group_name or "Family group",
+        text=content,
+    )
+    return InboundResult(True, None, ["group_read", *(f"suggested:{t}" for t in titles)])

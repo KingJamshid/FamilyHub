@@ -78,6 +78,8 @@ async def _feeds(tool_ctx: ToolContext) -> tuple[list[Feed], tzinfo]:
                 select(Tenant.timezone).where(Tenant.id == tool_ctx.ctx.tenant_id)
             )
         ).scalar_one()
+    if tool_ctx.family_only:
+        connections = [c for c in connections if c.visibility == "family_shared"]
     feeds: list[Feed] = []
     for c in connections:
         secret = open_secret(tool_ctx.secrets, c)
@@ -296,9 +298,11 @@ async def gather_events(
     """Events from every calendar this member may see (their own accounts and feeds plus
     family-wide feeds), soonest first. Shared by the tool and the calendar pre-search."""
     feeds, _ = await _feeds(tool_ctx)
-    outlook = await has_microsoft(tool_ctx)
-    dav_accounts = await _dav_accounts(tool_ctx)
-    google_account = await _google_account(tool_ctx)
+    # Seen by the whole family: family-shared feeds only, none of the person's accounts.
+    personal = not tool_ctx.family_only
+    outlook = personal and await has_microsoft(tool_ctx)
+    dav_accounts = await _dav_accounts(tool_ctx) if personal else []
+    google_account = await _google_account(tool_ctx) if personal else None
     if not feeds and not outlook and not dav_accounts and google_account is None:
         return Gathered([], [], connected=False)
     events: list[ical.CalendarEvent] = []
@@ -380,7 +384,11 @@ async def upcoming_events(
             time.monotonic(), today, gathered.events, gathered.problems, gathered.connected
         )
 
-    key = (tool_ctx.ctx.tenant_id, tool_ctx.ctx.membership_id)
+    # Family-only results are the same for every member, and kept apart from personal ones.
+    key = (
+        tool_ctx.ctx.tenant_id,
+        tool_ctx.ctx.tenant_id if tool_ctx.family_only else tool_ctx.ctx.membership_id,
+    )
     return await event_cache.get(key, today, load, budget=budget)
 
 

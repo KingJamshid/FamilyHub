@@ -36,6 +36,8 @@ class Persona:
     is_child: bool
     # e.g. "Thursday 24 December 2026, 21:05 (Europe/London)"; needed for dates.
     now_local: str = ""
+    # "family": the reply is posted where the whole family reads it (the WhatsApp group).
+    audience: str = "member"
 
 
 def system_policy(p: Persona) -> str:
@@ -63,6 +65,13 @@ def system_policy(p: Persona) -> str:
         "- To save something to memory, the person can start a message with"
         ' "Remember that…" (or "Remember for the family that…").',
     ]
+    if p.audience == "family":
+        rules += [
+            "- You are answering in the family's WhatsApp group: everyone in it reads your"
+            " reply. Use only what the whole family may see (the context here is limited to"
+            " that). Never mention anyone's private matters. Keep it short. For anything"
+            " personal or any action, suggest messaging Jarvis directly.",
+        ]
     if p.is_child:
         rules += [
             "- You are talking with a child. Use simple, friendly, age-appropriate language."

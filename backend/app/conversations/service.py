@@ -16,7 +16,7 @@ import asyncio
 import re
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
@@ -297,6 +297,7 @@ async def chat_turn(
     conversation_id: uuid.UUID | None = None,
     cancel: asyncio.Event | None = None,
     channel: str = "web",
+    family_only: bool = False,
 ) -> AsyncIterator[Event]:
     router = ai.router
     content = content.strip()
@@ -365,13 +366,23 @@ async def chat_turn(
             return
 
         yield {"type": "status", "status": "retrieving"}
-        retrieved = await retrieve(session, ctx, router, content)
+        # family_only: the answer is seen by the whole family (the family WhatsApp group).
+        retrieved = await retrieve(session, ctx, router, content, family_only=family_only)
         persona = await _persona(session, ctx)
+        if family_only:
+            persona = replace(persona, audience="family")
         history = await _history(session, conversation.id, user_message.id)
         # Jarvis looks in the calendars itself, so the model needn't decide to.
         names = await _member_names(session, ctx)
         found = await calendar_context(
-            ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation.id),
+            ToolContext(
+                engine,
+                ctx,
+                settings,
+                ai.secrets,
+                conversation_id=conversation.id,
+                family_only=family_only,
+            ),
             content,
             earlier_questions(history),
             names,
@@ -396,7 +407,14 @@ async def chat_turn(
             and wants_agenda(content, earlier_questions(history), names)
         ):
             agenda = await full_agenda(
-                ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation.id)
+                ToolContext(
+                    engine,
+                    ctx,
+                    settings,
+                    ai.secrets,
+                    conversation_id=conversation.id,
+                    family_only=family_only,
+                )
             )
             if agenda is not None:
                 searched = [f"Search results for this question:\n{found.text}"] if found else []
@@ -429,8 +447,23 @@ async def chat_turn(
         return
 
     # 2. The agent loop. No database transaction is open while the model runs.
-    tool_ctx = ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation_id_value)
+    tool_ctx = ToolContext(
+        engine,
+        ctx,
+        settings,
+        ai.secrets,
+        conversation_id=conversation_id_value,
+        family_only=family_only,
+    )
     offered = await ai.tools.available_for(tool_ctx)
+    if family_only:
+        # In the family group: look things up only (the internet, the family calendars);
+        # nothing personal (email, reminders, MCP) and nothing that needs a confirmation.
+        offered = [
+            t
+            for t in offered
+            if set(t.data_scopes) <= {"internet", "calendar"} and not t.requires_confirmation
+        ]
     if not choice.provider.is_local and policy == "general":
         # A general question sent to the cloud gets only internet tools, never ones that
         # read the family's calendars, email, reminders or MCP servers.

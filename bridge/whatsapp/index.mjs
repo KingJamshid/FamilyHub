@@ -29,7 +29,7 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 
-import { messageText, senderPhone } from "./messages.mjs";
+import { isGroup, messageInfo, messageText, senderPhone } from "./messages.mjs";
 import { signedHeaders, verify } from "./signing.mjs";
 
 const SECRET = process.env.WHATSAPP_BRIDGE_SECRET ?? "";
@@ -62,10 +62,32 @@ const quiet = {
 let sock = null;
 let connected = false;
 
+const groupNames = new Map(); // group id -> name, looked up once
+
+async function groupName(jid) {
+  if (!groupNames.has(jid)) {
+    try {
+      groupNames.set(jid, (await sock.groupMetadata(jid)).subject ?? "");
+    } catch {
+      groupNames.set(jid, "");
+    }
+  }
+  return groupNames.get(jid);
+}
+
+function mentionsMe(mentions) {
+  const mine = [sock?.user?.id, sock?.user?.lid]
+    .filter(Boolean)
+    .map((jid) => jid.split("@")[0].split(":")[0]);
+  return mentions.some((jid) => mine.includes(String(jid).split("@")[0].split(":")[0]));
+}
+
 async function forward(msg) {
   const { remoteJid } = msg.key;
-  // Private chats only: no groups, broadcasts, status updates or our own messages.
-  if (msg.key.fromMe || !remoteJid || /@(g\.us|broadcast|newsletter)$/.test(remoteJid)) return;
+  // Private chats and groups Jarvis is in; never broadcasts, status updates, channels or
+  // our own messages.
+  if (msg.key.fromMe || !remoteJid || /@(broadcast|newsletter)$/.test(remoteJid)) return;
+  const group = isGroup(remoteJid) ? remoteJid : "";
   const from = senderPhone(msg.key);
   if (!from) {
     console.warn("Skipped a message whose sender's phone number WhatsApp didn't share.");
@@ -82,7 +104,18 @@ async function forward(msg) {
       console.warn("Couldn't download a voice note.");
     }
   }
-  const body = JSON.stringify({ id: msg.key.id, from, type, text, audio });
+  const { forwarded, mentions } = messageInfo(msg.message);
+  const body = JSON.stringify({
+    id: msg.key.id,
+    from,
+    type,
+    text,
+    audio,
+    forwarded,
+    group,
+    group_name: group ? await groupName(group) : "",
+    mentioned: group ? mentionsMe(mentions) : false,
+  });
   try {
     const response = await fetch(WEBHOOK, {
       method: "POST",
@@ -164,18 +197,21 @@ const server = createServer(async (req, res) => {
     return reply(401, { error: "bad signature" });
   }
   let to;
+  let group;
   let text;
   try {
-    ({ to, text } = JSON.parse(body.toString("utf8")));
+    ({ to, group, text } = JSON.parse(body.toString("utf8")));
   } catch {
     return reply(400, { error: "bad json" });
   }
-  if (!/^\d{8,15}$/.test(String(to)) || typeof text !== "string" || !text) {
-    return reply(400, { error: "need to (digits) and text" });
+  // To a person (digits) or to a group Jarvis is in (its id).
+  const target = group ? (isGroup(group) ? group : null) : /^\d{8,15}$/.test(String(to)) ? `${to}@s.whatsapp.net` : null;
+  if (!target || typeof text !== "string" || !text) {
+    return reply(400, { error: "need to (digits) or group, and text" });
   }
   if (!connected || !sock) return reply(503, { error: "WhatsApp isn't connected" });
   try {
-    const sent = await sock.sendMessage(`${to}@s.whatsapp.net`, { text: text.slice(0, 4096) });
+    const sent = await sock.sendMessage(target, { text: text.slice(0, 4096) });
     return reply(200, { id: sent?.key?.id ?? null });
   } catch {
     return reply(502, { error: "WhatsApp didn't accept the message" });

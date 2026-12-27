@@ -20,9 +20,9 @@ from fastapi import APIRouter, Request, Response, status
 
 from app.messaging import whatsapp
 from app.messaging.base import MessagingChannel, send
-from app.messaging.bridges import Channels
+from app.messaging.bridges import BridgeChannel, Channels
 from app.messaging.identities import normalise_address
-from app.messaging.inbound import first_time, handle_inbound
+from app.messaging.inbound import first_time, handle_group, handle_inbound
 
 logger = structlog.get_logger(__name__)
 router = APIRouter(tags=["webhooks"], include_in_schema=False)
@@ -38,12 +38,29 @@ async def drain() -> None:
         await asyncio.gather(*list(_running), return_exceptions=True)
 
 
-def _handle_later(request: Request, channel: MessagingChannel, message: dict[str, str]) -> None:
+def _handle_later(request: Request, channel: BridgeChannel, message: dict[str, str]) -> None:
     app = request.app
     text = message["text"] if message.get("type", "text") in ("text", "button") else ""
 
     async def run() -> None:
         try:
+            if message.get("group"):
+                # The family group: read quietly, answer only when addressed.
+                if text:
+                    await handle_group(
+                        app.state.engine,
+                        app.state.ai,
+                        app.state.settings,
+                        channel,
+                        group=message["group"],
+                        group_name=message.get("group_name", ""),
+                        address=message["from"],
+                        text=text,
+                        provider_message_id=message["id"],
+                        mentioned=message.get("mentioned") == "true",
+                        send_to_group=channel.send_to_group,
+                    )
+                return
             is_voice = message.get("type") == "audio" and bool(message.get("audio"))
             if not text and not is_voice:
                 # Not text (an image or sticker): say so rather than stay silent.
@@ -58,6 +75,7 @@ def _handle_later(request: Request, channel: MessagingChannel, message: dict[str
                 text=text,
                 provider_message_id=message["id"],
                 audio=(lambda: _audio(message)) if is_voice else None,
+                forwarded=message.get("forwarded") == "true",
             )
         except Exception:
             logger.exception("inbound_message_failed", channel=channel.name)
@@ -106,6 +124,11 @@ async def bridge_webhook(bridge_id: uuid.UUID, request: Request) -> Response:
         "type": str(raw.get("type", "text")),
         "text": str(raw.get("text", "")),
         "audio": str(raw.get("audio", ""))[: 14 * 1024 * 1024],  # base64 voice note, if any
+        "forwarded": "true" if raw.get("forwarded") is True else "",
+        # A group Jarvis is in: its id and name, and whether Jarvis was @mentioned.
+        "group": str(raw.get("group") or "")[:100],
+        "group_name": str(raw.get("group_name") or "")[:100],
+        "mentioned": "true" if raw.get("mentioned") is True else "",
     }
     if message["id"] and message["from"]:
         _handle_later(request, channel, message)

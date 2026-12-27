@@ -56,7 +56,14 @@ class BridgeChannel:
         self.secret = secret
 
     async def send_text(self, address: str, text: str) -> SendResult:
-        body = json.dumps({"to": digits(address), "text": text[:MAX_TEXT]}).encode()
+        return await self._send({"to": digits(address), "text": text[:MAX_TEXT]})
+
+    async def send_to_group(self, group: str, text: str) -> SendResult:
+        """A reply in a group Jarvis is in (always free on a linked device)."""
+        return await self._send({"group": group, "text": text[:MAX_TEXT]})
+
+    async def _send(self, message: dict[str, str]) -> SendResult:
+        body = json.dumps(message).encode()
         try:
             async with httpx.AsyncClient(timeout=15.0, transport=transport_override) as client:
                 response = await client.post(

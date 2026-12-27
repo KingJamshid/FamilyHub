@@ -424,6 +424,20 @@ How it behaves:
   phone again**.
 - One number can belong to only one family on a Jarvis server.
 
+Using it:
+
+- **Chat:** message Jarvis's number like any chat; it answers in real time. Reply YES or NO
+  when it asks before doing something.
+- **Forward a message to Jarvis** (a school or club message, say). A parent's forward
+  becomes suggestions on the **Inbox** page, and Jarvis replies with what it found. The
+  message text isn't kept.
+- **The family group:** add Jarvis's number to your family WhatsApp group. Jarvis reads it
+  quietly and adds anything to do as Inbox suggestions. It only replies when someone
+  writes "Jarvis, ..." (or @mentions it), and then only with what the whole family may see:
+  family memories, the family vault and family calendars, never anyone's private ones.
+  Messages from people in the group who haven't linked their number to the family are
+  ignored, so they're never sent to a model.
+
 ### Web push notifications (free reminder delivery)
 
 Reminders that can't go out free on WhatsApp appear as notifications from the Jarvis web

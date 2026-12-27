@@ -46,12 +46,18 @@ pulling out the actions, and a review step.
 
 ## Phases
 
-1. Email: scanning the mailbox, suggestions, review and accept/dismiss.
+1. Email: scanning the mailbox, suggestions, review and accept/dismiss. **Done.**
 2. Assignment polish and a WhatsApp digest to both parents ("3 new things from school"),
    with replies to accept.
 3. WhatsApp: forwards to Jarvis become suggestions; then the family group (bridge mode,
    Jarvis's own number). In the group Jarvis stays quiet unless addressed, and only uses
-   family-visible information there.
+   family-visible information there. **Done:** a parent's forward becomes suggestions and
+   Jarvis replies with what it found. In a group, only messages from people linked to the
+   family are read at all (others never reach a model), short small talk is skipped, and
+   nothing is said until someone writes "Jarvis, ..." or @mentions it. Group answers run
+   in a family-only mode: family-shared memories and facts, the family vault, family
+   calendars only, look-up tools only (no email, reminders or anything needing a
+   confirmation), and a separate group conversation so private history never appears.
 4. Rules ("SWPS emails go to James"), auto-accept for trusted sources.
 
 ## Consequences

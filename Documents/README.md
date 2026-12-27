@@ -66,9 +66,9 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   Jarvis asks before doing something.
 - **Extra tools through MCP servers:** owners switch individual tools on in **Connections**.
   Jarvis asks before using any tool that isn't marked read-only.
-- **Family inbox:** Jarvis reads the family mailbox and suggests what needs doing (forms,
-  payments, dates). Either parent accepts each one as a task or a calendar entry, or
-  dismisses it ([setup](PREREQUISITES.md#family-inbox-emails-become-a-checklist)).
+- **Family inbox:** Jarvis reads the family mailbox, messages forwarded to it on WhatsApp
+  and the family WhatsApp group, and suggests what needs doing (forms, payments, dates).
+  Either parent accepts each one as a task or a calendar entry, or dismisses it ([setup](PREREQUISITES.md#family-inbox-emails-become-a-checklist)).
 - **Use Jarvis from other AI apps:** create a personal access token in Settings, and apps
   like Claude Desktop can use Jarvis's tools as you over MCP
   ([setup](PREREQUISITES.md#use-jarvis-from-other-ai-apps-mcp)).

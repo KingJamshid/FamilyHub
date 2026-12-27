@@ -10,7 +10,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.entities import DocumentChunk, Fact, Memory, StoredObject, Vault
@@ -102,9 +102,21 @@ def _scope(visibility: str) -> str:
 
 
 async def retrieve(
-    session: AsyncSession, ctx: TenantContext, router: ModelRouter, query: str
+    session: AsyncSession,
+    ctx: TenantContext,
+    router: ModelRouter,
+    query: str,
+    *,
+    family_only: bool = False,
 ) -> RetrievedContext:
+    """`family_only`: for an answer the whole family sees (the family WhatsApp group):
+    only family-shared memories and facts, and the family vault's documents."""
     result = RetrievedContext()
+    memory_scope = memory_read_clause(ctx)
+    fact_scope = fact_read_clause(ctx)
+    if family_only:
+        memory_scope = and_(memory_scope, Memory.visibility == "family_shared")
+        fact_scope = and_(fact_scope, Fact.visibility == "family_shared")
     terms = keywords(query)
     vector, _model = await embed_text(router, query)
 
@@ -115,7 +127,7 @@ async def retrieve(
         rows = (
             await session.execute(
                 select(Memory)
-                .where(memory_read_clause(ctx), Memory.embedding.is_not(None))
+                .where(memory_scope, Memory.embedding.is_not(None))
                 .where(distance < MEMORY_MAX_DISTANCE)
                 .order_by(distance)
                 .limit(MAX_MEMORIES)
@@ -130,7 +142,7 @@ async def retrieve(
         rows = (
             await session.execute(
                 select(Memory)
-                .where(memory_read_clause(ctx))
+                .where(memory_scope)
                 .where(or_(*(Memory.content.ilike(f"%{t}%") for t in terms)))
                 .order_by(Memory.importance.desc(), Memory.updated_at.desc())
                 .limit(MAX_MEMORIES)
@@ -148,7 +160,7 @@ async def retrieve(
         facts = (
             await session.execute(
                 select(Fact)
-                .where(fact_read_clause(ctx))
+                .where(fact_scope)
                 .where(
                     or_(
                         *(Fact.subject.ilike(f"%{t}%") for t in terms),
@@ -172,6 +184,7 @@ async def retrieve(
             .join(StoredObject, StoredObject.id == DocumentChunk.stored_object_id)
             .join(Vault, Vault.id == StoredObject.vault_id)
             .where(vault_read_clause(ctx), StoredObject.deleted_at.is_(None))
+            .where(Vault.vault_type == "tenant" if family_only else true())
         )
 
     ranked: list[list[tuple[DocumentChunk, str]]] = []

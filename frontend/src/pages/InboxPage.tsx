@@ -151,6 +151,35 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
   );
 }
 
+/** The family's Jarvis WhatsApp number, as an Inbox source (set up in Connections). */
+function WhatsAppSource() {
+  const setup = useQuery({ queryKey: ["whatsapp", "setup"], queryFn: jarvis.whatsappSetup });
+  const data = setup.data;
+  return (
+    <Card title="WhatsApp">
+      {!data?.number ? (
+        <p className="text-sm text-slate-600">
+          Set up Jarvis's WhatsApp number in Connections. Then messages you forward to Jarvis, and
+          anything to do in the family group (once Jarvis is added to it), appear here as
+          suggestions.
+        </p>
+      ) : (
+        <div className="space-y-1 text-sm" data-testid="whatsapp-source">
+          <p>
+            <span className="font-medium">{data.number}</span> ·{" "}
+            {data.state === "connected" ? "connected" : "not connected right now"}
+          </p>
+          <p className="text-xs text-slate-500">
+            Forward a message to Jarvis and it suggests what needs doing. In the family group,
+            Jarvis reads quietly and only answers when someone writes "Jarvis, ...". Messages from
+            people who haven't linked their number to the family are ignored.
+          </p>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Sources() {
   const queryClient = useQueryClient();
   const sources = useQuery({ queryKey: ["inbox", "sources"], queryFn: jarvis.inboxSources });
@@ -242,6 +271,7 @@ export default function InboxPage() {
     <div className="space-y-6">
       <h1 className="text-2xl font-semibold text-slate-900">Inbox</h1>
       <Sources />
+      <WhatsAppSource />
       <Card title="Suggested">
         {items.isPending ? (
           <Spinner />

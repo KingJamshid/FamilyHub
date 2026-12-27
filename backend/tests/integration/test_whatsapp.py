@@ -10,7 +10,7 @@ import json
 import sys
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,8 @@ from app.config.settings import Settings
 from app.messaging import bridges, whatsapp
 from app.messaging.bridges import BridgeChannel, BridgeProcess, Bridges, Channels, Launch
 from app.messaging.inbound import NOT_THIS_FAMILY, UNLINKED
+from app.models.base import ChatMessage
+from app.models.fake import FakeLLM
 from tests.integration.world import ALICE_WHATSAPP, Actor, World
 
 FAMILY_NUMBER = "+447700900100"
@@ -298,3 +300,118 @@ def test_a_bridge_that_stops_is_restarted(
     _wait_for(lambda: len(starts) >= 2)
     process.stop()
     assert process.state == "stopped"
+
+
+# --- Forwards to Jarvis, and the family group (ADR 0010) --------------------------------
+
+TRIP_FORM = {
+    "kind": "form",
+    "title": "Sign the swimming gala consent form",
+    "due_date": "2027-01-08",
+    "concerns": "Ayda",
+    "confidence": 0.9,
+}
+
+
+@pytest.fixture
+def extracting(fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch) -> FakeLLM:
+    """The model finds a form in any message that mentions a gala; chat as usual."""
+    chat = fake_llm.reply
+
+    def reply(messages: Sequence[ChatMessage]) -> str:
+        last = messages[-1].content
+        if last.startswith("<message>"):
+            return json.dumps({"items": [TRIP_FORM] if "gala" in last.lower() else []})
+        return chat(messages)
+
+    monkeypatch.setattr(fake_llm, "reply", reply)
+    return fake_llm
+
+
+async def _bridge_post(
+    client: httpx.AsyncClient, channel: BridgeChannel, payload: dict[str, Any]
+) -> int:
+    body = json.dumps({"id": uuid.uuid4().hex, "type": "text", **payload}).encode()
+    response = await client.post(
+        f"/api/v1/webhooks/whatsapp-bridge/{channel.bridge_id}",
+        content=body,
+        headers=whatsapp.bridge_headers(channel.secret, body),
+    )
+    await webhooks.drain()
+    return response.status_code
+
+
+async def _suggestions(client: httpx.AsyncClient, actor: Actor) -> list[dict[str, Any]]:
+    return (await client.get("/api/v1/inbox/items", headers=actor.headers)).json()
+
+
+async def test_forwarding_a_message_to_jarvis_adds_suggestions(
+    world: World, phones: Phones, extracting: FakeLLM
+) -> None:
+    alice = ALICE_WHATSAPP.lstrip("+")
+    async with world.client() as client:
+        await _set_up(client, world.alice, FAMILY_NUMBER)
+        smiths = _channel(world, world.a.tenant_id)
+        await _bridge_post(
+            client,
+            smiths,
+            {
+                "from": alice,
+                "text": "Swimming gala on Friday, consent forms back by the 8th",
+                "forwarded": True,
+            },
+        )
+        await _bridge_post(
+            client, smiths, {"from": alice, "text": "Lovely weather today", "forwarded": True}
+        )
+        found = await _suggestions(client, world.bob)  # the other parent sees it too
+    replies = phones.texts_to(alice, smiths)
+    assert replies[0] == (
+        "Added to the Inbox for the parents to review:\n• Sign the swimming gala consent form"
+    )
+    assert replies[1].startswith("I didn't find anything to do")
+    form = next(i for i in found if i["title"] == TRIP_FORM["title"])
+    assert form["source"] == "whatsapp" and form["sender"] == "Forwarded by Alice"
+    assert form["link"] is None and "gala on Friday" not in json.dumps(found)  # text not kept
+
+
+async def test_jarvis_reads_the_family_group_quietly(
+    world: World, phones: Phones, extracting: FakeLLM
+) -> None:
+    alice = ALICE_WHATSAPP.lstrip("+")
+    group = "120363000000000001@g.us"
+    in_group = {"group": group, "group_name": "Smith family"}
+    async with world.client() as client:
+        await _set_up(client, world.alice, FAMILY_NUMBER)
+        smiths = _channel(world, world.a.tenant_id)
+        calls_before = len(extracting.prompts)
+        # Someone in the group who isn't linked to the family: never read at all.
+        await _bridge_post(
+            client,
+            smiths,
+            {"from": STRANGER, "text": "The gala is on Friday, sign the form", **in_group},
+        )
+        not_read = len(extracting.prompts) == calls_before
+        # Small talk is skipped; something to do becomes a suggestion; no replies.
+        await _bridge_post(client, smiths, {"from": alice, "text": "ok thanks!", **in_group})
+        await _bridge_post(
+            client,
+            smiths,
+            {"from": alice, "text": "Reminder the swimming gala form is due Friday", **in_group},
+        )
+        found = await _suggestions(client, world.alice)
+        quiet = list(phones.sent)
+        # Addressed: Jarvis answers in the group, with only what the whole family may see.
+        await _bridge_post(
+            client,
+            smiths,
+            {"from": alice, "text": "Jarvis, what about our holiday and Project X?", **in_group},
+        )
+    assert not_read
+    assert quiet == []  # nothing said in the group until Jarvis was addressed
+    form = next(i for i in found if i["title"] == TRIP_FORM["title"])
+    assert form["sender"] == "Alice in Smith family"
+    [(_, answer)] = phones.sent
+    assert answer["group"] == group and "to" not in answer
+    assert "18-25 July" in answer["text"]  # a family memory
+    assert "Project X" not in answer["text"]  # Alice's private memory stays out of the group
