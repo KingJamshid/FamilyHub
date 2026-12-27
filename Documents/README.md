@@ -37,7 +37,8 @@ calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is 
   and requests needing approval.
 - **Child-friendly home screen:** big "Done" buttons and nothing that isn't theirs.
 - **Vaults:** upload, download and delete files in your own vault and the shared one.
-  Text and PDF files become searchable by Jarvis.
+  Text, Markdown, CSV, PDF, Word, Excel and web pages (HTML) become searchable by Jarvis,
+  by meaning and by keyword (keyword search works even without an embedding model).
 - **Chat with Jarvis** using a local AI model (Ollama). Replies stream in, can be stopped,
   and show which memories or documents were used.
 - **Memory:** say "Remember that..." (or "Remember for the family that...") in chat, or use

@@ -10,7 +10,7 @@ import re
 import uuid
 from dataclasses import dataclass, field
 
-from sqlalchemy import or_, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database.entities import DocumentChunk, Fact, Memory, StoredObject, Vault
@@ -25,6 +25,9 @@ MAX_CHUNKS = 4
 # Cosine distance cut-offs (0 = identical). Loose enough for paraphrases.
 MEMORY_MAX_DISTANCE = 0.75
 CHUNK_MAX_DISTANCE = 0.75
+# Each search contributes this many candidates before fusion; RRF_K is the usual constant.
+CANDIDATES = 12
+RRF_K = 60
 
 _STOPWORDS = {
     "what",
@@ -157,25 +160,50 @@ async def retrieve(
             result.facts.append(Source("fact", f.id, text[:60], text, _scope(f.visibility)))
 
     # Document passages from vaults the member can read (and only live documents).
+    # Hybrid search: by meaning (embeddings) and by words (full-text), merged with
+    # reciprocal-rank fusion so a passage either search ranks highly comes first.
+    # Keyword search still works when no embedding model is configured.
+    def readable() -> Select[DocumentChunk, str]:
+        return (
+            select(DocumentChunk, StoredObject.filename)
+            .join(StoredObject, StoredObject.id == DocumentChunk.stored_object_id)
+            .join(Vault, Vault.id == StoredObject.vault_id)
+            .where(vault_read_clause(ctx), StoredObject.deleted_at.is_(None))
+        )
+
+    ranked: list[list[tuple[DocumentChunk, str]]] = []
     if vector is not None:
         distance = DocumentChunk.embedding.cosine_distance(vector)
-        rows = (
-            await session.execute(
-                select(DocumentChunk, StoredObject.filename)
-                .join(StoredObject, StoredObject.id == DocumentChunk.stored_object_id)
-                .join(Vault, Vault.id == StoredObject.vault_id)
-                .where(
-                    vault_read_clause(ctx),
-                    StoredObject.deleted_at.is_(None),
-                    DocumentChunk.embedding.is_not(None),
-                    distance < CHUNK_MAX_DISTANCE,
-                )
-                .order_by(distance)
-                .limit(MAX_CHUNKS)
-            )
-        ).all()
-        for chunk, filename in rows:
-            result.documents.append(
-                Source("document", chunk.stored_object_id, filename, chunk.content, "document")
-            )
+        rows = await session.execute(
+            readable()
+            .where(DocumentChunk.embedding.is_not(None), distance < CHUNK_MAX_DISTANCE)
+            .order_by(distance)
+            .limit(CANDIDATES)
+        )
+        ranked.append([(c, f) for c, f in rows])
+    if terms:
+        tsquery = func.websearch_to_tsquery("english", " OR ".join(terms))
+        rank = func.ts_rank_cd(DocumentChunk.search, tsquery)
+        rows = await session.execute(
+            readable()
+            .where(DocumentChunk.search.op("@@")(tsquery))
+            .order_by(rank.desc())
+            .limit(CANDIDATES)
+        )
+        ranked.append([(c, f) for c, f in rows])
+    for chunk, filename in fuse(ranked)[:MAX_CHUNKS]:
+        result.documents.append(
+            Source("document", chunk.stored_object_id, filename, chunk.content, "document")
+        )
     return result
+
+
+def fuse(rankings: list[list[tuple[DocumentChunk, str]]]) -> list[tuple[DocumentChunk, str]]:
+    """Reciprocal-rank fusion: score = sum of 1 / (60 + rank) over the rankings."""
+    scores: dict[uuid.UUID, float] = {}
+    items: dict[uuid.UUID, tuple[DocumentChunk, str]] = {}
+    for ranking in rankings:
+        for position, (chunk, filename) in enumerate(ranking):
+            scores[chunk.id] = scores.get(chunk.id, 0.0) + 1.0 / (RRF_K + position + 1)
+            items[chunk.id] = (chunk, filename)
+    return [items[i] for i in sorted(scores, key=lambda i: scores[i], reverse=True)]

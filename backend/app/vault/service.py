@@ -121,7 +121,7 @@ async def upload_object(
     try:
         session.add(stored)
         await session.flush()
-        if is_ingestible(stored.content_type):
+        if is_ingestible(stored.content_type, stored.filename):
             # Indexed in the background, in the uploader's tenant context.
             await enqueue(session, ctx, INGEST_JOB, {"object_id": str(object_id)})
         await record(
