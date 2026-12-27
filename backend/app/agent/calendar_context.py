@@ -301,10 +301,21 @@ def _on_day(e: ical.CalendarEvent, start: datetime, end: datetime) -> bool:
     return e.start < end and (e.end > start or (e.end == e.start and e.start >= start))
 
 
+def _day(day: date) -> str:
+    return f"{day:%A} {day.day} {day:%B}"
+
+
 def _time(e: ical.CalendarEvent, tz: tzinfo) -> str:
+    """The time, and for entries over several days both ends and the length, so the model
+    never has to work out (or guess) when something finishes."""
+    first, last = ical.span_days(e, tz)
+    days = (last - first).days + 1
+    start, end = e.start.astimezone(tz), e.end.astimezone(tz)
     if e.all_day:
-        return "all day"
-    return f"{e.start.astimezone(tz):%H:%M}-{e.end.astimezone(tz):%H:%M}"
+        return f"all day, {_day(first)} to {_day(last)} ({days} days)" if days > 1 else "all day"
+    if days > 1:
+        return f"{_day(first)} {start:%H:%M} to {_day(last)} {end:%H:%M}"
+    return f"{start:%H:%M}-{end:%H:%M}"
 
 
 def _tidy(text: str) -> str:

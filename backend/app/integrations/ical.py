@@ -205,6 +205,19 @@ def events_between(
     return events if limit is None else events[:limit]
 
 
+def span_days(event: CalendarEvent, tz: tzinfo) -> tuple[date, date]:
+    """First and last day the event covers, locally. All-day ends are exclusive in
+    calendars (a 30 Dec-2 Jan trip ends at midnight on 3 Jan), so that day isn't counted."""
+    first = event.start.astimezone(tz).date()
+    end = event.end.astimezone(tz)
+    if event.end <= event.start:
+        return first, first
+    last = (end - timedelta(days=1)).date() if event.all_day else end.date()
+    if not event.all_day and end.time() == datetime.min.time():
+        last = (end - timedelta(days=1)).date()  # ends exactly at midnight
+    return first, max(first, last)
+
+
 def day_window(start_day: date, days: int, tz: tzinfo) -> tuple[datetime, datetime]:
     start = datetime(start_day.year, start_day.month, start_day.day, tzinfo=tz)
     return start, start + timedelta(days=days)

@@ -260,11 +260,17 @@ async def _outlook_events(
 
 
 def _format(event: ical.CalendarEvent, tz: tzinfo) -> str:
-    start = event.start.astimezone(tz)
-    if event.all_day:
+    start, end = event.start.astimezone(tz), event.end.astimezone(tz)
+    first, last = ical.span_days(event, tz)
+    days = (last - first).days + 1
+    if event.all_day and days > 1:
+        when = f"{first:%a %d %b} to {last:%a %d %b} (all day, {days} days)"
+    elif event.all_day:
         when = f"{start:%a %d %b} (all day)"
+    elif days > 1:
+        when = f"{start:%a %d %b %H:%M} to {end:%a %d %b %H:%M}"
     else:
-        when = f"{start:%a %d %b %H:%M}-{event.end.astimezone(tz):%H:%M}"
+        when = f"{start:%a %d %b %H:%M}-{end:%H:%M}"
     where = f" @ {event.location}" if event.location else ""
     ref = f" (id: {event.ref})" if event.ref else ""
     return f"- {when}: {event.title}{where} [{event.calendar}]{ref}"

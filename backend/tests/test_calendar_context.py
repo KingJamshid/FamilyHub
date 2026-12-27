@@ -184,9 +184,9 @@ def test_questions_need_a_date_word_or_name_to_search() -> None:
 
 HOLIDAY = [
     CalendarEvent(
-        "Isle of white",
+        "Isle of white ",  # as in the real feed, trailing space and all
         datetime(2026, 12, 30, tzinfo=TZ),
-        datetime(2026, 12, 31, tzinfo=TZ),
+        datetime(2027, 1, 3, tzinfo=TZ),  # all-day ends are exclusive: 30 Dec to 2 Jan
         True,
         "",
         "Family",
@@ -201,7 +201,10 @@ def test_a_misspelt_entry_is_still_found() -> None:
     question = analyse("When are we going to the Isle of Wight?", TODAY, PEOPLE)
     found = build(question, HOLIDAY, NOW, TZ, TENANT, people=PEOPLE)
     assert found is not None
-    assert "Wednesday 30 December (in 3 days), all day: Isle of white [Family]" in found.text
+    assert (
+        "Wednesday 30 December (in 3 days), all day, Wednesday 30 December to Saturday"
+        " 2 January (4 days): Isle of white [Family]"
+    ) in found.text
 
 
 def test_a_short_follow_up_to_a_calendar_question_searches_too() -> None:
@@ -230,3 +233,28 @@ async def test_names_in_the_calendar_help_speech_to_text() -> None:
     await event_cache.get((ctx.tenant_id, ctx.membership_id), TODAY, load, budget=5)
     assert calendar_names(ctx, ["James"]) == ["Ayda", "Lila"]
     event_cache.clear()
+
+
+def test_how_long_a_trip_lasts_is_written_out() -> None:
+    # "How long are we there for?" on the trip's second day still shows both ends.
+    found = build(
+        analyse("what's on on Thursday", TODAY, PEOPLE), HOLIDAY, NOW, TZ, TENANT, people=PEOPLE
+    )
+    assert found is not None
+    assert "Thursday 31 December (in 4 days):" in found.text
+    assert "all day, Wednesday 30 December to Saturday 2 January (4 days)" in found.text
+
+
+def test_span_of_timed_and_all_day_entries() -> None:
+    from app.integrations.ical import span_days
+
+    one_day = HOLIDAY[0].__class__(
+        "Inset day", datetime(2027, 1, 4, tzinfo=TZ), datetime(2027, 1, 5, tzinfo=TZ), True, "", "x"
+    )
+    overnight = _event(date(2027, 1, 8), "20:00", "21:00", "Sleepover")
+    overnight = overnight.__class__(
+        overnight.title, overnight.start, overnight.start + timedelta(hours=14), False, "", "x"
+    )
+    assert span_days(HOLIDAY[0], TZ) == (date(2026, 12, 30), date(2027, 1, 2))
+    assert span_days(one_day, TZ) == (date(2027, 1, 4), date(2027, 1, 4))
+    assert span_days(overnight, TZ) == (date(2027, 1, 8), date(2027, 1, 9))
