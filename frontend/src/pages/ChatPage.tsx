@@ -152,7 +152,7 @@ export default function ChatPage() {
   const [error, setError] = useState<unknown>(null);
   const socket = useRef<ChatSocket | null>(null);
   const conversationRef = useRef<string | null>(null);
-  const bottom = useRef<HTMLDivElement | null>(null);
+  const list = useRef<HTMLDivElement | null>(null);
 
   const conversations = useQuery({
     queryKey: ["conversations", tenantId],
@@ -227,7 +227,9 @@ export default function ChatPage() {
   }, [queryClient]);
 
   useEffect(() => {
-    bottom.current?.scrollIntoView({ behavior: "smooth" });
+    // Scroll only the message list (scrollIntoView would also scroll the page around it).
+    const el = list.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   }, [messages.data, reply?.content, pending]);
 
   const busy = pending !== null;
@@ -295,7 +297,7 @@ export default function ChatPage() {
       </aside>
 
       <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-slate-50">
-        <div className="flex-1 space-y-3 overflow-y-auto p-4">
+        <div ref={list} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
           {!conversationId && !pending && (
             <div className="mt-16 text-center text-slate-500">
               <p className="text-lg font-medium text-slate-700">
@@ -350,7 +352,6 @@ export default function ChatPage() {
               </div>
             </>
           )}
-          <div ref={bottom} />
         </div>
         <form
           className="flex gap-2 border-t border-slate-200 bg-white p-3"

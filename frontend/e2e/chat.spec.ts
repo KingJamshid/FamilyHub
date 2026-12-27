@@ -74,7 +74,7 @@ test("chat fits the window: menu and message box stay visible", async ({ page })
   await page.getByRole("link", { name: "Chat" }).click();
 
   // Enough messages to overflow ("Remember that…" replies don't need an AI model).
-  for (let i = 1; i <= 6; i++) {
+  for (let i = 1; i <= 14; i++) {
     await page.getByLabel("Message Jarvis").fill(`Remember that note number ${i} is important`);
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.getByTestId("assistant-message")).toHaveCount(i);
@@ -85,6 +85,8 @@ test("chat fits the window: menu and message box stay visible", async ({ page })
   const input = await page.getByLabel("Message Jarvis").boundingBox();
   expect(menu && menu.y >= 0).toBe(true);
   expect(input && viewport && input.y + input.height <= viewport.height).toBe(true);
+  // Neither the page area nor the document scrolled; only the message list does.
+  expect(await page.getByTestId("page-scroll").evaluate((el) => el.scrollTop)).toBe(0);
   // The page itself doesn't scroll; only the message list does.
   const pageScrolls = await page.evaluate(
     () => document.documentElement.scrollHeight > window.innerHeight + 1,
