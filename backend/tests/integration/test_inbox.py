@@ -255,3 +255,29 @@ async def test_reconnecting_the_same_mailbox_keeps_scanning_on(
         [after] = (await client.get("/api/v1/inbox/sources", headers=world.alice.headers)).json()
     assert after["enabled"] is True
     assert scanned.json()["read"] == 3  # still scanning, not silently switched off
+
+
+async def test_a_dismissed_suggestion_can_be_restored(world: World) -> None:
+    item = world.inbox_item_id
+    async with world.client() as client:
+        dismissed = await client.post(
+            f"/api/v1/inbox/items/{item}/dismiss", headers=world.bob.headers
+        )
+        listed = await _items(client, world.alice.headers, "dismissed")
+        child = await client.post(f"/api/v1/inbox/items/{item}/restore", headers=world.dan.headers)
+        other_family = await client.post(
+            f"/api/v1/inbox/items/{item}/restore", headers=world.frank.headers
+        )
+        restored = await client.post(
+            f"/api/v1/inbox/items/{item}/restore", headers=world.alice.headers
+        )
+        again = await client.post(
+            f"/api/v1/inbox/items/{item}/restore", headers=world.alice.headers
+        )
+        suggested = await _items(client, world.alice.headers)
+    assert dismissed.json()["status"] == "dismissed"
+    assert [i["id"] for i in listed.json()] == [str(item)]
+    assert child.status_code == 403 and other_family.status_code == 404
+    assert restored.status_code == 200 and restored.json()["status"] == "suggested"
+    assert again.status_code >= 400  # only a dismissed suggestion can be restored
+    assert str(item) in [i["id"] for i in suggested.json()]

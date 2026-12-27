@@ -438,6 +438,8 @@ export const acceptInboxItem = (id: string, as: "task" | "event", assigneeMember
   });
 export const dismissInboxItem = (id: string) =>
   apiRequest<InboxItem>(`/api/v1/inbox/items/${enc(id)}/dismiss`, { method: "POST" });
+export const restoreInboxItem = (id: string) =>
+  apiRequest<InboxItem>(`/api/v1/inbox/items/${enc(id)}/restore`, { method: "POST" });
 
 // The family's own Microsoft/Google app registrations (owners and admins).
 export const signInApps = () => apiRequest<SignInApp[]>("/api/v1/integrations/apps");

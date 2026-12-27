@@ -616,6 +616,10 @@ Suggestions use the family's cloud model if it's allowed for everything (more ac
 otherwise the model on this PC. Nothing is added until a parent accepts it. Email text
 isn't kept, only what was found, the sender, the subject and a link back to the email.
 
+The same thing arriving twice (a reminder, or the email forwarded again) is suggested only
+once. That includes things a parent dismissed: they stay dismissed. To get one back, open
+**Dismissed** on the Inbox page and press **Restore**.
+
 ### Use Jarvis from other AI apps (MCP)
 
 Apps that support MCP over HTTP (Claude Desktop, Claude Code, some IDEs) can use Jarvis's

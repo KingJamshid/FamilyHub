@@ -212,6 +212,12 @@ async def dismiss(item_id: uuid.UUID, session: DbSession, ctx: CurrentTenant) ->
     return _out(await inbox.dismiss(session, ctx, item_id))
 
 
+@router.post("/inbox/items/{item_id}/restore")
+async def restore(item_id: uuid.UUID, session: DbSession, ctx: CurrentTenant) -> ItemOut:
+    """Put a dismissed suggestion back on the list."""
+    return _out(await inbox.restore(session, ctx, item_id))
+
+
 class EmailOut(BaseModel):
     subject: str
     sender: str

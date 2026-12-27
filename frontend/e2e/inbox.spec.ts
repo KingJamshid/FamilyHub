@@ -26,5 +26,7 @@ test("the inbox explains how to connect the family mailbox", async ({ page }) =>
   await expect(page.getByRole("heading", { name: "Family mailbox" })).toBeVisible();
   await expect(page.getByText("Connect the family's Outlook mailbox in Connections")).toBeVisible();
   await expect(page.getByText("Nothing waiting.")).toBeVisible();
+  await page.getByRole("tab", { name: "Dismissed" }).click();
+  await expect(page.getByText("Nothing has been dismissed.")).toBeVisible();
   expect(errors).toEqual([]);
 });

@@ -83,7 +83,12 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
     mutationFn: () => jarvis.dismissInboxItem(item.id),
     onSuccess: refresh,
   });
-  const busy = accept.isPending || dismiss.isPending;
+  const restore = useMutation({
+    mutationFn: () => jarvis.restoreInboxItem(item.id),
+    onSuccess: refresh,
+  });
+  const busy = accept.isPending || dismiss.isPending || restore.isPending;
+  const dismissed = item.status === "dismissed";
   const timed = Boolean(item.starts_at) && !item.all_day;
   const date = when(item);
 
@@ -114,40 +119,51 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
         )}
       </p>
       {showEmail && <EmailPanel itemId={item.id} />}
-      <div className="flex flex-wrap items-end gap-2">
-        <div className="w-44">
-          <Select
-            id={`assignee-${item.id}`}
-            label="Task for"
-            value={assignee}
-            onChange={(e) => setAssignee(e.target.value)}
-          >
-            <option value="">Nobody yet</option>
-            {adults.map((m) => (
-              <option key={m.membership_id} value={m.membership_id}>
-                {m.display_name}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <Button type="button" disabled={busy} onClick={() => accept.mutate("task")}>
-          Add as task
+      {dismissed ? (
+        <Button type="button" variant="secondary" disabled={busy} onClick={() => restore.mutate()}>
+          Restore
         </Button>
-        {timed && (
+      ) : (
+        <div className="flex flex-wrap items-end gap-2">
+          <div className="w-44">
+            <Select
+              id={`assignee-${item.id}`}
+              label="Task for"
+              value={assignee}
+              onChange={(e) => setAssignee(e.target.value)}
+            >
+              <option value="">Nobody yet</option>
+              {adults.map((m) => (
+                <option key={m.membership_id} value={m.membership_id}>
+                  {m.display_name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <Button type="button" disabled={busy} onClick={() => accept.mutate("task")}>
+            Add as task
+          </Button>
+          {timed && (
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={busy}
+              onClick={() => accept.mutate("event")}
+            >
+              Add to calendar
+            </Button>
+          )}
           <Button
             type="button"
             variant="secondary"
             disabled={busy}
-            onClick={() => accept.mutate("event")}
+            onClick={() => dismiss.mutate()}
           >
-            Add to calendar
+            Dismiss
           </Button>
-        )}
-        <Button type="button" variant="secondary" disabled={busy} onClick={() => dismiss.mutate()}>
-          Dismiss
-        </Button>
-      </div>
-      <ErrorText error={accept.error ?? dismiss.error} />
+        </div>
+      )}
+      <ErrorText error={accept.error ?? dismiss.error ?? restore.error} />
     </li>
   );
 }
@@ -262,8 +278,14 @@ function Sources() {
   );
 }
 
+type View = "suggested" | "dismissed";
+
 export default function InboxPage() {
-  const items = useQuery({ queryKey: ["inbox", "items"], queryFn: () => jarvis.inboxItems() });
+  const [view, setView] = useState<View>("suggested");
+  const items = useQuery({
+    queryKey: ["inbox", "items", view],
+    queryFn: () => jarvis.inboxItems(view),
+  });
   const members = useQuery({ queryKey: ["members"], queryFn: jarvis.listMembers });
   const adults = (members.data ?? []).filter((m) => !m.is_child && m.status === "active");
   const list = items.data ?? [];
@@ -273,11 +295,38 @@ export default function InboxPage() {
       <h1 className="text-2xl font-semibold text-slate-900">Inbox</h1>
       <Sources />
       <WhatsAppSource />
-      <Card title="Suggested">
+      <Card>
+        <div className="mb-4 flex gap-2" role="tablist">
+          {(["suggested", "dismissed"] as const).map((v) => (
+            <button
+              key={v}
+              role="tab"
+              aria-selected={view === v}
+              onClick={() => setView(v)}
+              className={`rounded-full px-3 py-1 text-sm ${
+                view === v
+                  ? "bg-slate-900 text-white"
+                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+              }`}
+            >
+              {v === "suggested" ? "Suggested" : "Dismissed"}
+            </button>
+          ))}
+        </div>
+        {view === "dismissed" && (
+          <p className="mb-2 text-sm text-slate-600">
+            While something is dismissed, Jarvis skips it if it arrives again (a reminder, or the
+            same email forwarded). Restore it to put it back on the list.
+          </p>
+        )}
         {items.isPending ? (
           <Spinner />
         ) : list.length === 0 ? (
-          <p className="text-sm text-slate-500">Nothing waiting. New suggestions appear here.</p>
+          <p className="text-sm text-slate-500">
+            {view === "suggested"
+              ? "Nothing waiting. New suggestions appear here."
+              : "Nothing has been dismissed."}
+          </p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {list.map((item) => (

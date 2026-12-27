@@ -481,15 +481,18 @@ def scan_handler(engine: AsyncEngine, settings: Settings, ai: Any) -> Any:
 
 async def list_items(session: AsyncSession, ctx: TenantContext, status: str) -> list[InboxItem]:
     require_parent(ctx)
-    rows = await session.execute(
-        select(InboxItem)
-        .where(InboxItem.status == status)
-        .order_by(
+    order = (
+        # Dismissed: the most recently dismissed first, to undo a mistake.
+        (InboxItem.decided_at.desc().nulls_last(),)
+        if status == "dismissed"
+        else (
             InboxItem.due_on.asc().nulls_last(),
             InboxItem.starts_at.asc().nulls_last(),
             InboxItem.created_at,
         )
-        .limit(200)
+    )
+    rows = await session.execute(
+        select(InboxItem).where(InboxItem.status == status).order_by(*order).limit(200)
     )
     return list(rows.scalars())
 
@@ -511,6 +514,23 @@ async def dismiss(session: AsyncSession, ctx: TenantContext, item_id: uuid.UUID)
     item.status, item.decided_by_membership_id = "dismissed", ctx.membership_id
     item.decided_at = datetime.now(UTC)
     await record(session, ctx, "inbox.dismissed", resource_type="inbox_item", resource_id=item.id)
+    await session.flush()
+    return item
+
+
+async def restore(session: AsyncSession, ctx: TenantContext, item_id: uuid.UUID) -> InboxItem:
+    """A dismissed suggestion back on the list (any parent). While it's dismissed, the same
+    thing arriving again is skipped as a repeat; restoring it is how to get it back."""
+    require_parent(ctx)
+    item = (
+        await session.execute(select(InboxItem).where(InboxItem.id == item_id))
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundError
+    if item.status != "dismissed":
+        raise InboxError("Only a dismissed suggestion can be restored.")
+    item.status, item.decided_by_membership_id, item.decided_at = "suggested", None, None
+    await record(session, ctx, "inbox.restored", resource_type="inbox_item", resource_id=item.id)
     await session.flush()
     return item
 
