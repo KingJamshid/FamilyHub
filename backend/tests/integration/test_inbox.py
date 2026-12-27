@@ -219,6 +219,12 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     assert task.status_code == 200, task.text
     assert task.json()["status"] == "accepted"
     assert "Sign Ayda's museum trip consent form" in tasks.text
+    # The task says what's needed and where it came from, and links to the suggestion
+    # (so it can show the email behind it).
+    [made] = [t for t in tasks.json() if t["title"] == "Sign Ayda's museum trip consent form"]
+    assert made["inbox_item_id"] == suggestions["form"]["id"]
+    assert made["inbox_source"] == "email"
+    assert "From " in made["description"] and "https://" not in made["description"]
     assert event.status_code == 200, event.text
     assert event.json()["result"].startswith("Added “Year 4 museum trip” on Fri 15 Jan 09:00")
     assert mailbox.created_events[0]["subject"] == "Year 4 museum trip"

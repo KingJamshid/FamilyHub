@@ -3,6 +3,8 @@ import { type FormEvent, useState } from "react";
 
 import * as jarvis from "../services/jarvis";
 import type { Member, Task, TaskList } from "../types/api";
+import { useAuth } from "../stores/auth";
+import EmailPanel from "./InboxEmail";
 import { Button, ErrorText } from "./ui";
 
 const REPEATS: { label: string; rule: string }[] = [
@@ -96,7 +98,11 @@ function TaskHistory({ task }: { task: Task }) {
 
 export function TaskItem({ task, showList = false }: { task: Task; showList?: boolean }) {
   const invalidate = useTaskInvalidation();
+  const { membership } = useAuth();
   const [open, setOpen] = useState(false);
+  const [showEmail, setShowEmail] = useState(false);
+  // Parents can read the email a task came from (it's read from the mailbox when opened).
+  const fromEmail = task.inbox_source === "email" && task.inbox_item_id && !membership?.is_child;
   const status = useMutation({
     mutationFn: (next: Task["status"]) => jarvis.setTaskStatus(task.id, next),
     onSuccess: () => invalidate(),
@@ -130,6 +136,22 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
               .filter(Boolean)
               .join(" · ")}
           </p>
+          {task.description && (
+            <p
+              className={`mt-1 whitespace-pre-wrap text-sm text-slate-600 ${open ? "" : "line-clamp-2"}`}
+            >
+              {task.description}
+            </p>
+          )}
+          {fromEmail && (
+            <button
+              type="button"
+              className="mt-1 text-xs text-indigo-600 underline"
+              onClick={() => setShowEmail((v) => !v)}
+            >
+              {showEmail ? "Hide email" : "View email"}
+            </button>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
           {task.status === "needs_review" && task.can_review && (
@@ -159,6 +181,11 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
           )}
         </div>
       </div>
+      {showEmail && task.inbox_item_id && (
+        <div className="mt-2">
+          <EmailPanel itemId={task.inbox_item_id} />
+        </div>
+      )}
       <ErrorText error={status.error ?? review.error} />
       {open && <TaskHistory task={task} />}
     </li>

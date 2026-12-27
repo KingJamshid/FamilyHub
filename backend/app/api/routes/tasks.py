@@ -2,6 +2,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Query, status
+from sqlalchemy import select
 
 from app.api.dependencies import CurrentTenant, DbSession
 from app.api.schemas import (
@@ -19,6 +20,7 @@ from app.api.schemas import (
     UpdateTaskRequest,
 )
 from app.approvals import service as approvals
+from app.database.entities import InboxItem
 from app.tasks import service as tasks
 from app.tasks.service import ListView, TaskView
 
@@ -54,7 +56,22 @@ def _list_out(view: ListView) -> TaskListOut:
     )
 
 
-def _task_out(view: TaskView) -> TaskOut:
+async def _origins(
+    session: DbSession, views: list[TaskView]
+) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
+    """For tasks accepted from the Inbox: task id -> (suggestion id, its source)."""
+    if not views:
+        return {}
+    refs = {f"task:{v.task.id}": v.task.id for v in views}
+    rows = await session.execute(
+        select(InboxItem.result, InboxItem.id, InboxItem.source).where(
+            InboxItem.result.in_(list(refs))
+        )
+    )
+    return {refs[str(result)]: (item_id, source) for result, item_id, source in rows}
+
+
+def _task_out(view: TaskView, origin: tuple[uuid.UUID, str] | None = None) -> TaskOut:
     t = view.task
     return TaskOut(
         id=t.id,
@@ -75,6 +92,8 @@ def _task_out(view: TaskView) -> TaskOut:
         reviewed_at=t.reviewed_at,
         source=t.source,
         parent_task_id=t.parent_task_id,
+        inbox_item_id=origin[0] if origin else None,
+        inbox_source=origin[1] if origin else None,
         can_edit=view.can_edit,
         can_change_status=view.can_change_status,
         can_review=view.can_review,
@@ -83,7 +102,7 @@ def _task_out(view: TaskView) -> TaskOut:
 
 async def _single(session: DbSession, ctx: CurrentTenant, task_id: uuid.UUID) -> TaskOut:
     views = await tasks.list_tasks(session, ctx, task_id=task_id)
-    return _task_out(views[0])
+    return _task_out(views[0], (await _origins(session, views)).get(task_id))
 
 
 # --- Lists --------------------------------------------------------------------------
@@ -142,7 +161,8 @@ async def list_tasks(
         statuses=status_filter,
         include_closed=include_closed,
     )
-    return [_task_out(v) for v in views]
+    origins = await _origins(session, views)
+    return [_task_out(v, origins.get(v.task.id)) for v in views]
 
 
 @router.post("/tasks", status_code=status.HTTP_201_CREATED)

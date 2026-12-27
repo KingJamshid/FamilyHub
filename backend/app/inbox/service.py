@@ -575,7 +575,8 @@ async def accept_as_task(
             )
         ).scalar()
     )
-    source = f"From {item.sender}: {item.subject}" + (f"\n{item.link}" if item.link else "")
+    # Where it came from; the task shows the email itself ("View email"), not a raw link.
+    source = f"From {item.sender}: {item.subject}"
     task = await tasks.create_task(
         session,
         ctx,

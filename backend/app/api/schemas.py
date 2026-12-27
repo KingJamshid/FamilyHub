@@ -383,6 +383,10 @@ class TaskOut(BaseModel):
     reviewed_at: datetime | None
     source: str
     parent_task_id: uuid.UUID | None
+    # The Inbox suggestion it was accepted from, and where that came from ("email" or
+    # "whatsapp"), so the task can show the email behind it.
+    inbox_item_id: uuid.UUID | None = None
+    inbox_source: str | None = None
     can_edit: bool
     can_change_status: bool
     can_review: bool

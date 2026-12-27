@@ -179,6 +179,9 @@ export interface Task {
   reviewed_at: string | null;
   source: string;
   parent_task_id: string | null;
+  /** The Inbox suggestion it came from, if any. */
+  inbox_item_id: string | null;
+  inbox_source: "email" | "whatsapp" | null;
   can_edit: boolean;
   can_change_status: boolean;
   can_review: boolean;
