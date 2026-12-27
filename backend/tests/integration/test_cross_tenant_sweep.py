@@ -42,6 +42,7 @@ SELF_SCOPED = {
     ("POST", "/api/v1/channels/whatsapp/link"),
     ("POST", "/api/v1/push/subscriptions"),
     ("POST", "/api/v1/notifications/test"),
+    ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -68,6 +69,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/calendar/events"),
     ("GET", "/api/v1/messaging/config"),
     ("GET", "/api/v1/channels"),
+    ("GET", "/api/v1/reminders"),
+    ("GET", "/api/v1/briefing"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -78,6 +81,7 @@ BODY_ROUTES = {
     ("POST", "/api/v1/tasks"),
     ("POST", "/api/v1/task-lists"),
     ("POST", "/api/v1/chat"),
+    ("POST", "/api/v1/reminders"),
 }
 
 
@@ -107,6 +111,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.connection_id is not None
     assert world.channel_identity_id is not None
     assert world.push_subscription_id is not None
+    assert world.reminder_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -126,6 +131,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "connection_id": world.connection_id,
         "identity_id": world.channel_identity_id,
         "subscription_id": world.push_subscription_id,
+        "reminder_id": world.reminder_id,
     }
 
 
@@ -230,6 +236,15 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
             json={"conversation_id": str(world.conversation_id), "content": "Hi"},
             headers=frank.headers,
         )
+        remind = await client.post(
+            "/api/v1/reminders",
+            json={
+                "text": "intruder",
+                "remind_at": "2030-01-01T09:00:00Z",
+                "for_membership_id": str(world.dan.membership_id),
+            },
+            headers=frank.headers,
+        )
         child_list = await client.post(
             "/api/v1/task-lists",
             json={
@@ -245,6 +260,7 @@ async def test_foreign_ids_in_bodies_are_not_found(world: World) -> None:
     assert task.status_code == 404
     assert assign.status_code == 404
     assert chat.status_code == 404
+    assert remind.status_code == 404
     # frank isn't dan's guardian: refused before anything is looked up.
     assert child_list.status_code == 403
 
@@ -263,6 +279,7 @@ def _leaks(body: str, world: World) -> set[str]:
         "dinosaurs",
         "Nissan Leaf",
         "Smith school",
+        "Water the plants",
     }
     return {n for n in needles if n in body}
 

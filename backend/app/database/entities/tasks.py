@@ -181,8 +181,13 @@ class TaskEvent(Base):
     created_at: Mapped[datetime] = created_at_column()
 
 
+REMINDER_KINDS = ("reminder", "task", "briefing")
+REMINDER_STATUSES = ("scheduled", "sent", "missed", "cancelled")
+
+
 class Reminder(Base):
-    """A scheduled reminder. Stored in Phase 2; delivered by the Phase 4 channels."""
+    """A scheduled message: a free-standing reminder, a task's due-date reminder, or the
+    morning briefing. Delivered by a job running as its creator (app/reminders)."""
 
     __tablename__ = "reminders"
     __table_args__ = (
@@ -191,15 +196,27 @@ class Reminder(Base):
             ["tenant_id", "task_id"], ["tasks.tenant_id", "tasks.id"], ondelete="CASCADE"
         ),
         _membership_fk("membership_id"),
+        _membership_fk("created_by_membership_id"),
         Index("ix_reminders_due", "remind_at"),
+        CheckConstraint(f"kind IN ({_in(REMINDER_KINDS)})", name="kind_valid"),
+        CheckConstraint(f"status IN ({_in(REMINDER_STATUSES)})", name="status_valid"),
+        CheckConstraint("task_id IS NOT NULL OR text IS NOT NULL", name="has_subject"),
     )
 
     id: Mapped[uuid.UUID] = uuid_pk()
     tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    task_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Who receives it, and who set it (a parent can remind a child).
     membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False, server_default="task")
+    text: Mapped[str | None] = mapped_column(Text)
+    # RFC 5545 rule (day or longer), e.g. FREQ=WEEKLY;BYDAY=MO; NULL for one-off.
+    recurrence_rule: Mapped[str | None] = mapped_column(String(200))
+    status: Mapped[str] = mapped_column(String(12), nullable=False, server_default="scheduled")
     remind_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_delivery_status: Mapped[str | None] = mapped_column(String(20))
     created_at: Mapped[datetime] = created_at_column()
 
 

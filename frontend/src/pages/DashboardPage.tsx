@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 
+import RemindersCard from "../components/Reminders";
 import { TaskListView } from "../components/tasks";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
@@ -31,6 +32,7 @@ function ChildDashboard() {
         <ErrorText error={mine.error} />
         <TaskListView tasks={mine.data} showList empty="Nothing to do right now. Nice work! 🎉" />
       </Card>
+      <RemindersCard />
       <p className="text-center text-sm text-slate-500">
         <Link className="text-indigo-600 hover:underline" to="/tasks">
           See all my lists
@@ -83,6 +85,7 @@ function AdultDashboard() {
             All tasks
           </Link>
         </Card>
+        <RemindersCard />
         <Card title="Vaults">
           <ul className="space-y-2">
             {vaults.data?.map((v) => (

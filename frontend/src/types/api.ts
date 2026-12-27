@@ -334,3 +334,21 @@ export interface TestDelivery {
   channel: string | null;
   attempts: string[];
 }
+
+export type Repeat = "none" | "daily" | "weekdays" | "weekly" | "monthly";
+
+export interface ReminderItem {
+  id: string;
+  kind: "reminder" | "task" | "briefing";
+  text: string | null;
+  remind_at: string;
+  repeat: Repeat;
+  for_name: string;
+  set_by_name: string;
+  mine: boolean;
+}
+
+export interface BriefingSetting {
+  enabled: boolean;
+  at: string; // "HH:MM:SS"
+}

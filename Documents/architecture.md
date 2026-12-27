@@ -68,6 +68,7 @@ Key modules:
 | `tools/` | Tool definitions, registry and executor: permissions, confirmations, child approvals, audit ([ADR 0007](adr/0007-tool-framework-and-confirmations.md)) |
 | `integrations/` | Encrypted credentials (`secrets.py`), iCal feeds, Microsoft sign-in and Graph client, connection management |
 | `api/routes/confirmations.py` | Pending actions and the member's Confirm/Cancel |
+| `reminders/` | Reminders, repeats and the morning briefing; each is a job that runs as whoever set it and delivers on a free channel |
 | `messaging/` | Channel interface and paid-message block, number linking, inbound handling, web push, email, free delivery ([ADR 0008](adr/0008-whatsapp-connection-and-free-delivery.md)) |
 
 - There are no module-level engines or sessions. The engine and storage are created in the app

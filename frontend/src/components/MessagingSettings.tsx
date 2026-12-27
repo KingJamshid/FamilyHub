@@ -197,7 +197,41 @@ function NotificationsCard({ config }: { config: MessagingConfig }) {
         </div>
       )}
       <ErrorText error={test.error} />
+      <BriefingSetting />
     </Card>
+  );
+}
+
+function BriefingSetting() {
+  const queryClient = useQueryClient();
+  const briefing = useQuery({ queryKey: ["briefing"], queryFn: jarvis.getBriefing });
+  const save = useMutation({
+    mutationFn: jarvis.setBriefing,
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["briefing"] }),
+  });
+  if (!briefing.data) return null;
+  const at = briefing.data.at.slice(0, 5);
+  return (
+    <div className="mt-5 border-t border-slate-100 pt-4 text-sm">
+      <label className="flex items-center gap-2">
+        <input
+          type="checkbox"
+          checked={briefing.data.enabled}
+          onChange={(e) => save.mutate({ enabled: e.target.checked, at })}
+        />
+        Morning briefing: today's calendar and tasks, every day at
+        <input
+          aria-label="Briefing time"
+          type="time"
+          className="rounded border border-slate-300 px-1 py-0.5"
+          value={at}
+          onChange={(e) =>
+            e.target.value && save.mutate({ enabled: briefing.data.enabled, at: e.target.value })
+          }
+        />
+      </label>
+      <ErrorText error={save.error} />
+    </div>
   );
 }
 

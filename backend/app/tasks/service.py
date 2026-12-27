@@ -33,6 +33,7 @@ from app.database.entities import (
     User,
 )
 from app.database.entities.tasks import PRIORITIES
+from app.reminders import service as reminders_service
 from app.tasks.recurrence import next_occurrence, validate_rule
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
@@ -368,14 +369,17 @@ async def create_task(
     if assignee_membership_id and assignee_membership_id != ctx.membership_id:
         await _event(session, ctx, task, "assigned")
     if remind_minutes_before is not None and due_at is not None:
-        session.add(
-            Reminder(
-                tenant_id=ctx.tenant_id,
-                task_id=task.id,
-                membership_id=assignee_membership_id or ctx.membership_id,
-                remind_at=due_at - timedelta(minutes=remind_minutes_before),
-            )
+        reminder = Reminder(
+            tenant_id=ctx.tenant_id,
+            task_id=task.id,
+            membership_id=assignee_membership_id or ctx.membership_id,
+            created_by_membership_id=ctx.membership_id,
+            kind="task",
+            remind_at=due_at - timedelta(minutes=remind_minutes_before),
         )
+        session.add(reminder)
+        await session.flush()
+        await reminders_service.schedule(session, ctx, reminder)
     await record(
         session,
         ctx,

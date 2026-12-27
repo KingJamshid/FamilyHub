@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
+from datetime import date
 
 import structlog
 from fastapi import FastAPI, Request
@@ -17,6 +18,7 @@ from app.api.routes import (
     integrations,
     messaging,
     onboarding,
+    reminders,
     roles,
     tasks,
     tenants,
@@ -32,15 +34,28 @@ from app.messaging.channels import build_channels
 from app.models.services import AIServices, build_ai_services
 from app.observability.logging import configure_logging
 from app.observability.middleware import RequestIdMiddleware
+from app.reminders.service import REMINDER_JOB, reminder_handler
 from app.scheduler.worker import stop as stop_worker
 from app.scheduler.worker import worker_loop
+from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
+from app.tools.base import ToolContext
+from app.tools.calendar import ListEventsArgs, list_events
 from app.vault.ingestion import INGEST_JOB, ingest_handler
 from app.vault.storage import LocalFileStorage
 
 logger = structlog.get_logger(__name__)
 
 API_V1_PREFIX = "/api/v1"
+
+
+async def calendar_text(app: FastAPI, ctx: TenantContext, day: date) -> str:
+    """Today's events for the morning briefing: the same view as the calendar tool."""
+    if not ctx.has(P.CALENDAR_READ):
+        return ""
+    tool_ctx = ToolContext(app.state.engine, ctx, app.state.settings, app.state.ai.secrets)
+    result = await list_events(tool_ctx, ListEventsArgs(start_date=day, days=1))
+    return result.content
 
 
 def create_app(
@@ -65,7 +80,15 @@ def create_app(
             logger.info("startup_checks", report=format_results(results))
         worker = None
         if settings.run_background_worker:
-            handlers = {INGEST_JOB: ingest_handler(app.state.storage, app.state.ai.router)}
+            handlers = {
+                INGEST_JOB: ingest_handler(app.state.storage, app.state.ai.router),
+                REMINDER_JOB: reminder_handler(
+                    app.state.engine,
+                    settings,
+                    lambda: app.state.channels,
+                    calendar_today=lambda ctx, day: calendar_text(app, ctx, day),
+                ),
+            }
             worker = asyncio.create_task(worker_loop(app.state.engine, handlers))
         try:
             yield
@@ -106,6 +129,7 @@ def create_app(
         confirmations,
         integrations,
         messaging,
+        reminders,
         webhooks,
     ):
         app.include_router(module.router, prefix=API_V1_PREFIX)

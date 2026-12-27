@@ -1,5 +1,6 @@
 import type {
   Approval,
+  BriefingSetting,
   ChannelIdentity,
   ChatMessageRecord,
   ConfirmationOutcome,
@@ -20,6 +21,8 @@ import type {
   MyMembership,
   PairingCode,
   PendingConfirmation,
+  ReminderItem,
+  Repeat,
   Role,
   StoredObject,
   Task,
@@ -295,3 +298,18 @@ export const unsubscribePush = (id: string) =>
   apiRequest<undefined>(`/api/v1/push/subscriptions/${enc(id)}`, { method: "DELETE" });
 export const sendTestNotification = () =>
   apiRequest<TestDelivery>("/api/v1/notifications/test", { method: "POST" });
+
+// --- Reminders and the morning briefing ---------------------------------------------
+
+export const listReminders = () => apiRequest<ReminderItem[]>("/api/v1/reminders");
+export const createReminder = (reminder: {
+  text: string;
+  remind_at: string;
+  repeat: Repeat;
+  for_membership_id?: string;
+}) => apiRequest<ReminderItem>("/api/v1/reminders", { method: "POST", body: reminder });
+export const cancelReminder = (id: string) =>
+  apiRequest<undefined>(`/api/v1/reminders/${enc(id)}`, { method: "DELETE" });
+export const getBriefing = () => apiRequest<BriefingSetting>("/api/v1/briefing");
+export const setBriefing = (setting: { enabled: boolean; at: string }) =>
+  apiRequest<BriefingSetting>("/api/v1/briefing", { method: "PUT", body: setting });

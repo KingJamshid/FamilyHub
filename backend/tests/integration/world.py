@@ -84,6 +84,7 @@ class World:
     connection_id: uuid.UUID | None = None
     channel_identity_id: uuid.UUID | None = None
     push_subscription_id: uuid.UUID | None = None
+    reminder_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -107,6 +108,7 @@ class World:
             self.connection_id,
             self.channel_identity_id,
             self.push_subscription_id,
+            self.reminder_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -475,6 +477,13 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         memories, fact_id, conversation_id = await _build_knowledge(client, alice, dan)
         confirmation_id = await _pending_confirmation(engine, alice, conversation_id)
         channel_identity_id, push_subscription_id = await _alice_channels(engine, alice)
+        reminder = await _post(
+            client,
+            alice,
+            "/api/v1/reminders",
+            {"text": "Water the plants", "remind_at": "2030-01-01T09:00:00Z", "repeat": "weekly"},
+        )
+        reminder_id = uuid.UUID(str(reminder["id"]))
         calendar = await _post(
             client,
             alice,
@@ -542,4 +551,5 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         connection_id=connection_id,
         channel_identity_id=channel_identity_id,
         push_subscription_id=push_subscription_id,
+        reminder_id=reminder_id,
     )
