@@ -27,7 +27,10 @@ class SourceOut(BaseModel):
     connection_id: uuid.UUID
     name: str
     enabled: bool
-    scanned_at: str | None
+    scanned_at: datetime | None
+    connected_by: str
+    mine: bool  # only the parent who connected it switches scanning on or off
+    last_error: str | None
 
 
 class SetSource(RequestModel):
@@ -115,8 +118,7 @@ async def scan_now(
     settings: SettingsDep,
     ctx: CurrentTenant,
 ) -> ScanOut:
-    inbox.require_parent(ctx)
-    result = await inbox.scan(engine, settings, _ai(request), ctx, connection_id)
+    result = await inbox.scan_for_family(engine, settings, _ai(request), ctx, connection_id)
     return ScanOut(read=result.read, suggested=result.suggested)
 
 

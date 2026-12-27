@@ -39,7 +39,10 @@ pulling out the actions, and a review step.
   anything. Its output is validated against a fixed schema. Items below a confidence
   threshold are dropped. Repeat items (same title and date) are merged.
 - **Scanning** runs in the background every 20 minutes as the parent who connected the
-  mailbox, with their permissions, and can be triggered with "Scan now".
+  mailbox, with their permissions. Every parent sees the mailbox's status (which mailbox,
+  who connected it, last scan) and can press "Scan now"; that scan also runs as the
+  connecting parent. Only the connecting parent can switch scanning on or off, since
+  it's their connection.
 
 ## Phases
 

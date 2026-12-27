@@ -89,3 +89,26 @@ class InboxMessage(Base):
     received_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     items_found: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     processed_at: Mapped[datetime] = created_at_column()
+
+
+class InboxSource(Base):
+    """A mailbox scanned for the family inbox, visible to every parent in the family.
+
+    The connection itself is private to the parent who connected it; this row is what the
+    other parents see (which mailbox, who connected it, on or off, last scan) and what
+    lets any parent start a scan, which runs as the connecting parent."""
+
+    __tablename__ = "inbox_sources"
+    __table_args__ = (UniqueConstraint("tenant_id", "connection_id"),)
+
+    id: Mapped[uuid.UUID] = uuid_pk()
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("tenants.id", ondelete="CASCADE"), nullable=False
+    )
+    connection_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    owner_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
+    scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = created_at_column()

@@ -8,7 +8,7 @@ from app.database.entities.identity import (
     User,
     UserCredential,
 )
-from app.database.entities.inbox import InboxItem, InboxMessage
+from app.database.entities.inbox import InboxItem, InboxMessage, InboxSource
 from app.database.entities.integrations import (
     IntegrationConnection,
     ToolConfirmation,
@@ -70,6 +70,7 @@ __all__ = [
     "InboundReceipt",
     "InboxItem",
     "InboxMessage",
+    "InboxSource",
     "IntegrationConnection",
     "Invitation",
     "Job",

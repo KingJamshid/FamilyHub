@@ -432,6 +432,9 @@ export interface InboxSource {
   name: string;
   enabled: boolean;
   scanned_at: string | null;
+  connected_by: string;
+  mine: boolean; // only the parent who connected it switches scanning on or off
+  last_error: string | null;
 }
 
 export interface InboxItem {

@@ -51,6 +51,7 @@ FORCED_RLS = {
     "tenant_ai_keys",
     "inbox_items",
     "inbox_messages",
+    "inbox_sources",
     "tenant_oauth_apps",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).

@@ -146,9 +146,17 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
             headers=world.bob.headers,
         )
         before, offered = len(fake_llm.prompts), len(fake_llm.tools_offered)
+        # Every parent sees the family mailbox, and any of them can start a scan (it runs on
+        # Alice's connection). Only Alice can switch it off.
+        bobs_view = await client.get("/api/v1/inbox/sources", headers=world.bob.headers)
+        dans_view = await client.get("/api/v1/inbox/sources", headers=world.dan.headers)
         first = await client.post(
-            f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
+            f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.bob.headers
         )
+        child_scan = await client.post(
+            f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.dan.headers
+        )
+        after_scan = await client.get("/api/v1/inbox/sources", headers=world.bob.headers)
         again = await client.post(
             f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
         )
@@ -189,7 +197,12 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
         tasks = await client.get("/api/v1/tasks", headers=world.alice.headers)
     assert on.status_code == 200 and on.json()[0]["enabled"] is True
     assert bobs.status_code == 404
+    [shared] = bobs_view.json()
+    assert shared["enabled"] is True and shared["mine"] is False
+    assert shared["connected_by"] == "Alice" and shared["name"] == "Microsoft (alice@outlook.com)"
+    assert dans_view.status_code == child_scan.status_code == 403
     assert first.json() == {"read": 3, "suggested": 2}  # the reminder's form was merged
+    assert after_scan.json()[0]["scanned_at"] is not None
     assert again.json() == {"read": 0, "suggested": 0}  # each email is read once
     # The model saw each email as untrusted data, and was never offered tools.
     assert len(prompts) == 3 and all("<message>" in p[-1].content for p in prompts)

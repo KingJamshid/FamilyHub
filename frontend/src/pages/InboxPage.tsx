@@ -176,34 +176,46 @@ function Sources() {
       ) : (
         <ul className="space-y-3">
           {list.map((s) => (
-            <li key={s.connection_id} className="flex flex-wrap items-center gap-3 text-sm">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={s.enabled}
-                  disabled={toggle.isPending}
-                  onChange={(e) =>
-                    toggle.mutate({ id: s.connection_id, enabled: e.target.checked })
-                  }
-                />
-                <span>
-                  Scan <span className="font-medium">{s.name}</span> for the family checklist
-                </span>
-              </label>
-              {s.enabled && (
-                <Button
-                  type="button"
-                  variant="secondary"
-                  disabled={scan.isPending}
-                  onClick={() => scan.mutate(s.connection_id)}
-                >
-                  {scan.isPending ? "Reading…" : "Scan now"}
-                </Button>
-              )}
-              {s.scanned_at && (
-                <span className="text-xs text-slate-500">
-                  last read {new Date(s.scanned_at).toLocaleString()}
-                </span>
+            <li key={s.connection_id} className="space-y-1 text-sm" data-testid="inbox-source">
+              <div className="flex flex-wrap items-center gap-3">
+                {s.mine ? (
+                  <label className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={s.enabled}
+                      disabled={toggle.isPending}
+                      onChange={(e) =>
+                        toggle.mutate({ id: s.connection_id, enabled: e.target.checked })
+                      }
+                    />
+                    <span>
+                      Scan <span className="font-medium">{s.name}</span> for the family checklist
+                    </span>
+                  </label>
+                ) : (
+                  <span>
+                    <span className="font-medium">{s.name}</span>{" "}
+                    {s.enabled ? "is scanned for the family checklist" : "isn't being scanned"}
+                  </span>
+                )}
+                {s.enabled && (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={scan.isPending}
+                    onClick={() => scan.mutate(s.connection_id)}
+                  >
+                    {scan.isPending ? "Reading…" : "Scan now"}
+                  </Button>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">
+                Connected by {s.mine ? "you" : s.connected_by}
+                {s.scanned_at && ` · last read ${new Date(s.scanned_at).toLocaleString()}`}
+                {!s.mine && ` · only ${s.connected_by} can switch scanning on or off`}
+              </p>
+              {s.last_error && (
+                <p className="text-xs text-amber-800">Last problem: {s.last_error}</p>
               )}
             </li>
           ))}

@@ -29,6 +29,7 @@ from app.conversations.service import cloud_policy
 from app.database.entities import (
     InboxItem,
     InboxMessage,
+    InboxSource,
     IntegrationConnection,
     Role,
     TaskList,
@@ -81,7 +82,10 @@ class Source:
     connection_id: uuid.UUID
     name: str
     enabled: bool
-    scanned_at: str | None
+    scanned_at: datetime | None
+    connected_by: str  # the parent whose Outlook connection it is
+    mine: bool  # only they can switch scanning on or off
+    last_error: str | None = None
 
 
 async def _own_mailbox(
@@ -103,22 +107,52 @@ async def _own_mailbox(
 
 
 async def list_sources(session: AsyncSession, ctx: TenantContext) -> list[Source]:
-    """The caller's own Outlook mailboxes, and whether each is scanned."""
+    """The family's scanned mailboxes (every parent sees them), plus the caller's own
+    Outlook mailboxes that aren't scanned yet (so they can switch one on)."""
     require_parent(ctx)
-    rows = (
+    shared = list(
+        (await session.execute(select(InboxSource).order_by(InboxSource.created_at))).scalars()
+    )
+    rows = await session.execute(
+        select(TenantMembership.id, User.display_name).join(
+            User, User.id == TenantMembership.user_id
+        )
+    )
+    names: dict[uuid.UUID, str] = {row[0]: row[1] for row in rows}
+    found = [
+        Source(
+            r.connection_id,
+            r.name,
+            r.enabled,
+            r.scanned_at,
+            names.get(r.owner_membership_id, "a parent"),
+            r.owner_membership_id == ctx.membership_id,
+            r.last_error,
+        )
+        for r in shared
+    ]
+    listed = {r.connection_id for r in shared}
+    own = (
         await session.execute(
             select(IntegrationConnection).where(
-                IntegrationConnection.tenant_id == ctx.tenant_id,
                 IntegrationConnection.owner_membership_id == ctx.membership_id,
                 IntegrationConnection.kind == "microsoft",
                 IntegrationConnection.status.in_(("active", "error")),
             )
         )
     ).scalars()
-    return [
-        Source(c.id, c.display_name, bool(c.config.get("inbox")), c.config.get("inbox_scanned_at"))
-        for c in rows
+    found += [
+        Source(c.id, c.display_name, False, None, names.get(ctx.membership_id, "you"), True)
+        for c in own
+        if c.id not in listed
     ]
+    return found
+
+
+async def _source(session: AsyncSession, connection_id: uuid.UUID) -> InboxSource | None:
+    return (
+        await session.execute(select(InboxSource).where(InboxSource.connection_id == connection_id))
+    ).scalar_one_or_none()
 
 
 async def set_source(
@@ -141,6 +175,16 @@ async def set_source(
             {"connection_id": str(connection.id), "chain": config["inbox_chain"]},
         )
     connection.config = config
+    shared = await _source(session, connection.id)
+    if shared is None:
+        shared = InboxSource(
+            tenant_id=ctx.tenant_id,
+            connection_id=connection.id,
+            owner_membership_id=ctx.membership_id,
+            name=connection.display_name,
+        )
+        session.add(shared)
+    shared.enabled, shared.name = enabled, connection.display_name
     await record(
         session,
         ctx,
@@ -297,6 +341,9 @@ async def scan(
             config["inbox_since"] = latest.isoformat()
         config["inbox_scanned_at"] = datetime.now(UTC).isoformat()
         connection.config = config
+        shared = await _source(session, connection_id)
+        if shared is not None:
+            shared.scanned_at, shared.last_error = datetime.now(UTC), None
     logger.info("inbox_scanned", read=read, suggested=suggested, model=choice.label)
     return ScanResult(read, suggested)
 
@@ -344,6 +391,52 @@ async def _store(
         await session.flush()
         added += 1
     return added
+
+
+async def scan_for_family(
+    engine: AsyncEngine,
+    settings: Settings,
+    ai: AIServices,
+    ctx: TenantContext,
+    connection_id: uuid.UUID,
+) -> ScanResult:
+    """ "Scan now" from any parent: the scan runs as the parent who connected the mailbox
+    (their connection, their permissions), and is audited as the one who asked."""
+    require_parent(ctx)
+    async with tenant_transaction(engine, ctx) as session:
+        shared = await _source(session, connection_id)
+        if shared is None or not shared.enabled:
+            raise NotFoundError
+        owner_membership = shared.owner_membership_id
+        user_id = (
+            await session.execute(
+                select(TenantMembership.user_id).where(TenantMembership.id == owner_membership)
+            )
+        ).scalar()
+        await record(
+            session,
+            ctx,
+            "inbox.scan_requested",
+            resource_type="integration_connection",
+            resource_id=connection_id,
+        )
+    if user_id is None:
+        raise InboxError("The parent who connected this mailbox has left the family.")
+    if owner_membership == ctx.membership_id:
+        owner: TenantContext | None = ctx
+    else:
+        async with transaction(engine) as session:
+            owner = await resolve_tenant_context(session, UserContext(user_id, None), ctx.tenant_id)
+    if owner is None or owner.membership_id != owner_membership:
+        raise InboxError("The parent who connected this mailbox has left the family.")
+    try:
+        return await scan(engine, settings, ai, owner, connection_id)
+    except microsoft.MicrosoftError as exc:
+        async with tenant_transaction(engine, ctx) as session:
+            row = await _source(session, connection_id)
+            if row is not None:
+                row.last_error = exc.message[:300]
+        raise InboxError(f"Outlook didn't answer: {exc.message}") from exc
 
 
 def scan_handler(engine: AsyncEngine, settings: Settings, ai: Any) -> Any:
