@@ -42,6 +42,9 @@ SELF_SCOPED = {
     ("POST", "/api/v1/channels/whatsapp/link"),
     ("POST", "/api/v1/push/subscriptions"),
     ("POST", "/api/v1/notifications/test"),
+    # Add an MCP server to the caller's own tenant (URL or operator key; no foreign ids).
+    ("POST", "/api/v1/mcp/servers"),
+    ("POST", "/api/v1/mcp/servers/platform"),
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }
 # Parameterless reads swept for leaked identifiers.
@@ -71,6 +74,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/channels"),
     ("GET", "/api/v1/reminders"),
     ("GET", "/api/v1/briefing"),
+    ("GET", "/api/v1/mcp/servers"),
+    ("GET", "/api/v1/mcp/platform"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -112,6 +117,8 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.channel_identity_id is not None
     assert world.push_subscription_id is not None
     assert world.reminder_id is not None
+    assert world.mcp_server_id is not None
+    assert world.mcp_tool_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -132,6 +139,8 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "identity_id": world.channel_identity_id,
         "subscription_id": world.push_subscription_id,
         "reminder_id": world.reminder_id,
+        "server_id": world.mcp_server_id,
+        "tool_id": world.mcp_tool_id,
     }
 
 
@@ -140,6 +149,8 @@ def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
         return {"json": {"role_id": str(world.b.roles["adult_member"])}}
     if path.endswith("/permissions") and method == "PUT":
         return {"json": {"permissions": []}}
+    if path.endswith("/tools/{tool_id}"):
+        return {"json": {"enabled": True, "read_only": True}}
     if path.startswith("/api/v1/confirmations/"):
         return {"json": {"confirm": True}}
     if path.startswith("/api/v1/conversations/") and method == "PATCH":
@@ -280,6 +291,8 @@ def _leaks(body: str, world: World) -> set[str]:
         "Nissan Leaf",
         "Smith school",
         "Water the plants",
+        "Smith recipes",
+        "find_recipe",
     }
     return {n for n in needles if n in body}
 

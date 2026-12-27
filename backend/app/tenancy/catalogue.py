@@ -60,6 +60,7 @@ class P:
     AGENT_HIGH_RISK: Final = "agent.high_risk"
     ADMIN_AUDIT: Final = "admin.audit"
     ADMIN_INTEGRATIONS: Final = "admin.integrations"
+    MCP_USE: Final = "mcp.use"
 
 
 TENANT_TYPES: Final[dict[str, str]] = {
@@ -111,6 +112,7 @@ PERMISSIONS: Final[dict[str, tuple[str, str]]] = {
     P.AGENT_HIGH_RISK: ("agent", "Request high-risk agent actions (confirmation required)"),
     P.ADMIN_AUDIT: ("admin", "View the tenant audit log"),
     P.ADMIN_INTEGRATIONS: ("admin", "Configure tenant integrations"),
+    P.MCP_USE: ("agent", "Use tools from MCP servers the owner has enabled"),
 }
 
 _ADULT_PERSONAL: Final = (
@@ -141,6 +143,7 @@ _ADULT_PERSONAL: Final = (
     P.TASKS_FAMILY_READ,
     P.TASKS_FAMILY_WRITE,
     P.TASKS_ASSIGN,
+    P.MCP_USE,
 )
 
 
@@ -339,3 +342,7 @@ def sync_catalogue(conn: Connection) -> None:
                 ),
                 {"r": t.key, "p": permission},
             )
+
+
+# Granted to existing tenants' system roles by migration 0008.
+PHASE4B_MCP_PERMISSIONS: Final = (P.MCP_USE,)

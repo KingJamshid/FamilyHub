@@ -1,6 +1,6 @@
 # ADR 0006: Built-in core integrations, MCP for plug-ins and Home Assistant
 
-- **Status:** Accepted (2026-12-24). Full rules are in BUILD_SPEC §72.
+- **Status:** Accepted (2026-12-24). MCP client implemented in Phase 4b.4. Full rules are in BUILD_SPEC §72.
 
 ## Context
 
@@ -35,3 +35,18 @@ itself the application, with its own tool registry.
 - The tool interface uses MCP-compatible definitions, so MCP tools slot in later.
 - Home Assistant needs no custom device API wrapper, only the safety layer and event
   listener.
+
+## Implementation notes (Phase 4b.4)
+
+- **Platform servers** (local programs, or URLs the operator trusts) are listed only in
+  `MCP_SERVERS_FILE`. A family owner can switch one on but can't define one, because a local
+  program runs with the server's own rights.
+- **Remote servers** are `https://` URLs that a family owner adds. They are held to the
+  public-address rule when added and again before every call, redirects are not followed,
+  and tokens are sealed per tenant and server.
+- **Tools:** each discovered tool starts off. When on, it needs `mcp.use` (never given to
+  children), its arguments are validated against the server's JSON Schema, and it runs
+  only after the member confirms, unless the owner marked it read-only. A server's own
+  read-only hint is shown, not trusted.
+- **Isolation:** tools are looked up per request from the tenant's own rows (FORCE RLS), so
+  one family's tools are never offered to, or callable by, another.

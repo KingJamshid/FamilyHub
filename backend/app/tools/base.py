@@ -82,6 +82,9 @@ class ToolDefinition:
     available: Availability = _always
     # Human-readable description of a specific call, shown in confirmations.
     summarise: Summary = field(default=lambda args: "")
+    # For tools described at runtime (MCP): the schema shown to the model. input_model
+    # must then validate against the same schema.
+    json_schema: dict[str, Any] | None = None
 
     def __post_init__(self) -> None:
         if self.risk is Risk.HIGH and not self.requires_confirmation:
@@ -93,6 +96,8 @@ class ToolDefinition:
         return self.name.replace(".", "_")
 
     def parameters_schema(self) -> dict[str, Any]:
+        if self.json_schema is not None:  # tools described at runtime (MCP)
+            return self.json_schema
         schema = self.input_model.model_json_schema()
         schema.pop("title", None)
         return schema

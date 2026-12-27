@@ -38,6 +38,13 @@ test("connections page offers calendar links and rejects bad ones", async ({ pag
   await expect(page.getByRole("alert")).toContainText("webcal:// or https://");
   await expect(page.getByTestId("connection")).toHaveCount(0);
 
+  // MCP servers: only public https addresses are accepted.
+  await expect(page.getByRole("heading", { name: "Extra tools (MCP)" })).toBeVisible();
+  await page.getByLabel("Server name").fill("Club tools");
+  await page.getByLabel("Address (https://…)").fill("http://localhost:9000/mcp");
+  await page.getByRole("button", { name: "Add server" }).click();
+  await expect(page.getByRole("alert").last()).toContainText("must start with https://");
+
   // Coming back from Microsoft sign-in shows the outcome.
   await page.goto("/integrations?microsoft=cancelled");
   await expect(page.getByRole("status")).toHaveText("Microsoft sign-in was cancelled.");

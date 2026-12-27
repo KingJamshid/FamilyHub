@@ -459,6 +459,38 @@ Set `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD` and `SMTP_FROM` i
 `backend/.env`. Port 587 uses STARTTLS and port 465 uses TLS. Leave `SMTP_HOST` empty to
 turn email off.
 
+### MCP servers (extra tools, optional)
+
+MCP servers give Jarvis more tools. Families switch them on under **Connections > Extra
+tools (MCP)**. Every tool starts switched off. Once on, Jarvis asks before each use unless
+the owner ticks **read-only**. Children can't use these tools.
+
+There are two kinds:
+
+- **Remote servers (added by a family owner):** an `https://` address on the public
+  internet, with an optional access token. The token is stored encrypted. Private and
+  local addresses are refused.
+- **Local programs (added only by you, the operator):** a program on this PC can do
+  anything your user account can, so these are never added through the web app. List them
+  in a JSON file and point `MCP_SERVERS_FILE` in `backend/.env` at it:
+
+  ```json
+  [
+    {
+      "key": "files",
+      "name": "Family documents folder",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "C:\\Family\\Shared"]
+    },
+    { "key": "weather", "name": "Weather", "url": "https://example.com/mcp" }
+  ]
+  ```
+
+  Each entry has either `command` (with optional `args` and `env`) or `url` (with optional
+  `headers`). Local programs get only a minimal environment (PATH and similar) plus their
+  own `env`, never Jarvis's database passwords or keys. A family owner then chooses
+  **Add <name>** to switch the server on for their family.
+
 ### Telegram (optional)
 
 Telegram is an optional secondary channel, useful for example for family group chats.

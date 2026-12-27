@@ -20,6 +20,7 @@ from app.database.entities.knowledge import (
     Memory,
     UsageRecord,
 )
+from app.database.entities.mcp import McpServer, McpTool
 from app.database.entities.messaging import (
     ChannelIdentity,
     ChannelLinkAttempt,
@@ -69,6 +70,8 @@ __all__ = [
     "Job",
     "JobQueueEntry",
     "LoginAttempt",
+    "McpServer",
+    "McpTool",
     "Memory",
     "Permission",
     "PushSubscription",

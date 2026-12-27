@@ -16,6 +16,8 @@ import type {
   IntegrationAvailability,
   InvitationPreview,
   LinkStarted,
+  McpServerItem,
+  McpToolItem,
   Me,
   Member,
   MyMembership,
@@ -313,3 +315,22 @@ export const cancelReminder = (id: string) =>
 export const getBriefing = () => apiRequest<BriefingSetting>("/api/v1/briefing");
 export const setBriefing = (setting: { enabled: boolean; at: string }) =>
   apiRequest<BriefingSetting>("/api/v1/briefing", { method: "PUT", body: setting });
+
+// --- MCP servers ------------------------------------------------------------------------
+
+export const listMcpServers = () => apiRequest<McpServerItem[]>("/api/v1/mcp/servers");
+export const listMcpPlatform = () =>
+  apiRequest<{ key: string; name: string }[]>("/api/v1/mcp/platform");
+export const addMcpRemote = (server: { name: string; url: string; token?: string }) =>
+  apiRequest<McpServerItem>("/api/v1/mcp/servers", { method: "POST", body: server });
+export const addMcpPlatform = (key: string) =>
+  apiRequest<McpServerItem>("/api/v1/mcp/servers/platform", { method: "POST", body: { key } });
+export const refreshMcpServer = (id: string) =>
+  apiRequest<McpServerItem>(`/api/v1/mcp/servers/${enc(id)}/refresh`, { method: "POST" });
+export const setMcpTool = (serverId: string, toolId: string, enabled: boolean, readOnly: boolean) =>
+  apiRequest<McpToolItem>(`/api/v1/mcp/servers/${enc(serverId)}/tools/${enc(toolId)}`, {
+    method: "PUT",
+    body: { enabled, read_only: readOnly },
+  });
+export const removeMcpServer = (id: string) =>
+  apiRequest<undefined>(`/api/v1/mcp/servers/${enc(id)}`, { method: "DELETE" });

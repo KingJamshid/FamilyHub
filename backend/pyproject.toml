@@ -26,6 +26,8 @@ dependencies = [
     "beautifulsoup4>=4.15.0",
     "pywebpush>=2.5.0",
     "aiosmtplib>=5.1.5",
+    "mcp>=2.4.1",
+    "jsonschema>=4.26.0",
 ]
 
 [dependency-groups]

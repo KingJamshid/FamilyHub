@@ -143,7 +143,7 @@ async def execute(
     registry: ToolRegistry, tool_ctx: ToolContext, name: str, raw_arguments: dict[str, Any]
 ) -> Outcome:
     ctx = tool_ctx.ctx
-    tool = registry.get(name)
+    tool = await registry.lookup(tool_ctx, name)
     args_hash = arguments_hash(name, raw_arguments)
     if tool is None:
         await _log(tool_ctx, None, name, args_hash, "invalid", error_code="UNKNOWN_TOOL")
@@ -264,7 +264,7 @@ async def decide_confirmation(
         ).scalar_one_or_none()
         if pending is None or pending.expires_at <= datetime.now(UTC):
             raise NotFoundError
-        tool = registry.get(pending.tool_name)
+        tool = await registry.lookup(tool_ctx, pending.tool_name)
         if tool is None:
             raise NotFoundError
         arguments = dict(pending.arguments)

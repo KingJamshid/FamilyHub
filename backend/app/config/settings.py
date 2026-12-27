@@ -82,6 +82,10 @@ class Settings(BaseSettings):
     # Where Microsoft sends the user back after consent (the API's callback URL).
     public_api_url: str = "http://localhost:5173"
 
+    # MCP servers the operator allows (local programs or URLs); families can switch them
+    # on. JSON list, see Documents/PREREQUISITES.md. Empty = none.
+    mcp_servers_file: str = ""
+
     # --- Messaging and delivery (Phase 4b, ADR 0008) ---
     # Hard block (BUILD_SPEC §70.4): while false, nothing chargeable is ever sent.
     allow_paid_messages: bool = False

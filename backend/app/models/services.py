@@ -19,6 +19,7 @@ class AIServices:
 
 def default_tools() -> ToolRegistry:
     # Local imports: tool modules import model types.
+    from app.integrations.mcp_service import mcp_tools
     from app.tools.calendar import CALENDAR_CREATE, CALENDAR_DELETE, CALENDAR_LIST, CALENDAR_UPDATE
     from app.tools.email import EMAIL_DRAFT, EMAIL_READ, EMAIL_SEARCH, EMAIL_SEND
     from app.tools.reminders import REMINDERS_CANCEL, REMINDERS_CREATE, REMINDERS_LIST
@@ -39,7 +40,9 @@ def default_tools() -> ToolRegistry:
             REMINDERS_CREATE,
             REMINDERS_LIST,
             REMINDERS_CANCEL,
-        ]
+        ],
+        # Each family's switched-on MCP tools, looked up per request.
+        sources=[mcp_tools],
     )
 
 

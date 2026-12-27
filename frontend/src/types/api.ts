@@ -352,3 +352,23 @@ export interface BriefingSetting {
   enabled: boolean;
   at: string; // "HH:MM:SS"
 }
+
+export interface McpToolItem {
+  id: string;
+  name: string;
+  description: string;
+  enabled: boolean;
+  read_only: boolean;
+  missing: boolean;
+}
+
+export interface McpServerItem {
+  id: string;
+  name: string;
+  kind: "platform" | "remote";
+  url: string | null;
+  status: "active" | "error";
+  last_error: string | null;
+  refreshed_at: string | null;
+  tools: McpToolItem[];
+}

@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 
+import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
@@ -220,6 +221,8 @@ export default function IntegrationsPage() {
           )}
         </div>
       )}
+
+      {available.data?.encryption && <McpServersCard />}
     </div>
   );
 }

@@ -85,6 +85,8 @@ class World:
     channel_identity_id: uuid.UUID | None = None
     push_subscription_id: uuid.UUID | None = None
     reminder_id: uuid.UUID | None = None
+    mcp_server_id: uuid.UUID | None = None
+    mcp_tool_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -109,6 +111,8 @@ class World:
             self.channel_identity_id,
             self.push_subscription_id,
             self.reminder_id,
+            self.mcp_server_id,
+            self.mcp_tool_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -414,6 +418,39 @@ async def _alice_channels(engine: AsyncEngine, alice: Actor) -> tuple[uuid.UUID,
         return identity.id, subscription.id
 
 
+async def _family_mcp(engine: AsyncEngine, alice: Actor) -> tuple[uuid.UUID, uuid.UUID]:
+    """A remote MCP server Family A added, with one tool (never contacted in tests)."""
+    from app.database.entities import McpServer, McpTool
+    from app.tenancy.transactions import tenant_transaction
+
+    async with transaction(engine) as session:
+        ctx = await resolve_tenant_context(
+            session, UserContext(alice.user_id, alice.session_id), alice.tenant_id
+        )
+    assert ctx is not None
+    async with tenant_transaction(engine, ctx) as session:
+        server = McpServer(
+            tenant_id=ctx.tenant_id,
+            slug="recipes",
+            display_name="Smith recipes",
+            kind="remote",
+            url="https://mcp.example.com/recipes",
+            created_by_membership_id=ctx.membership_id,
+        )
+        session.add(server)
+        await session.flush()
+        tool = McpTool(
+            tenant_id=ctx.tenant_id,
+            server_id=server.id,
+            name="find_recipe",
+            description="Find a family recipe",
+            input_schema={"type": "object", "properties": {"q": {"type": "string"}}},
+        )
+        session.add(tool)
+        await session.flush()
+        return server.id, tool.id
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -484,6 +521,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
             {"text": "Water the plants", "remind_at": "2030-01-01T09:00:00Z", "repeat": "weekly"},
         )
         reminder_id = uuid.UUID(str(reminder["id"]))
+        mcp_server_id, mcp_tool_id = await _family_mcp(engine, alice)
         calendar = await _post(
             client,
             alice,
@@ -552,4 +590,6 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         channel_identity_id=channel_identity_id,
         push_subscription_id=push_subscription_id,
         reminder_id=reminder_id,
+        mcp_server_id=mcp_server_id,
+        mcp_tool_id=mcp_tool_id,
     )
