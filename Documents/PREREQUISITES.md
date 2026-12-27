@@ -317,7 +317,10 @@ Microsoft account.
 4. Under **API permissions > Add a permission > Microsoft Graph > Delegated permissions**, add:
    `offline_access`, `openid`, `email`, `User.Read`, `Mail.ReadWrite`, `Mail.Send` and
    `Calendars.ReadWrite`. No admin consent is needed for personal accounts.
-5. Restart the API. Each adult then goes to **Integrations > Connect Microsoft** and signs in.
+5. Put both values in `backend/.env` (this is a server setting, not something in the
+   app's Settings page), then restart the API. Each adult then goes to **Connections >
+   Outlook email and calendar > Connect Microsoft** and signs in. Until this is done,
+   that card says Outlook sign-in isn't set up.
 
 `PUBLIC_API_URL` (default `http://localhost:5173`) must match the redirect URI's origin. If you
 serve Jarvis at another address, add that redirect URI to the registration too.
@@ -326,9 +329,9 @@ What Jarvis does with it:
 
 - Each person connects their own account. It's always private to them, and children can't
   connect one.
-- It can search, read and draft email, and add events to the person's calendar, without asking.
-- **Sending an email, or changing or deleting an event, always waits for the person to press
-  Confirm.** A child's request also needs a parent's approval.
+- It can search, read and draft email without asking.
+- **Sending an email, or adding, changing or deleting an event, always waits for the person
+  to press Confirm.** A child's request also needs a parent's approval.
 - Tokens are encrypted in the database and refreshed on the server. To disconnect, remove the
   connection in Jarvis. To revoke access completely, also remove the app at
   <https://account.live.com/consent/Manage> (personal accounts).

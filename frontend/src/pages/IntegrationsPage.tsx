@@ -144,7 +144,7 @@ function AddCalendarLink({ canShare }: { canShare: boolean }) {
   );
 }
 
-function ConnectMicrosoft({ connected }: { connected: boolean }) {
+function ConnectMicrosoft({ connected, ready }: { connected: boolean; ready: boolean }) {
   const start = useMutation({
     mutationFn: jarvis.startMicrosoft,
     onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
@@ -154,12 +154,23 @@ function ConnectMicrosoft({ connected }: { connected: boolean }) {
       <p className="mb-4 text-sm text-slate-600">
         For Outlook.com, Hotmail and Microsoft 365 accounts. Jarvis can search and read your email,
         write drafts and manage your calendar. It always asks you to confirm before sending an email
-        or changing or deleting an event. Only you can use your account.
+        or adding, changing or deleting an event. Only you can use your account.
       </p>
-      <ErrorText error={start.error} />
-      <Button onClick={() => start.mutate()} disabled={start.isPending}>
-        {connected ? "Reconnect Microsoft" : "Connect Microsoft"}
-      </Button>
+      {ready ? (
+        <>
+          <ErrorText error={start.error} />
+          <Button onClick={() => start.mutate()} disabled={start.isPending}>
+            {connected ? "Reconnect Microsoft" : "Connect Microsoft"}
+          </Button>
+        </>
+      ) : (
+        <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          Outlook sign-in isn't set up on this Jarvis yet. Whoever runs the server adds a free
+          Microsoft app registration (MICROSOFT_CLIENT_ID and MICROSOFT_CLIENT_SECRET in
+          backend/.env) and restarts it. See "Microsoft 365 email and calendar" in
+          Documents/PREREQUISITES.md.
+        </p>
+      )}
     </Card>
   );
 }
@@ -238,8 +249,8 @@ export default function IntegrationsPage() {
           {permissions.has("calendar.read") && (
             <AddCalendarLink canShare={permissions.has("admin.integrations")} />
           )}
-          {available.data.microsoft && permissions.has("email.read") && (
-            <ConnectMicrosoft connected={hasMicrosoft} />
+          {permissions.has("email.read") && (
+            <ConnectMicrosoft connected={hasMicrosoft} ready={available.data.microsoft} />
           )}
           {permissions.has("calendar.read") && <ConnectICloud />}
           {permissions.has("email.read") && <ConnectEmail />}
