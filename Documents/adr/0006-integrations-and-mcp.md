@@ -50,3 +50,19 @@ itself the application, with its own tool registry.
   read-only hint is shown, not trusted.
 - **Isolation:** tools are looked up per request from the tenant's own rows (FORCE RLS), so
   one family's tools are never offered to, or callable by, another.
+
+## Implementation notes (Phase 5.4): Jarvis as an MCP server
+
+- **Endpoint:** stateless streamable HTTP at `/mcp`, authenticated by a personal access
+  token on every request before the MCP layer sees it. Session cookies and JWTs are not
+  accepted there.
+- **Tokens** belong to one membership (`jv_<user id>_<secret>`, 90 days by default). Only
+  a SHA-256 hash and the last six characters are stored. The user id lets the lookup run
+  under that user's own RLS context (a SELECT-only policy over their own memberships), so
+  no RLS bypass or SECURITY DEFINER function is needed. The membership and tenant are
+  re-validated on every call; revoking takes effect immediately. Children can't create
+  tokens, and a child membership's token is refused.
+- **Tools:** only those that never need a confirmation or a guardian's approval, since an
+  MCP client can't press Confirm. Tools from the family's own MCP servers are not
+  re-exported. Calls go through the normal executor (permissions, validation, timeouts,
+  `tool_executions` records).

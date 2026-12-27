@@ -579,6 +579,48 @@ Jarvis gives the model the family's first names as hints, because small speech m
 often mishear short names ("Dan" as "down"). On this PC the base model transcribes a
 short message in about 2 seconds on the CPU. An NVIDIA GPU is optional.
 
+### Cloud AI (optional, paid per use)
+
+Jarvis works fully offline with local models. If you want a stronger model for some
+questions, you can add Claude:
+
+1. Create an API key at <https://platform.claude.com> (usage is billed per token). Claude
+   Opus 5 costs about $5 per million input tokens and $25 per million output tokens; a
+   typical chat question costs about a cent.
+2. In `backend/.env`, set `ALLOW_CLOUD_MODELS=true` and `ANTHROPIC_API_KEY=...`, then
+   restart the API.
+3. Each family's owner chooses in **Settings > AI and privacy**:
+   - **Off** (the default): nothing leaves this computer.
+   - **General questions only:** a question goes to Claude only if no family data is
+     involved. That means no memories, facts or documents were found for it, nothing
+     earlier in that conversation was answered locally, and only internet tools (web
+     search and pages) are offered. The family's name and the person's first name are
+     included.
+   - **Everything:** Claude may see whatever Jarvis would show the local model, including
+     memories, documents and tool results.
+
+Every answer shows which model produced it and why. The usage records include an
+estimated cost for each cloud answer. Refused requests are automatically retried on a
+suitable fallback model. Voice and document indexing always stay local.
+
+### Use Jarvis from other AI apps (MCP)
+
+Apps that support MCP over HTTP (Claude Desktop, Claude Code, some IDEs) can use Jarvis's
+tools as you. Nothing to install on the Jarvis side:
+
+1. In **Settings > Use Jarvis from other AI apps**, create a token and copy it. It is shown
+   once and expires after 90 days. Children can't create tokens.
+2. In the other app, add a streamable HTTP MCP server at `http://<this PC>:8000/mcp` (or
+   your public HTTPS address) with the header `Authorization: Bearer <token>`. For example,
+   with Claude Code:
+   `claude mcp add --transport http jarvis http://localhost:8000/mcp --header "Authorization: Bearer jv_..."`
+3. Revoke the token in Settings when you stop using that app. It stops working at once.
+
+A token acts as you in the family that was active when you made it, with your permissions.
+Only tools that never need a confirmation are offered (calendars, reminders, email search
+and drafts, web pages); sending email or changing existing events must still be confirmed
+in Jarvis itself. Every call is recorded with your other tool activity.
+
 ### Home Assistant
 
 You need an existing Home Assistant instance reachable from this machine, plus a long-lived access

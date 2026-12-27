@@ -378,3 +378,25 @@ export interface ChatResponse {
   conversation_id: string;
   message: ChatMessageRecord;
 }
+
+export type CloudPolicy = "off" | "general" | "all";
+
+export interface AiSettings {
+  cloud_available: boolean;
+  cloud_model: string | null;
+  cloud_ai: CloudPolicy;
+  can_change: boolean;
+}
+
+export interface AccessTokenItem {
+  id: string;
+  name: string;
+  hint: string;
+  created_at: string;
+  expires_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface CreatedAccessToken extends AccessTokenItem {
+  token: string;
+}

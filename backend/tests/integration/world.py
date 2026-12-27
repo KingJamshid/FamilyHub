@@ -87,6 +87,7 @@ class World:
     reminder_id: uuid.UUID | None = None
     mcp_server_id: uuid.UUID | None = None
     mcp_tool_id: uuid.UUID | None = None
+    access_token_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -113,6 +114,7 @@ class World:
             self.reminder_id,
             self.mcp_server_id,
             self.mcp_tool_id,
+            self.access_token_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -522,6 +524,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         )
         reminder_id = uuid.UUID(str(reminder["id"]))
         mcp_server_id, mcp_tool_id = await _family_mcp(engine, alice)
+        access_token = await _post(client, alice, "/api/v1/access-tokens", {"name": "Laptop"})
         calendar = await _post(
             client,
             alice,
@@ -592,4 +595,5 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         reminder_id=reminder_id,
         mcp_server_id=mcp_server_id,
         mcp_tool_id=mcp_tool_id,
+        access_token_id=uuid.UUID(access_token["id"]),
     )

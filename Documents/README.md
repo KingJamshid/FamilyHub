@@ -12,8 +12,8 @@ All project documentation lives in this `Documents/` folder:
 
 Messaging: **WhatsApp is the primary channel** (BUILD_SPEC §70), with Telegram optional.
 
-**Status:** Phase 4a complete (tools, web search, iPhone/iCal calendars, Outlook mail and
-calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is next.
+**Status:** Phases 1-4 complete, and Phase 5 except Home Assistant (documents, voice,
+optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
 
 ### What works today
 
@@ -66,8 +66,13 @@ calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is 
   Reply YES or NO when Jarvis asks before doing something, and SWITCH to change family.
 - **Extra tools through MCP servers:** owners switch individual tools on in **Connections**.
   Jarvis asks before using any tool that isn't marked read-only.
+- **Use Jarvis from other AI apps:** create a personal access token in Settings, and apps
+  like Claude Desktop can use Jarvis's tools as you over MCP
+  ([setup](PREREQUISITES.md#use-jarvis-from-other-ai-apps-mcp)).
 - **Voice:** talk to Jarvis with the 🎤 button in Chat, or send a WhatsApp voice note.
   Jarvis can also read its replies aloud. Speech is processed on this PC, never in the cloud.
+- **Optional cloud AI (Claude):** off by default. Each family's owner can allow it for
+  general questions only (family data stays local) or for everything.
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

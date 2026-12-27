@@ -16,6 +16,7 @@ export default defineConfig({
       "/api": { target: apiTarget, ws: true },
       "/health": apiTarget,
       "/ready": apiTarget,
+      "/mcp": apiTarget, // Jarvis as an MCP server, for other AI apps
     },
   },
   test: {

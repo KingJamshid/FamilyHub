@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import case, func, select, update
+from sqlalchemy import case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.agent.prompts import Persona, build_messages, wrap_tool_result
@@ -259,6 +259,7 @@ async def _finish(
                     completion_tokens=u.completion_tokens,
                     duration_ms=u.duration_ms,
                     succeeded=succeeded,
+                    cost_estimate=u.cost_estimate,
                 )
             )
 
@@ -344,8 +345,12 @@ async def chat_turn(
         retrieved = await retrieve(session, ctx, router, content)
         persona = await _persona(session, ctx)
         history = await _history(session, conversation.id, user_message.id)
+        policy = await cloud_policy(session, ctx)
+        cloud_reason, local_note = await _cloud_decision(
+            session, policy, conversation.id, user_message.id, bool(retrieved.sources)
+        )
         try:
-            choice = router.choose()
+            choice = router.choose(cloud_reason=cloud_reason, local_note=local_note)
         except ModelNotConfiguredError:
             choice = None
         assistant = ConversationMessage(
@@ -377,6 +382,10 @@ async def chat_turn(
     # 2. The agent loop. No database transaction is open while the model runs.
     tool_ctx = ToolContext(engine, ctx, settings, ai.secrets, conversation_id=conversation_id_value)
     offered = await ai.tools.available_for(tool_ctx)
+    if not choice.provider.is_local and policy == "general":
+        # A general question sent to the cloud gets only internet tools, never ones that
+        # read the family's calendars, email, reminders or MCP servers.
+        offered = [t for t in offered if set(t.data_scopes) <= {"internet"}]
     messages = build_messages(persona, retrieved, history, content, tools_available=bool(offered))
     yield {"type": "status", "status": "thinking"}
     parts: list[str] = []
@@ -498,6 +507,54 @@ async def chat_turn(
         sources=sources,
     )
     yield {"type": "done", "message_id": str(assistant_id), "status": status}
+
+
+CLOUD_POLICIES = ("off", "general", "all")
+
+
+async def cloud_policy(session: AsyncSession, ctx: TenantContext) -> str:
+    """The family's choice: "off" (default), "general" (only turns with no family data)
+    or "all". The operator must also have enabled a cloud model (the router knows)."""
+    settings = (
+        await session.execute(select(Tenant.settings).where(Tenant.id == ctx.tenant_id))
+    ).scalar_one()
+    policy = (settings or {}).get("cloud_ai", "off")
+    return policy if policy in CLOUD_POLICIES else "off"
+
+
+async def _cloud_decision(
+    session: AsyncSession,
+    policy: str,
+    conversation_id: uuid.UUID,
+    current_message_id: uuid.UUID,
+    has_family_context: bool,
+) -> tuple[str | None, str | None]:
+    """(cloud reason, local note) for this turn. In "general" mode a turn may use the
+    cloud only if nothing from the family is involved: no memories, facts or documents
+    were retrieved, and no earlier answer in this conversation came from the local model
+    (it may have used family data, which the cloud would then see in the history)."""
+    if policy == "all":
+        return "cloud model (the family allows cloud AI for everything)", None
+    if policy == "off":
+        return None, "the family keeps AI on this computer"
+    earlier_local = (
+        await session.execute(
+            select(func.count())
+            .select_from(ConversationMessage)
+            .where(
+                ConversationMessage.conversation_id == conversation_id,
+                ConversationMessage.role == "assistant",
+                ConversationMessage.id != current_message_id,
+                or_(
+                    ConversationMessage.model.is_(None),
+                    ConversationMessage.model.not_like("anthropic/%"),
+                ),
+            )
+        )
+    ).scalar_one()
+    if has_family_context or earlier_local:
+        return None, "family data involved, so it stayed on this computer"
+    return "cloud model (a general question with no family data)", None
 
 
 async def decide_and_record(

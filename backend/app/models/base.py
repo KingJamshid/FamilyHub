@@ -48,6 +48,8 @@ class Usage:
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
     duration_ms: int | None = None
+    # Estimated cost in US dollars (cloud providers; local models cost nothing).
+    cost_estimate: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)

@@ -7,10 +7,13 @@ import structlog
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from app.api import websocket
 from app.api.errors import PermissionDeniedError, error_body, register_error_handlers
 from app.api.routes import (
+    access_tokens,
     auth,
     chat,
     confirmations,
@@ -26,10 +29,12 @@ from app.api.routes import (
     vaults,
     webhooks,
 )
+from app.api.routes import ai as ai_routes  # `ai` is create_app's parameter
 from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
 from app.diagnostics import format_results, startup_checks
+from app.mcp_server import JarvisMcp
 from app.messaging.base import MessagingChannel
 from app.messaging.channels import build_channels
 from app.models.services import AIServices, build_ai_services
@@ -57,6 +62,16 @@ async def calendar_text(app: FastAPI, ctx: TenantContext, day: date) -> str:
     tool_ctx = ToolContext(app.state.engine, ctx, app.state.settings, app.state.ai.secrets)
     result = await list_events(tool_ctx, ListEventsArgs(start_date=day, days=1))
     return result.content
+
+
+class _McpEndpoint:
+    """An ASGI app (not a request handler), so MCP can stream its own responses."""
+
+    def __init__(self, app: FastAPI) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        await self._app.state.mcp_server.asgi(scope, receive, send)
 
 
 def create_app(
@@ -91,11 +106,15 @@ def create_app(
                 ),
             }
             worker = asyncio.create_task(worker_loop(app.state.engine, handlers))
+        jarvis_mcp = JarvisMcp(app)
+        app.state.mcp_server = jarvis_mcp
+        await jarvis_mcp.start()
         try:
             yield
         finally:
             await stop_worker(worker)
             await webhooks.drain()  # let in-flight WhatsApp messages finish
+            await jarvis_mcp.stop()
             await app.state.engine.dispose()
 
     app = FastAPI(
@@ -127,6 +146,8 @@ def create_app(
         tasks,
         vaults,
         chat,
+        ai_routes,
+        access_tokens,
         confirmations,
         integrations,
         mcp,
@@ -136,6 +157,9 @@ def create_app(
     ):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     app.include_router(websocket.router)
+
+    # Jarvis's own tools for other AI apps, with a personal access token (app/mcp_server.py).
+    app.router.routes.append(Route("/mcp", _McpEndpoint(app), methods=["GET", "POST", "DELETE"]))
     return app
 
 

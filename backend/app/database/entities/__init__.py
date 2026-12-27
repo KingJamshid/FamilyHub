@@ -20,7 +20,7 @@ from app.database.entities.knowledge import (
     Memory,
     UsageRecord,
 )
-from app.database.entities.mcp import McpServer, McpTool
+from app.database.entities.mcp import AccessToken, McpServer, McpTool
 from app.database.entities.messaging import (
     ChannelIdentity,
     ChannelLinkAttempt,
@@ -53,6 +53,7 @@ from app.database.entities.vaults import StoredObject, Vault, VaultMember
 
 __all__ = [
     "AccessCode",
+    "AccessToken",
     "Approval",
     "AuditEvent",
     "AuthSession",

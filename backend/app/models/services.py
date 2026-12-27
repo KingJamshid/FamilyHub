@@ -54,12 +54,19 @@ def build_ai_services(settings: Settings) -> AIServices:
         timeout=settings.ollama_timeout_seconds,
         dimensions=settings.embedding_dimensions,
     )
+    cloud = None
+    if settings.allow_cloud_models and settings.anthropic_api_key.get_secret_value():
+        from app.models.anthropic_provider import AnthropicProvider
+
+        cloud = AnthropicProvider(settings.anthropic_api_key.get_secret_value())
     router = ModelRouter(
         local_llm=ollama,
         chat_model=settings.default_chat_model,
         reasoning_model=settings.default_reasoning_model,
         embedder=ollama,
         embedding_model=settings.default_embedding_model,
+        cloud_llm=cloud,
+        cloud_model=settings.cloud_chat_model if cloud else None,
     )
     return AIServices(
         router=router,

@@ -48,6 +48,8 @@ SELF_SCOPED = {
     # Add an MCP server to the caller's own tenant (URL or operator key; no foreign ids).
     ("POST", "/api/v1/mcp/servers"),
     ("POST", "/api/v1/mcp/servers/platform"),
+    ("PUT", "/api/v1/ai/settings"),  # the caller's own tenant
+    ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }
 # Parameterless reads swept for leaked identifiers.
@@ -80,6 +82,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/mcp/servers"),
     ("GET", "/api/v1/mcp/platform"),
     ("GET", "/api/v1/voice/config"),
+    ("GET", "/api/v1/ai/settings"),
+    ("GET", "/api/v1/access-tokens"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -125,6 +129,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.reminder_id is not None
     assert world.mcp_server_id is not None
     assert world.mcp_tool_id is not None
+    assert world.access_token_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -147,6 +152,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "reminder_id": world.reminder_id,
         "server_id": world.mcp_server_id,
         "tool_id": world.mcp_tool_id,
+        "token_id": world.access_token_id,
     }
 
 

@@ -47,6 +47,7 @@ FORCED_RLS = {
     "deliveries",
     "mcp_servers",
     "mcp_tools",
+    "access_tokens",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {

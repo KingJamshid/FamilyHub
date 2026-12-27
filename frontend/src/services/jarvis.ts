@@ -1,4 +1,8 @@
 import type {
+  AccessTokenItem,
+  AiSettings,
+  CloudPolicy,
+  CreatedAccessToken,
   Approval,
   BriefingSetting,
   ChannelIdentity,
@@ -368,3 +372,16 @@ export const sendVoice = (audio: Blob, conversationId: string | null) =>
   });
 export const speakMessage = (messageId: string) =>
   apiPostForBlob("/api/v1/speech", { message_id: messageId });
+
+// --- AI settings ----------------------------------------------------------------------
+
+export const getAiSettings = () => apiRequest<AiSettings>("/api/v1/ai/settings");
+export const setAiSettings = (cloudAi: CloudPolicy) =>
+  apiRequest<AiSettings>("/api/v1/ai/settings", { method: "PUT", body: { cloud_ai: cloudAi } });
+
+// Personal access tokens, for using Jarvis's tools from another AI app (MCP).
+export const listAccessTokens = () => apiRequest<AccessTokenItem[]>("/api/v1/access-tokens");
+export const createAccessToken = (name: string, days: number | null) =>
+  apiRequest<CreatedAccessToken>("/api/v1/access-tokens", { method: "POST", body: { name, days } });
+export const revokeAccessToken = (id: string) =>
+  apiRequest<undefined>(`/api/v1/access-tokens/${enc(id)}`, { method: "DELETE" });

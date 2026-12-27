@@ -64,7 +64,11 @@ class Settings(BaseSettings):
     # Background worker for document ingestion and other jobs (in-process for now).
     run_background_worker: bool = True
 
+    # Cloud AI (Phase 5): off unless the operator sets a key and allows it. Each family's
+    # owner then decides whether (and for what) their family uses it.
     allow_cloud_models: bool = False
+    anthropic_api_key: SecretStr = SecretStr("")
+    cloud_chat_model: str = "claude-opus-5"
 
     storage_root: str = "./var/storage"
 
