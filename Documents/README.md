@@ -71,8 +71,9 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   ([setup](PREREQUISITES.md#use-jarvis-from-other-ai-apps-mcp)).
 - **Voice:** talk to Jarvis with the 🎤 button in Chat, or send a WhatsApp voice note.
   Jarvis can also read its replies aloud. Speech is processed on this PC, never in the cloud.
-- **Optional cloud AI (Claude):** off by default. Each family's owner can allow it for
-  general questions only (family data stays local) or for everything.
+- **Optional cloud AI (Claude or OpenAI):** off by default. Each family or business adds
+  its own API key in Settings, picks a model, and allows it for general questions only
+  (family data stays local) or for everything.
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

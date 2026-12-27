@@ -581,27 +581,38 @@ short message in about 2 seconds on the CPU. An NVIDIA GPU is optional.
 
 ### Cloud AI (optional, paid per use)
 
-Jarvis works fully offline with local models. If you want a stronger model for some
-questions, you can add Claude:
+Jarvis works fully offline with local models. If you want a stronger, faster model, each
+family or business can use its own Claude or OpenAI account (one at a time).
 
-1. Create an API key at <https://platform.claude.com> (usage is billed per token). Claude
-   Opus 5 costs about $5 per million input tokens and $25 per million output tokens; a
-   typical chat question costs about a cent.
-2. In `backend/.env`, set `ALLOW_CLOUD_MODELS=true` and `ANTHROPIC_API_KEY=...`, then
-   restart the API.
-3. Each family's owner chooses in **Settings > AI and privacy**:
+API usage is billed separately from chat subscriptions: a Claude Pro/Max or ChatGPT
+Plus/Pro plan does not include API access, so the account needs prepaid API credits.
+
+1. Allow cloud models on this server: in `backend/.env`, set `ALLOW_CLOUD_MODELS=true`,
+   then restart the API. (This is the server's master switch. With it off, no family can
+   use the cloud.)
+2. Create an API key, and add credits, at <https://platform.claude.com> (Claude) or
+   <https://platform.openai.com> (OpenAI). Usage is billed per token to that account.
+   Claude Opus 5 costs about $5 per million input tokens and $25 per million output
+   tokens, so a typical chat question costs about a cent. The smaller models (Claude
+   Sonnet 5 and Haiku 4.5; GPT-5.4 mini and nano) are faster and cheaper.
+3. The family's owner (or an admin) chooses the provider in **Settings > AI and
+   privacy**, pastes the key and picks a model. Jarvis checks the key with the provider,
+   then stores it encrypted; it is never shown again. A business tenant sets its own key
+   the same way. Adding a key for the other provider replaces the current one.
+4. Then choose when the cloud model may be used:
    - **Off** (the default): nothing leaves this computer.
-   - **General questions only:** a question goes to Claude only if no family data is
+   - **General questions only:** a question goes to the cloud only if no family data is
      involved. That means no memories, facts or documents were found for it, nothing
      earlier in that conversation was answered locally, and only internet tools (web
      search and pages) are offered. The family's name and the person's first name are
      included.
-   - **Everything:** Claude may see whatever Jarvis would show the local model, including
-     memories, documents and tool results.
+   - **Everything:** the cloud model may see whatever Jarvis would show the local model,
+     including memories, documents and tool results.
 
-Every answer shows which model produced it and why. The usage records include an
-estimated cost for each cloud answer. Refused requests are automatically retried on a
-suitable fallback model. Voice and document indexing always stay local.
+Every answer shows which model produced it and why. The usage records include tokens for
+each cloud answer, and an estimated cost for Claude answers. Refused Claude requests are
+automatically retried on a suitable fallback model. Voice and document indexing always
+stay local.
 
 ### Use Jarvis from other AI apps (MCP)
 

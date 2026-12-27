@@ -378,6 +378,13 @@ export const speakMessage = (messageId: string) =>
 export const getAiSettings = () => apiRequest<AiSettings>("/api/v1/ai/settings");
 export const setAiSettings = (cloudAi: CloudPolicy) =>
   apiRequest<AiSettings>("/api/v1/ai/settings", { method: "PUT", body: { cloud_ai: cloudAi } });
+// The family's own cloud AI key (one provider at a time). Omit apiKey to keep the key.
+export const setAiKey = (provider: string, model: string, apiKey?: string) =>
+  apiRequest<AiSettings>("/api/v1/ai/key", {
+    method: "PUT",
+    body: apiKey ? { provider, model, api_key: apiKey } : { provider, model },
+  });
+export const removeAiKey = () => apiRequest<undefined>("/api/v1/ai/key", { method: "DELETE" });
 
 // Personal access tokens, for using Jarvis's tools from another AI app (MCP).
 export const listAccessTokens = () => apiRequest<AccessTokenItem[]>("/api/v1/access-tokens");

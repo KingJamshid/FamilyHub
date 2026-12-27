@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 
 from app.config.settings import Settings
 from app.integrations.secrets import SecretBox
+from app.models.cloud import CloudProviders
 from app.models.ollama import OllamaProvider
 from app.models.router import ModelRouter
 from app.tools.registry import ToolRegistry
@@ -17,6 +18,8 @@ class AIServices:
     secrets: SecretBox = field(default_factory=lambda: SecretBox([]))
     ollama: OllamaProvider | None = None
     voice: VoiceServices = field(default_factory=VoiceServices)
+    # Each family's own cloud model, built from its key (app/models/cloud.py).
+    cloud: CloudProviders = field(default_factory=CloudProviders)
 
 
 def default_tools() -> ToolRegistry:
@@ -54,19 +57,12 @@ def build_ai_services(settings: Settings) -> AIServices:
         timeout=settings.ollama_timeout_seconds,
         dimensions=settings.embedding_dimensions,
     )
-    cloud = None
-    if settings.allow_cloud_models and settings.anthropic_api_key.get_secret_value():
-        from app.models.anthropic_provider import AnthropicProvider
-
-        cloud = AnthropicProvider(settings.anthropic_api_key.get_secret_value())
     router = ModelRouter(
         local_llm=ollama,
         chat_model=settings.default_chat_model,
         reasoning_model=settings.default_reasoning_model,
         embedder=ollama,
         embedding_model=settings.default_embedding_model,
-        cloud_llm=cloud,
-        cloud_model=settings.cloud_chat_model if cloud else None,
     )
     return AIServices(
         router=router,

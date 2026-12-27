@@ -382,8 +382,17 @@ export interface ChatResponse {
 export type CloudPolicy = "off" | "general" | "all";
 
 export interface AiSettings {
-  cloud_available: boolean;
-  cloud_model: string | null;
+  cloud_allowed: boolean; // the server's switch
+  providers: {
+    id: string;
+    label: string;
+    console: string;
+    models: { id: string; label: string }[];
+  }[];
+  provider: string | null;
+  key_set: boolean;
+  key_hint: string | null;
+  model: string | null;
   cloud_ai: CloudPolicy;
   can_change: boolean;
 }

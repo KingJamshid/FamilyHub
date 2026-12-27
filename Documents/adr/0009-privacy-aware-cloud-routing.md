@@ -11,9 +11,20 @@ family data at all, while others ("when is Lila rowing?") are entirely family da
 ## Decision
 
 - **Two switches, both needed:**
-  - The operator configures a cloud model: `ALLOW_CLOUD_MODELS=true` plus an API key.
-  - Each family's owner or admin (`tenant.manage`) chooses a policy: `off` (the default),
-    `general` or `all`. Children can't change it. Changes are audited.
+  - The operator allows cloud models on the server: `ALLOW_CLOUD_MODELS=true`.
+  - Each family's or business's owner or admin (`tenant.manage`) adds the tenant's own
+    API key for one provider (Claude or OpenAI), picks a model, and chooses a policy: `off` (the default), `general`
+    or `all`. Children can't change it. Changes are audited.
+- **Each tenant pays for its own usage.** The key is checked with the provider before it's
+  saved, sealed to the tenant (like account passwords) in `tenant_ai_keys` (FORCE RLS),
+  and never returned; only its last four characters are shown. One tenant's key is never
+  used for another's turns. One provider at a time: a key for the other provider replaces
+  the current one, and the policy carries over. Removing the key turns the policy back off.
+  There is no server-wide key.
+- **OpenAI specifics:** Chat Completions with streaming and function tools. Tool turns are
+  replayed with ids generated per request, and every call gets a result ("Not run." if it
+  was skipped). Refused, filtered or cut-off answers never run tools. Tokens are recorded,
+  but no cost estimate (prices aren't kept for OpenAI models).
 - **`general` means no family data, decided per turn by Jarvis, not by the model.** A
   turn may go to the cloud only if all three hold:
   - retrieval found no memories, facts or document passages for it;
@@ -27,7 +38,8 @@ family data at all, while others ("when is Lila rowing?") are entirely family da
 - Cloud answers record tokens and an estimated cost in the usage records.
 - **Not routed to the cloud, ever:** voice (speech-to-text and speech) and embeddings,
   which index every document.
-- **Claude specifics:** the default model is `claude-opus-5`, and server-side refusal
+- **Claude specifics:** the default model is `claude-opus-5` (Sonnet 5 and Haiku 4.5 can be
+  chosen, for speed and cost), and server-side refusal
   fallbacks are on. The provider replays its own tool turns exactly (`tool_use` ids, and
   thinking blocks Claude needs back unchanged), and renders any other history as text.
 

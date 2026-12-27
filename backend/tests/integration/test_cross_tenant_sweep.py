@@ -49,6 +49,8 @@ SELF_SCOPED = {
     ("POST", "/api/v1/mcp/servers"),
     ("POST", "/api/v1/mcp/servers/platform"),
     ("PUT", "/api/v1/ai/settings"),  # the caller's own tenant
+    ("PUT", "/api/v1/ai/key"),  # the caller's own tenant
+    ("DELETE", "/api/v1/ai/key"),  # the caller's own tenant
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }

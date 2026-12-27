@@ -3,6 +3,9 @@
 from types import SimpleNamespace
 from typing import Any
 
+import anthropic
+import httpx2
+
 from app.models.anthropic_provider import REFUSED, AnthropicProvider, cost
 from app.models.base import ChatMessage, GenerationOptions, ToolCall, ToolSpec
 
@@ -161,3 +164,25 @@ async def test_refusals_never_run_tools() -> None:
     )
     assert chunks[0].text == REFUSED
     assert chunks[-1].tool_calls == ()
+
+
+async def test_key_check_names_the_problem_without_echoing_the_key() -> None:
+    request = httpx2.Request("GET", "https://api.anthropic.com/v1/models/claude-opus-5")
+
+    def failing(status: int) -> Any:
+        async def retrieve(model: str) -> Any:
+            response = httpx2.Response(status, request=request)
+            error = {401: anthropic.AuthenticationError, 404: anthropic.NotFoundError}[status]
+            raise error("nope", response=response, body=None)
+
+        return SimpleNamespace(models=SimpleNamespace(retrieve=retrieve))
+
+    async def works(model: str) -> Any:
+        return SimpleNamespace(id=model)
+
+    ok = AnthropicProvider("k", client=SimpleNamespace(models=SimpleNamespace(retrieve=works)))
+    assert await ok.check("claude-opus-5") is None
+    bad_key = await AnthropicProvider("k", client=failing(401)).check("claude-opus-5")
+    assert bad_key == "Anthropic didn't accept that API key."
+    no_model = await AnthropicProvider("k", client=failing(404)).check("claude-opus-5")
+    assert no_model == "That model isn't available to this API key."

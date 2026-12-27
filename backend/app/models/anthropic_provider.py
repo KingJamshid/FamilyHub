@@ -1,7 +1,7 @@
 """Claude (Anthropic) as an optional cloud chat provider (BUILD_SPEC §17-18, Phase 5).
 
-Used only when the operator configured an API key and allowed cloud models, *and* the
-family owner chose to (see app/models/router.py and the cloud policy in conversations).
+Used only when the operator allows cloud models and the family's owner added the
+family's own key and chose to (app/models/cloud.py, and the policy in conversations).
 
 Mapping Jarvis's provider-neutral messages to the Messages API:
 * system messages -> the top-level `system` prompt;
@@ -209,6 +209,22 @@ class AnthropicProvider:
                 cost_estimate=cost(model, usage.input_tokens or 0, usage.output_tokens or 0),
             ),
         )
+
+    async def check(self, model: str) -> str | None:
+        """None if this key can use `model`; otherwise a message safe to show."""
+        try:
+            await self._client.models.retrieve(model)
+        except anthropic.AuthenticationError:
+            return "Anthropic didn't accept that API key."
+        except anthropic.PermissionDeniedError:
+            return "That API key isn't allowed to use this model."
+        except anthropic.NotFoundError:
+            return "That model isn't available to this API key."
+        except anthropic.APIConnectionError:
+            return "Couldn't reach Anthropic to check the key. Try again."
+        except anthropic.APIStatusError as exc:
+            return f"Anthropic returned an error ({exc.status_code}). Try again."
+        return None
 
     async def generate(
         self, messages: Sequence[ChatMessage], *, model: str, options: GenerationOptions

@@ -1,5 +1,6 @@
 """Importing this package registers every ORM entity on `Base.metadata`."""
 
+from app.database.entities.ai import TenantAiKey
 from app.database.entities.identity import (
     AuthSession,
     LoginAttempt,
@@ -88,6 +89,7 @@ __all__ = [
     "TaskList",
     "TaskListMember",
     "Tenant",
+    "TenantAiKey",
     "TenantMembership",
     "TenantType",
     "ToolConfirmation",

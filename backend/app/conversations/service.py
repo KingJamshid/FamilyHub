@@ -21,7 +21,7 @@ from datetime import datetime
 from typing import Any
 
 import structlog
-from sqlalchemy import case, func, or_, select, update
+from sqlalchemy import and_, case, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.agent.prompts import Persona, build_messages, wrap_tool_result
@@ -38,6 +38,7 @@ from app.database.entities import (
 from app.memory import service as memory_service
 from app.memory.retrieval import retrieve
 from app.models.base import ChatMessage, GenerationOptions, ModelUnavailableError, ToolCall, Usage
+from app.models.cloud import CLOUD_PROVIDER_NAMES, tenant_cloud
 from app.models.router import ModelNotConfiguredError
 from app.models.services import AIServices
 from app.tasks.recurrence import zone
@@ -346,11 +347,12 @@ async def chat_turn(
         persona = await _persona(session, ctx)
         history = await _history(session, conversation.id, user_message.id)
         policy = await cloud_policy(session, ctx)
+        cloud = await tenant_cloud(session, ctx, settings, ai.secrets, ai.cloud)
         cloud_reason, local_note = await _cloud_decision(
             session, policy, conversation.id, user_message.id, bool(retrieved.sources)
         )
         try:
-            choice = router.choose(cloud_reason=cloud_reason, local_note=local_note)
+            choice = router.choose(cloud=cloud, cloud_reason=cloud_reason, local_note=local_note)
         except ModelNotConfiguredError:
             choice = None
         assistant = ConversationMessage(
@@ -514,7 +516,7 @@ CLOUD_POLICIES = ("off", "general", "all")
 
 async def cloud_policy(session: AsyncSession, ctx: TenantContext) -> str:
     """The family's choice: "off" (default), "general" (only turns with no family data)
-    or "all". The operator must also have enabled a cloud model (the router knows)."""
+    or "all". It applies only once the family has its own key (app/models/cloud.py)."""
     settings = (
         await session.execute(select(Tenant.settings).where(Tenant.id == ctx.tenant_id))
     ).scalar_one()
@@ -547,7 +549,12 @@ async def _cloud_decision(
                 ConversationMessage.id != current_message_id,
                 or_(
                     ConversationMessage.model.is_(None),
-                    ConversationMessage.model.not_like("anthropic/%"),
+                    and_(
+                        *(
+                            ConversationMessage.model.not_like(f"{name}/%")
+                            for name in CLOUD_PROVIDER_NAMES
+                        )
+                    ),
                 ),
             )
         )
