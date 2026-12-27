@@ -1,0 +1,154 @@
+// Jarvis WhatsApp bridge (WHATSAPP_MODE=personal, ADR 0008).
+//
+// Runs Jarvis's WhatsApp number as a linked device (like WhatsApp Web). It only moves
+// text between WhatsApp and the Jarvis API; who someone is and what Jarvis replies are
+// decided by Jarvis. Note: automating a personal account is against WhatsApp's terms and
+// the number can be banned. Use the dedicated Jarvis SIM, never your own number.
+//
+//   WHATSAPP_BRIDGE_SECRET=... npm start      (scan the QR code once: WhatsApp > Linked devices)
+//
+// Environment:
+//   WHATSAPP_BRIDGE_SECRET  required; the same value as in backend/.env
+//   JARVIS_API_URL          default http://127.0.0.1:8000
+//   BRIDGE_PORT             default 3010 (listens on 127.0.0.1 only)
+//   AUTH_DIR                default ./auth (the linked-device session; keep it private)
+
+import { createServer } from "node:http";
+
+import makeWASocket, {
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  useMultiFileAuthState,
+} from "@whiskeysockets/baileys";
+import qrcode from "qrcode-terminal";
+
+import { messageText, senderPhone } from "./messages.mjs";
+import { signedHeaders, verify } from "./signing.mjs";
+
+const SECRET = process.env.WHATSAPP_BRIDGE_SECRET ?? "";
+const JARVIS = (process.env.JARVIS_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
+const PORT = Number(process.env.BRIDGE_PORT ?? 3010);
+const AUTH_DIR = process.env.AUTH_DIR ?? "./auth";
+const MAX_BODY = 64 * 1024;
+
+if (SECRET.length < 32) {
+  console.error("Set WHATSAPP_BRIDGE_SECRET (at least 32 characters, same as backend/.env).");
+  process.exit(1);
+}
+
+// A silent logger: Baileys is chatty, and message content must not end up in logs.
+const quiet = {
+  level: "silent",
+  child: () => quiet,
+  trace() {}, debug() {}, info() {}, warn() {}, error() {}, fatal() {},
+};
+
+let sock = null;
+let connected = false;
+
+async function forward(msg) {
+  const { remoteJid } = msg.key;
+  // Private chats only: no groups, broadcasts, status updates or our own messages.
+  if (msg.key.fromMe || !remoteJid || /@(g\.us|broadcast|newsletter)$/.test(remoteJid)) return;
+  const from = senderPhone(msg.key);
+  if (!from) {
+    console.warn("Skipped a message whose sender's phone number WhatsApp didn't share.");
+    return;
+  }
+  const { type, text } = messageText(msg.message);
+  const body = JSON.stringify({ id: msg.key.id, from, type, text });
+  try {
+    const response = await fetch(`${JARVIS}/api/v1/webhooks/whatsapp-bridge`, {
+      method: "POST",
+      headers: signedHeaders(SECRET, body),
+      body,
+    });
+    if (!response.ok) console.warn(`Jarvis refused a message (${response.status}).`);
+  } catch {
+    console.warn("Couldn't reach Jarvis. Is the API running?");
+  }
+}
+
+async function connect() {
+  const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const { version } = await fetchLatestBaileysVersion();
+  sock = makeWASocket({ version, auth: state, logger: quiet, markOnlineOnConnect: false });
+  sock.ev.on("creds.update", saveCreds);
+  sock.ev.on("connection.update", ({ connection, lastDisconnect, qr }) => {
+    if (qr) {
+      console.log("Scan with the Jarvis phone: WhatsApp > Settings > Linked devices > Link a device");
+      qrcode.generate(qr, { small: true });
+    }
+    if (connection === "open") {
+      connected = true;
+      console.log("WhatsApp connected.");
+    }
+    if (connection === "close") {
+      connected = false;
+      const code = lastDisconnect?.error?.output?.statusCode;
+      if (code === DisconnectReason.loggedOut) {
+        console.error(`Logged out. Delete ${AUTH_DIR} and start again to re-link.`);
+        process.exit(1);
+      }
+      setTimeout(connect, 3000); // reconnect
+    }
+  });
+  sock.ev.on("messages.upsert", ({ messages, type }) => {
+    if (type !== "notify") return; // ignore history sync
+    for (const msg of messages) void forward(msg);
+  });
+}
+
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY) {
+        reject(new Error("too large"));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+const server = createServer(async (req, res) => {
+  const reply = (status, data) => {
+    res.writeHead(status, { "Content-Type": "application/json" });
+    res.end(JSON.stringify(data));
+  };
+  if (req.method === "GET" && req.url === "/health") return reply(200, { connected });
+  if (req.method !== "POST" || req.url !== "/send") return reply(404, { error: "not found" });
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return reply(413, { error: "too large" });
+  }
+  if (!verify(SECRET, body, req.headers["x-jarvis-timestamp"], req.headers["x-jarvis-signature"])) {
+    return reply(401, { error: "bad signature" });
+  }
+  let to;
+  let text;
+  try {
+    ({ to, text } = JSON.parse(body.toString("utf8")));
+  } catch {
+    return reply(400, { error: "bad json" });
+  }
+  if (!/^\d{8,15}$/.test(String(to)) || typeof text !== "string" || !text) {
+    return reply(400, { error: "need to (digits) and text" });
+  }
+  if (!connected || !sock) return reply(503, { error: "WhatsApp isn't connected" });
+  try {
+    const sent = await sock.sendMessage(`${to}@s.whatsapp.net`, { text: text.slice(0, 4096) });
+    return reply(200, { id: sent?.key?.id ?? null });
+  } catch {
+    return reply(502, { error: "WhatsApp didn't accept the message" });
+  }
+});
+
+server.listen(PORT, "127.0.0.1", () => console.log(`Bridge listening on 127.0.0.1:${PORT}`));
+void connect();

@@ -54,8 +54,11 @@ calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is 
 - **Reminders reach you for free:** Jarvis tries WhatsApp (when free), then notifications on
   your devices (web push), then email. It never sends anything that costs money. Turn
   notifications on and send yourself a test in **Settings**.
-- **Link your WhatsApp number** in Settings: send the code from your phone, then approve the
-  number. The WhatsApp connection itself arrives in Phase 4b.2.
+- **Chat with Jarvis on WhatsApp.** Connect it through the official Cloud API or as a linked
+  personal account
+  ([setup](PREREQUISITES.md#option-a-official-whatsapp-cloud-api-whatsapp_modecloud)). Then
+  link your own number in Settings: send the code from your phone and approve the number.
+  Reply YES or NO when Jarvis asks before doing something, and SWITCH to change family.
 - Every action is audited (`GET /api/v1/audit` for owners).
 
 ## Stack

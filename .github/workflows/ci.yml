@@ -68,6 +68,22 @@ jobs:
       - run: npm test
       - run: npm run build
 
+  bridge:
+    # The WhatsApp linked-device bridge (Node.js): request signing and message parsing.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: bridge/whatsapp
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: bridge/whatsapp/package-lock.json
+      - run: npm ci
+      - run: npm test
+
   e2e:
     # Real browser against the real API and database: catches blank pages and broken flows.
     runs-on: ubuntu-latest
@@ -151,3 +167,6 @@ jobs:
       - name: npm dependency audit
         working-directory: frontend
         run: npm audit --audit-level=high
+      - name: Bridge dependency audit
+        working-directory: bridge/whatsapp
+        run: npm ci --ignore-scripts && npm audit --audit-level=high

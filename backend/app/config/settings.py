@@ -89,6 +89,17 @@ class Settings(BaseSettings):
     whatsapp_mode: Literal["off", "cloud", "personal"] = "off"
     # Jarvis's own WhatsApp number in international format, e.g. +447700900123.
     whatsapp_number: str = ""
+    # Cloud API (WHATSAPP_MODE=cloud): from the Meta developer app's WhatsApp settings.
+    whatsapp_cloud_token: SecretStr = SecretStr("")
+    whatsapp_phone_number_id: str = ""
+    # Signs Meta's webhook calls (App settings > Basic > App secret).
+    whatsapp_app_secret: SecretStr = SecretStr("")
+    # Any long random string; entered in Meta's webhook settings to prove the URL is ours.
+    whatsapp_verify_token: SecretStr = SecretStr("")
+    whatsapp_graph_version: str = "v21.0"
+    # Linked-device bridge (WHATSAPP_MODE=personal): scripts/whatsapp-bridge, local only.
+    whatsapp_bridge_url: str = "http://127.0.0.1:3010"
+    whatsapp_bridge_secret: SecretStr = SecretStr("")
     # Web Push (VAPID). Generate with scripts/setup.ps1. Empty = push notifications off.
     vapid_private_key: SecretStr = SecretStr("")
     vapid_public_key: str = ""

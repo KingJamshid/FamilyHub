@@ -82,6 +82,21 @@ if (Test-Path $envFile) {
     Write-Ok 'Created backend/.env with generated secrets'
 }
 
+# WhatsApp secrets (Phase 4b). Generated once; existing values are kept.
+$envText = [System.IO.File]::ReadAllText($envFile)
+foreach ($name in @('WHATSAPP_VERIFY_TOKEN', 'WHATSAPP_BRIDGE_SECRET')) {
+    if ($envText -notmatch "(?m)^$name=\S") {
+        $value = New-RandomSecret 40
+        if ($envText -match "(?m)^$name=.*$") {
+            $envText = $envText -replace "(?m)^$name=.*$", "$name=$value"
+        } else {
+            $envText = $envText.TrimEnd() + "`n$name=$value`n"
+        }
+        Write-Ok "Generated $name"
+    }
+}
+[System.IO.File]::WriteAllText($envFile, $envText, (New-Object System.Text.UTF8Encoding $false))
+
 # Web push keys (Phase 4b). Generated once; an existing pair is kept.
 $envText = [System.IO.File]::ReadAllText($envFile)
 if ($envText -notmatch '(?m)^VAPID_PRIVATE_KEY=\S') {

@@ -85,7 +85,7 @@ class InboundResult:
     events: list[str] = field(default_factory=list[str])
 
 
-async def _first_time(engine: AsyncEngine, channel: str, provider_message_id: str) -> bool:
+async def first_time(engine: AsyncEngine, channel: str, provider_message_id: str) -> bool:
     async with transaction(engine) as session:
         session.add(InboundReceipt(channel=channel, provider_message_id=provider_message_id))
         try:
@@ -233,7 +233,7 @@ async def handle_inbound(
     normalised = identities.normalise_address(channel.name, address)
     if normalised is None:
         return InboundResult(False)
-    if not await _first_time(engine, channel.name, provider_message_id):
+    if not await first_time(engine, channel.name, provider_message_id):
         return InboundResult(False)
     content = text.strip()[:MAX_INBOUND_CHARS]
     if not content:

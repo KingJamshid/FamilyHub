@@ -21,6 +21,7 @@ from app.api.routes import (
     tasks,
     tenants,
     vaults,
+    webhooks,
 )
 from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
@@ -70,6 +71,7 @@ def create_app(
             yield
         finally:
             await stop_worker(worker)
+            await webhooks.drain()  # let in-flight WhatsApp messages finish
             await app.state.engine.dispose()
 
     app = FastAPI(
@@ -104,6 +106,7 @@ def create_app(
         confirmations,
         integrations,
         messaging,
+        webhooks,
     ):
         app.include_router(module.router, prefix=API_V1_PREFIX)
     app.include_router(websocket.router)
