@@ -6,7 +6,7 @@ see are put in the context, with weekdays and "in N days" written out so the mod
 dates rather than working them out. The calendar tool stays available for anything this
 doesn't cover, and for making changes.
 
-* Same visibility as the calendar tool (it shares `gather_events`): the member's own
+* Same visibility as the calendar tool (they share `upcoming_events`): the member's own
   accounts and feeds plus family-wide feeds. Cached per member, never across members.
 * Calendar entries are family data: a turn that used them stays local in "general" mode.
 * Event titles come from outside Jarvis, so they're wrapped as untrusted content.
@@ -27,16 +27,18 @@ from app.integrations import event_cache, ical
 from app.memory.retrieval import Source
 from app.models.base import ChatMessage
 from app.tenancy.catalogue import P
+from app.tenancy.context import TenantContext
 from app.tools.base import ToolContext
-from app.tools.calendar import calendar_zone, gather_events
+from app.tools.calendar import CACHE_DAYS, calendar_zone, upcoming_events
 
 logger = structlog.get_logger(__name__)
 
-SEARCH_DAYS = 180
+SEARCH_DAYS = CACHE_DAYS
 MAX_MATCHES = 6
 MAX_DAY_EVENTS = 12
 MAX_WINDOW_DAYS = 14
 BUDGET_SECONDS = 10.0
+FOLLOW_UP_WORDS = 8
 
 WEEKDAYS = {
     "monday": 0, "mon": 0,
@@ -74,12 +76,14 @@ GENERIC = {
     "evening", "night", "day", "days", "week", "weeks", "weekend", "weekends", "last",
     "first", "following", "event", "events", "happening", "else", "also", "then", "much",
     "many", "long", "start", "starts", "end", "ends", "finish", "finishes", "s",
+    "no", "yes", "yeah", "not", "ok", "okay", "pls", "just", "sorry", "mean", "meant",
+    "actually", "im", "like", "want", "know", "think", "said", "asked",
     *PRONOUNS, *WEEKDAYS, *MONTHS,
 }  # fmt: skip
 # Calendar names that say nothing about who an event is for.
 _PLAIN_CALENDARS = {"family", "school", "work", "home", "personal", "shared", "outlook"}
 
-_WORD = re.compile(r"[a-z0-9]+")
+_WORD = ical.WORD
 _ORDINAL = re.compile(r"^\d+(st|nd|rd|th)?$")
 _MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 _DAY_MONTH = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})\b")
@@ -87,21 +91,7 @@ _MONTH_DAY = re.compile(rf"\b({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b")
 _NUMERIC = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b")
 
 
-def normalise(text: str) -> str:
-    """Lower case, "pick up"/"pick-up" -> "pickup" (likewise drop off), no possessive 's."""
-    t = text.lower().replace("\u2019", "'")  # curly apostrophe, as phones type it
-    t = re.sub(r"\bpick[\s-]+up\b", "pickup", t)
-    t = re.sub(r"\bdrop[\s-]+off\b", "dropoff", t)
-    return re.sub(r"'s\b", "", t)
-
-
-def words(text: str) -> list[str]:
-    return _WORD.findall(normalise(text))
-
-
-def _hit(term: str, event_words: Sequence[str]) -> bool:
-    root = ical.stem(term)
-    return any(w.startswith(root) or (len(w) >= 4 and term.startswith(w)) for w in event_words)
+normalise, words = ical.normalise, ical.words
 
 
 # --- Dates ---------------------------------------------------------------------------
@@ -246,12 +236,25 @@ def topic_terms(text: str) -> list[str]:
     return seen[:6]
 
 
+def _looks_like_calendar(text: str, today: date, people: set[str]) -> bool:
+    return bool(windows(text, today)[0]) or any(w in TRIGGERS or w in people for w in words(text))
+
+
 def analyse(text: str, today: date, people: set[str], earlier: Sequence[str] = ()) -> Question:
     tokens = words(text)
     found, notes = windows(text, today)
     terms = topic_terms(text)
     question = Question(found, notes, terms)
-    question.triggered = bool(found) or any(w in TRIGGERS or w in people for w in tokens)
+    question.triggered = _looks_like_calendar(text, today, people)
+    # A short follow-up ("no, the Isle of Wight") to a calendar question is one too.
+    if (
+        not question.triggered
+        and terms
+        and earlier
+        and len(tokens) <= FOLLOW_UP_WORDS
+        and _looks_like_calendar(earlier[-1], today, people)
+    ):
+        question.triggered = True
     # "Where is she rowing?" after "When is Lila rowing next?": carry Lila over.
     if any(w in PRONOUNS for w in tokens) and not any(t in people for t in terms):
         for previous in reversed(earlier):
@@ -282,25 +285,15 @@ def people_in(events: Sequence[ical.CalendarEvent], members: Sequence[str]) -> s
 # --- Matching and the text the model sees --------------------------------------------
 
 
-def _event_words(e: ical.CalendarEvent) -> list[str]:
-    return words(f"{e.title} {e.location} {e.calendar}")
-
-
-def _matches(e: ical.CalendarEvent, terms: Sequence[str]) -> bool:
-    found = _event_words(e)
-    return all(_hit(t, found) for t in terms)
+_matches = ical.mentions_all
 
 
 def _known(
     terms: Sequence[str], events: Sequence[ical.CalendarEvent], people: set[str], dated: bool
 ) -> list[str]:
-    """Drop words that no calendar entry contains (typos like "shcedule", filler words),
-    unless they're someone's name. With nothing left and no date, keep them all, so the
-    answer can say plainly that nothing was found."""
-    if not terms:
-        return []
-    vocabulary = [_event_words(e) for e in events]
-    kept = [t for t in terms if t in people or any(_hit(t, w) for w in vocabulary)]
+    """Words worth searching for (see ical.searchable). With nothing left and no date,
+    keep them all, so the answer can say plainly that nothing was found."""
+    kept = ical.searchable(terms, events, keep=people)
     return kept if kept or dated else list(terms)
 
 
@@ -455,19 +448,12 @@ async def calendar_context(
     if not quick.triggered and not quick.terms:
         return None
 
-    async def load() -> event_cache.Entry:
-        start, end = ical.day_window(today, SEARCH_DAYS, tz)
-        gathered = await gather_events(tool_ctx, start, end, tz, limit=None)
-        return event_cache.Entry(time.monotonic(), today, gathered.events, gathered.problems)
-
     started = time.perf_counter()
     # Only a clear calendar question waits for the calendars; any other question uses them
     # only if they're already loaded (and warms them for next time).
     budget = BUDGET_SECONDS if quick.triggered else 0.0
     try:
-        entry = await event_cache.get(
-            (ctx.tenant_id, ctx.membership_id), today, load, budget=budget
-        )
+        entry = await upcoming_events(tool_ctx, today, tz, budget=budget)
     except Exception:
         logger.warning("calendar_presearch_failed", exc_info=True)
         return None
@@ -488,3 +474,27 @@ async def calendar_context(
 
 def earlier_questions(history: Sequence[ChatMessage]) -> list[str]:
     return [m.content for m in history if m.role == "user"][-3:]
+
+
+async def warm(tool_ctx: ToolContext) -> None:
+    """Start loading the member's calendars without waiting (e.g. when Chat opens), so
+    the first question and voice name hints find them ready."""
+    if not tool_ctx.ctx.has(P.CALENDAR_READ):
+        return
+    try:
+        tz = await calendar_zone(tool_ctx)
+        await upcoming_events(tool_ctx, _now(tz).date(), tz, budget=0.0)
+    except Exception:
+        logger.warning("calendar_warm_failed", exc_info=True)
+
+
+def calendar_names(ctx: TenantContext, members: Sequence[str]) -> list[str]:
+    """Names seen in the member's calendars ("Ayda", "Lila"), for speech-to-text hints.
+    Only from calendars already loaded; never fetches."""
+    if not ctx.has(P.CALENDAR_READ):
+        return []
+    entry = event_cache.peek((ctx.tenant_id, ctx.membership_id))
+    if entry is None:
+        return []
+    known = {m.lower() for m in members}
+    return sorted(n.capitalize() for n in people_in(entry.events, members) if n not in known)

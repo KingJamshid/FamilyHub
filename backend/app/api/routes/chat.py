@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import APIRouter, File, Form, Request, Response, UploadFile, status
 from pydantic import BaseModel
 
+from app.agent import calendar_context
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.schemas import (
     ChatRequest,
@@ -24,6 +25,7 @@ from app.memory import service as memory
 from app.memory.service import FactView, MemoryView
 from app.models.services import AIServices
 from app.tenancy.transactions import tenant_transaction
+from app.tools.base import ToolContext
 from app.voice import MAX_AUDIO_BYTES, VoiceError, VoiceUnavailableError, family_names
 
 router = APIRouter(tags=["chat"])
@@ -132,7 +134,11 @@ class SpeechRequest(RequestModel):
 
 
 @router.get("/voice/config")
-async def voice_config(request: Request, _ctx: CurrentTenant) -> VoiceConfig:
+async def voice_config(
+    request: Request, engine: EngineDep, settings: SettingsDep, ctx: CurrentTenant
+) -> VoiceConfig:
+    # Chat is opening: start loading the calendars so the first question finds them.
+    await calendar_context.warm(ToolContext(engine, ctx, settings, _ai(request).secrets))
     voice = _ai(request).voice
     return VoiceConfig(listen=voice.transcriber is not None, speak=voice.synthesizer is not None)
 

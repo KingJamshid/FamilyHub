@@ -166,9 +166,11 @@ def build_voice(settings: Settings) -> VoiceServices:
 
 
 async def family_names(engine: Any, ctx: Any) -> list[str]:
-    """First names of the tenant's active members, as transcription hints."""
+    """Names to help transcription: the tenant's active members' first names, plus names
+    seen in the speaker's calendars (children without accounts, e.g. "Ayda")."""
     from sqlalchemy import select
 
+    from app.agent.calendar_context import calendar_names
     from app.database.entities import TenantMembership, User
     from app.tenancy.transactions import tenant_transaction
 
@@ -183,4 +185,5 @@ async def family_names(engine: Any, ctx: Any) -> list[str]:
                 )
             )
         ).scalars()
-        return sorted({n.split(" ")[0] for n in names if n})
+        members = sorted({n.split(" ")[0] for n in names if n})
+    return members + calendar_names(ctx, members)

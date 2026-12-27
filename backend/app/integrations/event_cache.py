@@ -26,11 +26,17 @@ class Entry:
     first_day: date
     events: list[CalendarEvent]
     problems: list[str]
+    connected: bool = True  # False: the member has no calendars at all
 
 
 Key = tuple[uuid.UUID, uuid.UUID]
 _entries: dict[Key, Entry] = {}
 _loading: dict[Key, asyncio.Task[Entry]] = {}
+
+
+def peek(key: Key) -> Entry | None:
+    """Whatever is cached, however old (never loads)."""
+    return _entries.get(key)
 
 
 def forget_tenant(tenant_id: uuid.UUID) -> None:

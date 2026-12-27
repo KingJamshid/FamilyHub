@@ -6,7 +6,7 @@ scripted, so these answers come from the pre-search alone. "Now" is Sunday 27 De
 2026, 10:00.
 """
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, tzinfo
 from typing import Any
 
@@ -15,7 +15,9 @@ import pytest
 
 from app.agent import calendar_context
 from app.integrations import event_cache, ical
+from app.models.base import ChatMessage, ToolCall, ToolSpec
 from app.models.fake import FakeLLM
+from app.models.services import AIServices, default_tools
 from tests.integration.world import Actor, World
 
 FAMILY_URL = "https://p01-caldav.icloud.com/published/2/family-token"
@@ -46,6 +48,12 @@ DTEND;TZID=Europe/London:20261230T153000
 RRULE:FREQ=WEEKLY;BYDAY=WE
 SUMMARY:Ayda pickup
 LOCATION:St Mary's school gate
+END:VEVENT
+BEGIN:VEVENT
+UID:holiday-1
+DTSTART;VALUE=DATE:20261230
+DTEND;VALUE=DATE:20270103
+SUMMARY:Isle of white
 END:VEVENT
 END:VCALENDAR
 """
@@ -152,3 +160,28 @@ async def test_the_presearch_sees_only_your_calendars(world: World, fake_llm: Fa
         assert "Ayda pickup" in seen[name], name
         assert "surprise party" not in seen[name], name
     assert "CALENDAR" not in seen["frank"]  # another family: no calendars at all
+
+
+async def test_the_calendar_tool_finds_a_misspelt_entry(
+    world: World, fake_llm: FakeLLM, fake_ai: AIServices
+) -> None:
+    """The real chat: the model searched "Isle of Wight", the entry says "Isle of white"."""
+
+    def search(messages: Sequence[ChatMessage], _t: Sequence[ToolSpec]) -> list[ToolCall] | None:
+        if any(m.role == "tool" for m in messages):
+            return None
+        query = {"query": "Isle of Wight", "start_date": "2026-12-27", "days": 30}
+        return [ToolCall("calendar_list", query)]
+
+    saved = fake_ai.tools
+    fake_ai.tools = default_tools()
+    fake_llm.tool_script = search
+    try:
+        async with world.client() as client:
+            await _connect(client, world)
+            await _ask(client, world.alice, "no the isle of wight")
+    finally:
+        fake_ai.tools = saved
+    output = next(m.content for m in fake_llm.prompts[-1] if m.role == "tool")
+    assert "No entry mentions “wight”" in output
+    assert "Wed 30 Dec (all day): Isle of white [Family]" in output

@@ -5,10 +5,19 @@
 
 import uuid
 from datetime import date, datetime, timedelta
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
-from app.agent.calendar_context import Question, analyse, build, people_in, windows
-from app.integrations.ical import CalendarEvent
+from app.agent.calendar_context import (
+    Question,
+    analyse,
+    build,
+    calendar_names,
+    people_in,
+    windows,
+)
+from app.integrations import event_cache
+from app.integrations.ical import CalendarEvent, searchable
 
 TZ = ZoneInfo("Europe/London")
 NOW = datetime(2026, 12, 27, 10, 0, tzinfo=TZ)
@@ -171,3 +180,53 @@ def test_questions_need_a_date_word_or_name_to_search() -> None:
     q: Question = analyse("give me Ayda's schedule for next week", TODAY, PEOPLE)
     assert q.triggered and q.terms == ["ayda"]
     assert analyse("tell me a joke", TODAY, PEOPLE).triggered is False
+
+
+HOLIDAY = [
+    CalendarEvent(
+        "Isle of white",
+        datetime(2026, 12, 30, tzinfo=TZ),
+        datetime(2026, 12, 31, tzinfo=TZ),
+        True,
+        "",
+        "Family",
+    )
+]
+
+
+def test_a_misspelt_entry_is_still_found() -> None:
+    # The entry says "white"; the question says "Wight". "wight" is in no entry, so it's
+    # left out and "isle" finds the holiday.
+    assert searchable(["isle", "of", "wight"], HOLIDAY) == ["isle", "of"]
+    question = analyse("When are we going to the Isle of Wight?", TODAY, PEOPLE)
+    found = build(question, HOLIDAY, NOW, TZ, TENANT, people=PEOPLE)
+    assert found is not None
+    assert "Wednesday 30 December (in 3 days), all day: Isle of white [Family]" in found.text
+
+
+def test_a_short_follow_up_to_a_calendar_question_searches_too() -> None:
+    earlier = ("When are we going to the art of life?",)  # misheard, as in the real chat
+    question = analyse("no the isle of wight", TODAY, PEOPLE, earlier)
+    assert question.triggered
+    found = build(question, HOLIDAY, NOW, TZ, TENANT, people=PEOPLE)
+    assert found is not None and "Isle of white" in found.text
+    # Without a calendar question before it, it's left alone.
+    assert not analyse("no the isle of wight", TODAY, PEOPLE, ("tell me a joke",)).triggered
+
+
+async def test_names_in_the_calendar_help_speech_to_text() -> None:
+    class Ctx:
+        tenant_id, membership_id = TENANT, uuid.uuid4()
+
+        def has(self, permission: str) -> bool:
+            return True
+
+    ctx = cast(Any, Ctx())
+    assert calendar_names(ctx, ["James"]) == []  # nothing loaded yet: never fetches
+
+    async def load() -> event_cache.Entry:
+        return event_cache.Entry(0.0, TODAY, EVENTS, [])
+
+    await event_cache.get((ctx.tenant_id, ctx.membership_id), TODAY, load, budget=5)
+    assert calendar_names(ctx, ["James"]) == ["Ayda", "Lila"]
+    event_cache.clear()

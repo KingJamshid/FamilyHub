@@ -9,6 +9,7 @@ import asyncio
 import re
 import time
 import uuid
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, tzinfo
 from typing import Any, cast
@@ -114,14 +115,49 @@ def stem(word: str) -> str:
     return word
 
 
-_WORD = re.compile(r"\w+")
+WORD = re.compile(r"[a-z0-9]+")
+
+
+def normalise(text: str) -> str:
+    """Lower case, "pick up"/"pick-up" -> "pickup" (likewise drop off), no possessive 's."""
+    t = text.lower().replace("\u2019", "'")  # curly apostrophe, as phones type it
+    t = re.sub(r"\bpick[\s-]+up\b", "pickup", t)
+    t = re.sub(r"\bdrop[\s-]+off\b", "dropoff", t)
+    return re.sub(r"'s\b", "", t)
+
+
+def words(text: str) -> list[str]:
+    return WORD.findall(normalise(text))
+
+
+def event_words(event: "CalendarEvent") -> list[str]:
+    return words(f"{event.title} {event.location} {event.calendar}")
+
+
+def hit(term: str, found: Sequence[str]) -> bool:
+    """The word (or its stem) starts one of `found`, so 'rowing' matches 'Lila row pick up'
+    but not 'tomorrow'; or a longer form of one of them ('rows' finds 'row')."""
+    root = stem(term)
+    return any(w.startswith(root) or (len(w) >= 4 and term.startswith(w)) for w in found)
+
+
+def mentions_all(event: "CalendarEvent", terms: Sequence[str]) -> bool:
+    found = event_words(event)
+    return all(hit(t, found) for t in terms)
+
+
+def searchable(
+    terms: Sequence[str], events: Sequence["CalendarEvent"], *, keep: Collection[str] = ()
+) -> list[str]:
+    """The words some entry actually contains, so a typo or a misspelt entry ("Isle of
+    white" for "Isle of Wight") doesn't hide everything. Words in `keep` (names) stay."""
+    vocabulary = [event_words(e) for e in events]
+    return [t for t in terms if t in keep or any(hit(t, v) for v in vocabulary)]
 
 
 def matches(event: "CalendarEvent", query: str) -> bool:
-    """Every query word (or its stem) starts some word of the title or location, so
-    'rowing' matches 'Lila row pick up' but not 'tomorrow'."""
-    words = _WORD.findall(f"{event.title} {event.location}".lower())
-    return all(any(w.startswith(stem(q)) for w in words) for q in _WORD.findall(query.lower()))
+    """Every query word appears in the event (see `hit`)."""
+    return mentions_all(event, words(query))
 
 
 def _as_datetime(value: date | datetime, tz: tzinfo) -> datetime:

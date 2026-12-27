@@ -5,6 +5,7 @@ ones (RLS enforces the same). Microsoft calendars join this tool in Phase 4a.3.
 """
 
 import asyncio
+import time
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, cast
@@ -14,7 +15,7 @@ from pydantic import Field
 from sqlalchemy import select, update
 
 from app.database.entities import IntegrationConnection, Tenant
-from app.integrations import caldav, google, ical, microsoft
+from app.integrations import caldav, event_cache, google, ical, microsoft
 from app.integrations.service import (
     active_connections,
     google_connection,
@@ -33,6 +34,9 @@ MAX_LIST_DAYS = 31
 MAX_SEARCH_DAYS = 366
 DEFAULT_SEARCH_DAYS = 180
 MAX_SEARCH_RESULTS = 15
+# Events from today for this many days are cached per member (see upcoming_events).
+CACHE_DAYS = 180
+CACHE_WAIT_SECONDS = 45.0
 
 
 class ListEventsArgs(ToolArgs):
@@ -344,6 +348,23 @@ async def calendar_zone(tool_ctx: ToolContext) -> tzinfo:
     return (await _tenant_zone(tool_ctx))[0]
 
 
+async def upcoming_events(
+    tool_ctx: ToolContext, today: date, tz: tzinfo, *, budget: float
+) -> event_cache.Entry | None:
+    """The member's events from today for CACHE_DAYS, from the per-member cache (shared by
+    this tool and the calendar pre-search), or None if not ready within `budget`."""
+
+    async def load() -> event_cache.Entry:
+        start, end = ical.day_window(today, CACHE_DAYS, tz)
+        gathered = await gather_events(tool_ctx, start, end, tz, limit=None)
+        return event_cache.Entry(
+            time.monotonic(), today, gathered.events, gathered.problems, gathered.connected
+        )
+
+    key = (tool_ctx.ctx.tenant_id, tool_ctx.ctx.membership_id)
+    return await event_cache.get(key, today, load, budget=budget)
+
+
 async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult:
     tz = await calendar_zone(tool_ctx)
     first = args.start_date or datetime.now(tz).date()
@@ -351,19 +372,36 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
     # Searching looks well ahead; a full listing is kept to a month.
     days = (args.days or DEFAULT_SEARCH_DAYS) if query else min(args.days or 1, MAX_LIST_DAYS)
     window_start, window_end = ical.day_window(first, days, tz)
-    gathered = await gather_events(tool_ctx, window_start, window_end, tz, query=query)
-    if not gathered.connected:
+    today = datetime.now(tz).date()
+    cached = None
+    if today <= first and (first - today).days + days <= CACHE_DAYS:
+        cached = await upcoming_events(tool_ctx, today, tz, budget=CACHE_WAIT_SECONDS)
+    if cached is not None:
+        connected, problems = cached.connected, cached.problems
+        events = [e for e in cached.events if e.start < window_end and e.end > window_start]
+    else:
+        gathered = await gather_events(tool_ctx, window_start, window_end, tz, limit=None)
+        connected, events, problems = gathered.connected, gathered.events, gathered.problems
+    if not connected:
         return ToolResult(True, "No calendars are connected yet.")
-    events, problems = gathered.events, gathered.problems
     last_day = window_end.date() - timedelta(days=1)
     span = f"{window_start:%a %d %b %Y}" + (f" to {last_day:%a %d %b %Y}" if days > 1 else "")
+    notes: list[str] = []
     if query:
-        events = [e for e in events if ical.matches(e, query)][:MAX_SEARCH_RESULTS]
+        asked = ical.words(query)
+        # A misspelt entry ("Isle of white") or a word no entry uses mustn't hide the rest.
+        used = ical.searchable(asked, events) or asked
+        if left_out := [w for w in asked if w not in used]:
+            notes.append(
+                f"(No entry mentions “{' '.join(left_out)}”, so the search used"
+                f" “{' '.join(used)}”.)"
+            )
+        events = [e for e in events if ical.mentions_all(e, used)][:MAX_SEARCH_RESULTS]
         header = f"Events matching “{query}” from {span} (soonest first):"
         empty = "(no matching events)"
     else:
         header, empty = f"Events for {span}:", "(nothing scheduled)"
-    lines = [header] + ([_format(e, tz) for e in events] or [empty])
+    lines = [header, *notes] + ([_format(e, tz) for e in events] or [empty])
     if problems:
         lines.append("Couldn't read: " + "; ".join(problems))
     return ToolResult(True, "\n".join(lines))
