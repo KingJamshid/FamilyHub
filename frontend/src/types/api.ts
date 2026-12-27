@@ -287,6 +287,7 @@ export interface Connection {
 
 export interface IntegrationAvailability {
   microsoft: boolean;
+  google: boolean;
   web_search: boolean;
   encryption: boolean;
 }

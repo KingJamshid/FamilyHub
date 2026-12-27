@@ -14,8 +14,13 @@ from pydantic import Field
 from sqlalchemy import select, update
 
 from app.database.entities import IntegrationConnection, Tenant
-from app.integrations import caldav, ical, microsoft
-from app.integrations.service import active_connections, open_secret, own_accounts
+from app.integrations import caldav, google, ical, microsoft
+from app.integrations.service import (
+    active_connections,
+    google_connection,
+    open_secret,
+    own_accounts,
+)
 from app.tasks.recurrence import zone
 from app.tenancy.catalogue import P
 from app.tenancy.transactions import tenant_transaction
@@ -119,15 +124,96 @@ def _dav_for_ref(accounts: list[DavAccount], ref: str) -> tuple[DavAccount, str]
     return None
 
 
+@dataclass(frozen=True, slots=True)
+class GoogleAccount:
+    client: google.GoogleClient
+    calendars: list[dict[str, str]]  # {id, name, primary}
+
+    def owns(self, calendar_id: str) -> bool:
+        return any(c["id"] == calendar_id for c in self.calendars)
+
+
+async def _google_account(tool_ctx: ToolContext) -> GoogleAccount | None:
+    if not google.configured(tool_ctx.settings):
+        return None
+    async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
+        connection = await google_connection(session, tool_ctx.ctx)
+    if connection is None:
+        return None
+    calendars = [
+        {str(k): str(v) for k, v in c.items()}
+        for c in cast(list[dict[str, Any]], connection.config.get("calendars") or [])
+    ]
+    if not calendars:
+        return None
+    client = google.GoogleClient(
+        tool_ctx.settings, tool_ctx.secrets, tool_ctx.ctx, tool_ctx.engine, connection.id
+    )
+    return GoogleAccount(client, calendars)
+
+
+def _google_ref(ref: str) -> tuple[str, str] | None:
+    """("calendar id", "event id") from "google:<calendar>:<event>"."""
+    body = ref.removeprefix("google:")
+    if body == ref or ":" not in body:
+        return None
+    calendar_id, event_id = body.rsplit(":", 1)
+    return (calendar_id, event_id) if calendar_id and event_id else None
+
+
+def _google_when(value: dict[str, Any], tz: tzinfo) -> tuple[datetime, bool]:
+    if value.get("dateTime"):
+        return datetime.fromisoformat(str(value["dateTime"])), False
+    day = date.fromisoformat(str(value.get("date", "1970-01-01")))
+    return datetime(day.year, day.month, day.day, tzinfo=tz), True
+
+
+async def _google_events(
+    account: GoogleAccount, start: datetime, end: datetime, tz: tzinfo
+) -> list[ical.CalendarEvent]:
+    events: list[ical.CalendarEvent] = []
+    for cal in account.calendars:
+        data = await account.client.request(
+            "GET",
+            google.calendar_path(cal["id"], "events"),
+            params={
+                "timeMin": start.astimezone(UTC).isoformat(),
+                "timeMax": end.astimezone(UTC).isoformat(),
+                "singleEvents": "true",  # repeats expanded by Google
+                "orderBy": "startTime",
+                "maxResults": 250,
+            },
+        )
+        for item in google.objects(google.obj(data).get("items")):
+            begin, all_day = _google_when(google.obj(item.get("start")), tz)
+            finish, _ = _google_when(google.obj(item.get("end")), tz)
+            events.append(
+                ical.CalendarEvent(
+                    title=str(item.get("summary") or "(no title)")[:200],
+                    start=begin,
+                    end=finish,
+                    all_day=all_day,
+                    location=str(item.get("location") or "")[:200],
+                    calendar=cal["name"],
+                    ref=f"google:{cal['id']}:{item.get('id')}",
+                )
+            )
+    return events
+
+
 async def _has_calendars(tool_ctx: ToolContext) -> bool:
     async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
         if await active_connections(session, tool_ctx.ctx, "ical"):
             return True
-    return await has_microsoft(tool_ctx) or bool(await _dav_accounts(tool_ctx))
+    return await _has_writable(tool_ctx)
 
 
 async def _has_writable(tool_ctx: ToolContext) -> bool:
-    return await has_microsoft(tool_ctx) or bool(await _dav_accounts(tool_ctx))
+    return (
+        await has_microsoft(tool_ctx)
+        or bool(await _dav_accounts(tool_ctx))
+        or await _google_account(tool_ctx) is not None
+    )
 
 
 def _graph_time(value: dict[str, Any]) -> datetime:
@@ -184,7 +270,8 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
     feeds, tz = await _feeds(tool_ctx)
     outlook = await has_microsoft(tool_ctx)
     dav_accounts = await _dav_accounts(tool_ctx)
-    if not feeds and not outlook and not dav_accounts:
+    google_account = await _google_account(tool_ctx)
+    if not feeds and not outlook and not dav_accounts and google_account is None:
         return ToolResult(True, "No calendars are connected yet.")
     first = args.start_date or datetime.now(tz).date()
     query = (args.query or "").strip() or None
@@ -198,6 +285,11 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
             events += await _outlook_events(tool_ctx, window_start, window_end)
         except microsoft.MicrosoftError as exc:
             problems.append(f"Outlook: {exc.message}")
+    if google_account is not None:
+        try:
+            events += await _google_events(google_account, window_start, window_end, tz)
+        except google.GoogleError as exc:
+            problems.append(f"Google: {exc.message}")
     for dav in dav_accounts:
         for remote in dav.calendars:
             try:
@@ -339,40 +431,60 @@ def _local(moment: datetime, tz: tzinfo) -> datetime:
     return moment.astimezone(tz) if moment.tzinfo else moment.replace(tzinfo=tz)
 
 
+Target = tuple[
+    str, Any
+]  # ("outlook", None) | ("dav", (DavAccount, RemoteCalendar)) | ("google", id)
+
+
 async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResult:
     tz, tz_name = await _tenant_zone(tool_ctx)
     start = _local(args.start, tz)
-    outlook = await has_microsoft(tool_ctx)
     dav_accounts = await _dav_accounts(tool_ctx)
-    choices: list[tuple[str, tuple[DavAccount, caldav.RemoteCalendar] | None]] = (
-        [("Outlook", None)] if outlook else []
-    )
-    choices += [(c.name, (d, c)) for d in dav_accounts for c in d.calendars]
+    google_account = await _google_account(tool_ctx)
+    # Order is the default preference: iPhone/iCloud, then Google, then Outlook.
+    choices: list[tuple[str, Target]] = [
+        (c.name, ("dav", (d, c))) for d in dav_accounts for c in [d.default, *d.calendars]
+    ]
+    if google_account is not None:
+        choices += [(c["name"], ("google", c["id"])) for c in google_account.calendars]
+    if await has_microsoft(tool_ctx):
+        choices.append(("Outlook", ("outlook", None)))
     if not choices:
         return ToolResult.error("NOT_CONNECTED", "No calendar Jarvis can add to is connected.")
     if args.calendar:
         wanted = args.calendar.strip().lower()
         matched = [c for c in choices if c[0].lower() == wanted]
         if not matched:
-            names = ", ".join(name for name, _ in choices)
+            names = ", ".join(dict.fromkeys(name for name, _ in choices))
             return ToolResult.error(
                 "UNKNOWN_CALENDAR",
                 f"There's no calendar called “{args.calendar}”. Choose from: {names}.",
             )
-        name, target = matched[0]
-    elif dav_accounts:  # their own iPhone/iCloud calendar first
-        main = dav_accounts[0]
-        name, target = main.default.name, (main, main.default)
+        name, (kind, target) = matched[0]
     else:
-        name, target = "Outlook", None
-    if target is None:
+        name, (kind, target) = choices[0]
+    if kind == "outlook":
         return await _create_in_outlook(tool_ctx, args, start, tz_name)
-    dav, remote = target
     try:
-        ref = await caldav.create(
-            dav.account, remote, args.title, start, args.duration_minutes, args.location
-        )
-    except caldav.CalDavError as exc:
+        if kind == "google" and google_account is not None:
+            body = _event_body(args.title, start, args.duration_minutes, args.location, tz_name)
+            created = await google_account.client.request(
+                "POST",
+                google.calendar_path(str(target), "events"),
+                body={
+                    "summary": body["subject"],
+                    "start": body["start"],
+                    "end": body["end"],
+                    **({"location": args.location} if args.location else {}),
+                },
+            )
+            ref = f"google:{target}:{google.obj(created).get('id')}"
+        else:
+            dav, remote = target
+            ref = await caldav.create(
+                dav.account, remote, args.title, start, args.duration_minutes, args.location
+            )
+    except (caldav.CalDavError, google.GoogleError) as exc:
         return ToolResult.error(exc.code, exc.message)
     return ToolResult(
         True, f"Added “{args.title}” on {start:%a %d %b %H:%M} to {name} (id: {ref})."
@@ -382,7 +494,9 @@ async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResu
 CALENDAR_CREATE = ToolDefinition(
     name="calendar.create",
     version=2,
-    description="Add an event to one of the person's own calendars (iPhone/iCloud or Outlook).",
+    description=(
+        "Add an event to one of the person's own calendars (iPhone/iCloud, Google or Outlook)."
+    ),
     input_model=CreateEventArgs,
     handler=create_event,
     permissions=(P.CALENDAR_WRITE,),
@@ -426,12 +540,46 @@ async def _update_dav(tool_ctx: ToolContext, args: UpdateEventArgs, tz: tzinfo) 
     return ToolResult(True, "The event was updated.")
 
 
+async def _google_target(
+    tool_ctx: ToolContext, event_id: str
+) -> tuple[GoogleAccount, str, str] | ToolResult:
+    account = await _google_account(tool_ctx)
+    ref = _google_ref(event_id)
+    if account is None or ref is None or not account.owns(ref[0]):
+        return ToolResult.error("UNKNOWN_EVENT", "That event isn't in one of your calendars.")
+    return account, ref[0], ref[1]
+
+
+async def _update_google(tool_ctx: ToolContext, args: UpdateEventArgs, tz_name: str) -> ToolResult:
+    found = await _google_target(tool_ctx, args.event_id)
+    if isinstance(found, ToolResult):
+        return found
+    account, calendar_id, event_id = found
+    patch: dict[str, Any] = {}
+    if args.title:
+        patch["summary"] = args.title
+    if args.start:
+        body = _event_body("", args.start, args.duration_minutes or 60, None, tz_name)
+        patch["start"], patch["end"] = body["start"], body["end"]
+    if args.location is not None:
+        patch["location"] = args.location
+    try:
+        await account.client.request(
+            "PATCH", google.calendar_path(calendar_id, "events", event_id), body=patch
+        )
+    except google.GoogleError as exc:
+        return ToolResult.error(exc.code, exc.message)
+    return ToolResult(True, "The Google Calendar event was updated.")
+
+
 async def update_event(tool_ctx: ToolContext, args: UpdateEventArgs) -> ToolResult:
     tz, tz_name = await _tenant_zone(tool_ctx)
     if not (args.title or args.start or args.location is not None):
         return ToolResult.error("NOTHING_TO_CHANGE", "Say what should change.")
     if args.event_id.startswith("caldav:"):
         return await _update_dav(tool_ctx, args, tz)
+    if args.event_id.startswith("google:"):
+        return await _update_google(tool_ctx, args, tz_name)
     graph = await graph_client(tool_ctx)
     if graph is None:
         return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
@@ -486,6 +634,18 @@ class DeleteEventArgs(ToolArgs):
 
 
 async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResult:
+    if args.event_id.startswith("google:"):
+        found = await _google_target(tool_ctx, args.event_id)
+        if isinstance(found, ToolResult):
+            return found
+        account, calendar_id, event_id = found
+        try:
+            await account.client.request(
+                "DELETE", google.calendar_path(calendar_id, "events", event_id)
+            )
+        except google.GoogleError as exc:
+            return ToolResult.error(exc.code, exc.message)
+        return ToolResult(True, f"Deleted “{args.title}” from Google Calendar.")
     if args.event_id.startswith("caldav:"):
         found = _dav_for_ref(await _dav_accounts(tool_ctx), args.event_id)
         if found is None:

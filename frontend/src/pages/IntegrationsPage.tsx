@@ -2,12 +2,18 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 
-import { ConnectEmail, ConnectICloud } from "../components/ConnectAccounts";
+import { ConnectEmail, ConnectGoogle, ConnectICloud } from "../components/ConnectAccounts";
 import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
 import type { Connection } from "../types/api";
+
+const GOOGLE_RESULT: Record<string, { text: string; good: boolean }> = {
+  connected: { text: "Your Google account is connected.", good: true },
+  cancelled: { text: "Google sign-in was cancelled.", good: false },
+  error: { text: "Google sign-in didn't work. Please try again.", good: false },
+};
 
 const MICROSOFT_RESULT: Record<string, { text: string; good: boolean }> = {
   connected: { text: "Your Microsoft account is connected.", good: true },
@@ -183,7 +189,8 @@ export default function IntegrationsPage() {
     queryKey: ["integrations", "available"],
     queryFn: jarvis.integrationAvailability,
   });
-  const result = MICROSOFT_RESULT[params.get("microsoft") ?? ""];
+  const result =
+    MICROSOFT_RESULT[params.get("microsoft") ?? ""] ?? GOOGLE_RESULT[params.get("google") ?? ""];
   const mine = connections.data ?? [];
   const hasMicrosoft = mine.some((c) => c.kind === "microsoft" && c.scope === "personal");
 
@@ -234,6 +241,9 @@ export default function IntegrationsPage() {
           )}
           {permissions.has("calendar.read") && <ConnectICloud />}
           {permissions.has("email.read") && <ConnectEmail />}
+          {available.data.google && permissions.has("calendar.read") && (
+            <ConnectGoogle connected={mine.some((c) => c.kind === "google")} />
+          )}
         </div>
       )}
 

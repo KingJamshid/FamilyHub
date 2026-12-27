@@ -79,6 +79,9 @@ class Settings(BaseSettings):
     microsoft_client_secret: SecretStr = SecretStr("")
     # "consumers" for personal Outlook.com accounts, "common" for personal + work/school.
     microsoft_authority_tenant: str = "common"
+    # Google OAuth client (Google Calendar). Empty = not offered.
+    google_client_id: str = ""
+    google_client_secret: SecretStr = SecretStr("")
     # Where Microsoft sends the user back after consent (the API's callback URL).
     public_api_url: str = "http://localhost:5173"
 

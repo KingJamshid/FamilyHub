@@ -279,6 +279,8 @@ export const addImap = (account: {
 }) => apiRequest<Connection>("/api/v1/integrations/imap", { method: "POST", body: account });
 export const removeConnection = (id: string) =>
   apiRequest<undefined>(`/api/v1/integrations/${enc(id)}`, { method: "DELETE" });
+export const startGoogle = () =>
+  apiRequest<{ authorize_url: string }>("/api/v1/integrations/google/start");
 export const startMicrosoft = () =>
   apiRequest<{ authorize_url: string }>("/api/v1/integrations/microsoft/start");
 export const calendarText = (days = 7) =>

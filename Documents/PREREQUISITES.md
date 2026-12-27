@@ -353,8 +353,27 @@ instead, because Microsoft no longer accepts app passwords for most of those acc
 
 ### Google Calendar
 
-Requires an OAuth client in the [Google Cloud Console](https://console.cloud.google.com) (free).
-Details will be documented in Phase 4.
+Needs a free OAuth client in the [Google Cloud Console](https://console.cloud.google.com).
+
+1. Create a project, then under **APIs & Services > Library**, enable the **Google Calendar API**.
+2. Under **Google Auth Platform**:
+   - **Branding:** set an app name ("Jarvis") and your email address.
+   - **Audience:** choose External, and add each family member's Google address as a
+     test user.
+   - **Data access:** add the scopes `.../auth/calendar.events` and `.../auth/calendar.readonly`.
+3. Under **Clients > Create client**, choose **Web application** and add the authorised
+   redirect URI `http://localhost:5173/api/v1/integrations/google/callback`. Copy the client
+   ID and secret into `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in `backend/.env`, then
+   restart the API.
+4. Each person goes to **Connections > Connect Google** and signs in.
+
+While the app is in **Testing**, Google expires the sign-in after 7 days, so people would
+have to reconnect weekly. To avoid that, choose **Publish app**. Google then shows an "app
+isn't verified" warning at sign-in (choose **Advanced > Continue**). That's fine for a
+family; Google's verification is only needed for apps with many users.
+
+Jarvis stores the tokens encrypted, refreshes them on the server, and asks before changing
+or deleting any event.
 
 ### WhatsApp (primary messaging channel)
 

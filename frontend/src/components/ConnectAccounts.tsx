@@ -170,3 +170,22 @@ export function ConnectEmail() {
     </Card>
   );
 }
+
+export function ConnectGoogle({ connected }: { connected: boolean }) {
+  const start = useMutation({
+    mutationFn: jarvis.startGoogle,
+    onSuccess: ({ authorize_url }) => window.location.assign(authorize_url),
+  });
+  return (
+    <Card title="Google Calendar">
+      <p className="mb-4 text-sm text-slate-600">
+        Lets Jarvis see and add to your Google calendars. It always asks before changing or deleting
+        an event. Only you can use your account.
+      </p>
+      <ErrorText error={start.error} />
+      <Button onClick={() => start.mutate()} disabled={start.isPending}>
+        {connected ? "Reconnect Google" : "Connect Google"}
+      </Button>
+    </Card>
+  );
+}

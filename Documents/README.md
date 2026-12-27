@@ -46,8 +46,10 @@ calendar, confirmations). Phase 4b (WhatsApp, reminders, MCP, more accounts) is 
   paraphrased. Jarvis only ever sees what the person asking is allowed to see.
 - **Jarvis can use tools** in chat, each shown under the reply:
   - Google web search (with SafeSearch for children) and reading web pages.
-  - Calendars: iPhone/iCloud (or any iCal link), personal or shared with the family.
-  - Outlook.com/Microsoft 365: search, read and draft email, and see and add events.
+  - Calendars: iPhone/iCloud (read and change, or a read-only link shared with the family),
+    Google Calendar and Outlook.
+  - Email: Outlook.com/Microsoft 365, plus Gmail, iCloud Mail and other IMAP accounts.
+    Jarvis can search, read and draft.
   - **Sending email and changing or deleting events always wait for you to press Confirm**
     in the chat. A child's request also needs a parent's approval.
   - Set up on the **Connections** page. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).

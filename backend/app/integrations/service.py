@@ -266,3 +266,58 @@ def own_accounts(
 ) -> list[IntegrationConnection]:
     """Only the member's own: a personal account is never used on someone else's behalf."""
     return [c for c in connections if c.owner_membership_id == ctx.membership_id]
+
+
+async def google_connection(
+    session: AsyncSession, ctx: TenantContext
+) -> IntegrationConnection | None:
+    """The member's own Google connection (always personal)."""
+    return (
+        await session.execute(
+            select(IntegrationConnection).where(
+                IntegrationConnection.tenant_id == ctx.tenant_id,
+                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.kind == "google",
+                IntegrationConnection.status.in_(("active", "error")),
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def save_google(
+    session: AsyncSession,
+    ctx: TenantContext,
+    box: SecretBox,
+    *,
+    account: str,
+    tokens: dict[str, Any],
+    calendars: list[dict[str, str]],
+) -> IntegrationConnection:
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    connection = await google_connection(session, ctx)
+    if connection is None:
+        connection = IntegrationConnection(
+            id=uuid.uuid4(),
+            tenant_id=ctx.tenant_id,
+            owner_membership_id=ctx.membership_id,
+            visibility="private",
+            kind="google",
+            display_name="Google",
+            created_by_membership_id=ctx.membership_id,
+        )
+        session.add(connection)
+    connection.config = {"account": account, "calendars": calendars}
+    connection.display_name = f"Google ({account})"[:120]
+    connection.secret_ciphertext = box.seal(ctx.tenant_id, connection.id, tokens)
+    connection.status, connection.last_error = "active", None
+    await session.flush()
+    await record(
+        session,
+        ctx,
+        "integration.connected",
+        resource_type="integration",
+        resource_id=connection.id,
+        metadata={"kind": "google"},
+    )
+    return connection

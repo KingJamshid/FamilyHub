@@ -112,6 +112,8 @@ def settings(db_urls: tuple[str, str], storage_root: Path) -> Settings:
         # A dummy Microsoft app; Graph and sign-in are simulated in tests.
         microsoft_client_id="test-client-id",
         microsoft_client_secret=SecretStr("test-client-secret"),
+        google_client_id="google-test-client",
+        google_client_secret=SecretStr("google-test-secret"),
         public_api_url="http://test",
         public_app_url="http://test",
     )

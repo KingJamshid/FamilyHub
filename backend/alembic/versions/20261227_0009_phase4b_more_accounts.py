@@ -10,14 +10,16 @@ Create Date: 2026-12-27
 from collections.abc import Sequence
 
 from alembic import op
+from sqlalchemy.sql.elements import conv
 
 revision: str = '0009'
 down_revision: str | Sequence[str] | None = '0008'
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-# op.f(): the name is already final (skips the naming convention).
-_NAME = op.f("ck_integration_connections_kind_valid")
+# conv(): the name is already final (skips the naming convention). Not op.f(), which
+# only works inside a running migration and would break loading this file elsewhere.
+_NAME = conv("ck_integration_connections_kind_valid")
 
 
 def upgrade() -> None:

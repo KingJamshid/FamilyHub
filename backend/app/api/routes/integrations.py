@@ -14,12 +14,12 @@ from app.api.errors import PermissionDeniedError
 from app.api.schemas import RequestModel
 from app.database.entities import AuthSession
 from app.database.session import set_rls_context, transaction
-from app.integrations import caldav, mail, microsoft
+from app.integrations import caldav, google, mail, microsoft
 from app.integrations import service as integrations
 from app.integrations.service import ConnectionView, InvalidIntegrationError
 from app.models.services import AIServices
 from app.tenancy.catalogue import P
-from app.tenancy.context import UserContext, resolve_tenant_context
+from app.tenancy.context import TenantContext, UserContext, resolve_tenant_context
 from app.tenancy.permissions import require
 from app.tenancy.transactions import tenant_transaction
 from app.tools.base import ToolContext
@@ -216,6 +216,7 @@ async def calendar_events(
 
 class AvailabilityOut(BaseModel):
     microsoft: bool
+    google: bool
     web_search: bool
     encryption: bool
 
@@ -230,6 +231,7 @@ async def available(
 ) -> AvailabilityOut:
     return AvailabilityOut(
         microsoft=microsoft.configured(settings),
+        google=google.configured(settings),
         web_search=bool(
             settings.google_search_api_key.get_secret_value() and settings.google_search_engine_id
         ),
@@ -245,22 +247,9 @@ async def microsoft_start(request: Request, settings: SettingsDep, ctx: CurrentT
     return StartOut(authorize_url=microsoft.authorization_url(settings, _ai(request).secrets, ctx))
 
 
-@router.get("/integrations/microsoft/callback", include_in_schema=False)
-async def microsoft_callback(
-    request: Request,
-    engine: EngineDep,
-    settings: SettingsDep,
-    code: str | None = None,
-    state: str | None = None,
-    error: str | None = None,
-) -> RedirectResponse:
-    """Microsoft redirects the browser here. There's no bearer token on a redirect, so the
-    encrypted state identifies the member, and their session and membership are re-checked."""
-    back = f"{settings.public_app_url.rstrip('/')}/integrations"
-    box = _ai(request).secrets
-    signin = microsoft.read_state(box, state) if state else None
-    if error or not code or signin is None:
-        return RedirectResponse(f"{back}?microsoft=cancelled", status_code=303)
+async def _signin_context(engine: Any, signin: Any) -> TenantContext | None:
+    """The member behind an OAuth state, if their session and membership are still live.
+    A redirect carries no bearer token, so this is what authenticates the callback."""
     async with transaction(engine) as session:
         await set_rls_context(session, user_id=signin.user_id)
         live_session = (
@@ -280,6 +269,28 @@ async def microsoft_callback(
             else None
         )
     if ctx is None or ctx.membership_id != signin.membership_id or ctx.is_child:
+        return None
+    return ctx
+
+
+@router.get("/integrations/microsoft/callback", include_in_schema=False)
+async def microsoft_callback(
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Microsoft redirects the browser here. There's no bearer token on a redirect, so the
+    encrypted state identifies the member, and their session and membership are re-checked."""
+    back = f"{settings.public_app_url.rstrip('/')}/integrations"
+    box = _ai(request).secrets
+    signin = microsoft.read_state(box, state) if state else None
+    if error or not code or signin is None:
+        return RedirectResponse(f"{back}?microsoft=cancelled", status_code=303)
+    ctx = await _signin_context(engine, signin)
+    if ctx is None:
         return RedirectResponse(f"{back}?microsoft=error", status_code=303)
     try:
         tokens = await microsoft.exchange_code(settings, code, signin.verifier)
@@ -289,3 +300,45 @@ async def microsoft_callback(
     async with tenant_transaction(engine, ctx) as session:
         await integrations.save_microsoft(session, ctx, box, account=account, tokens=tokens)
     return RedirectResponse(f"{back}?microsoft=connected", status_code=303)
+
+
+# --- Google sign-in -----------------------------------------------------------------
+
+
+@router.get("/integrations/google/start")
+async def google_start(request: Request, settings: SettingsDep, ctx: CurrentTenant) -> StartOut:
+    if ctx.is_child:
+        raise PermissionDeniedError("Children can't connect accounts.")
+    require(ctx, P.CALENDAR_READ)
+    return StartOut(authorize_url=google.authorization_url(settings, _ai(request).secrets, ctx))
+
+
+@router.get("/integrations/google/callback", include_in_schema=False)
+async def google_callback(
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    """Google redirects the browser here; the sealed state identifies the member."""
+    back = f"{settings.public_app_url.rstrip('/')}/integrations"
+    box = _ai(request).secrets
+    signin = google.read_state(box, state) if state else None
+    if error or not code or signin is None:
+        return RedirectResponse(f"{back}?google=cancelled", status_code=303)
+    ctx = await _signin_context(engine, signin)
+    if ctx is None:
+        return RedirectResponse(f"{back}?google=error", status_code=303)
+    try:
+        tokens = await google.exchange_code(settings, code, signin.verifier)
+        account = await google.account_email(tokens["access_token"])
+        calendars = await google.calendars(tokens["access_token"])
+    except google.GoogleError:
+        return RedirectResponse(f"{back}?google=error", status_code=303)
+    async with tenant_transaction(engine, ctx) as session:
+        await integrations.save_google(
+            session, ctx, box, account=account, tokens=tokens, calendars=calendars
+        )
+    return RedirectResponse(f"{back}?google=connected", status_code=303)
