@@ -419,3 +419,10 @@ export interface VoiceSettings {
   max_speed: number;
   can_change: boolean;
 }
+
+export interface WritableCalendar {
+  key: string;
+  name: string;
+  account: string;
+  is_default: boolean;
+}

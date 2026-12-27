@@ -12,7 +12,8 @@ from sqlalchemy import select
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.errors import PermissionDeniedError
 from app.api.schemas import RequestModel
-from app.database.entities import AuthSession
+from app.audit.service import record
+from app.database.entities import AuthSession, IntegrationConnection
 from app.database.session import set_rls_context, transaction
 from app.integrations import caldav, google, mail, microsoft
 from app.integrations import service as integrations
@@ -23,7 +24,7 @@ from app.tenancy.context import TenantContext, UserContext, resolve_tenant_conte
 from app.tenancy.permissions import require
 from app.tenancy.transactions import tenant_transaction
 from app.tools.base import ToolContext
-from app.tools.calendar import ListEventsArgs, list_events
+from app.tools.calendar import ListEventsArgs, list_events, writable_calendars
 
 router = APIRouter(tags=["integrations"])
 
@@ -209,6 +210,78 @@ async def calendar_events(
         ListEventsArgs(start_date=start, days=days),
     )
     return CalendarOut(text=result.content)
+
+
+class WritableCalendarOut(BaseModel):
+    key: str
+    name: str
+    account: str
+    is_default: bool
+
+
+class SetDefaultCalendar(RequestModel):
+    key: str = Field(min_length=5, max_length=700)
+
+
+@router.get("/calendar/writable", tags=["calendar"])
+async def writable(
+    request: Request, engine: EngineDep, settings: SettingsDep, ctx: CurrentTenant
+) -> list[WritableCalendarOut]:
+    """The calendars Jarvis can add your events to (your own accounts), default first."""
+    require(ctx, P.CALENDAR_READ)
+    found = await writable_calendars(ToolContext(engine, ctx, settings, _ai(request).secrets))
+    return [
+        WritableCalendarOut(key=c.key, name=c.name, account=c.account, is_default=c.is_default)
+        for c in found
+    ]
+
+
+@router.put("/calendar/default", tags=["calendar"])
+async def set_default_calendar(
+    body: SetDefaultCalendar,
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    session: DbSession,
+    ctx: CurrentTenant,
+) -> list[WritableCalendarOut]:
+    """Where new events go when you don't name a calendar. Only your own calendars."""
+    require(ctx, P.CALENDAR_WRITE)
+    tool_ctx = ToolContext(engine, ctx, settings, _ai(request).secrets)
+    calendars = await writable_calendars(tool_ctx)
+    chosen = next((c for c in calendars if c.key == body.key), None)
+    if chosen is None:
+        raise InvalidIntegrationError("That isn't one of your calendars.")
+    owned = (
+        await session.execute(
+            select(IntegrationConnection).where(
+                IntegrationConnection.tenant_id == ctx.tenant_id,
+                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.kind.in_(("caldav", "google", "microsoft")),
+            )
+        )
+    ).scalars()
+    for connection in owned:
+        config = {k: v for k, v in connection.config.items() if k != "preferred"}
+        if str(connection.id) == chosen.connection_id:
+            config["preferred"] = True
+            if chosen.key.startswith(("dav:", "google:")):
+                config["default_calendar"] = chosen.key.split(":", 2)[2]
+        connection.config = config
+    await record(
+        session,
+        ctx,
+        "calendar.default_changed",
+        resource_type="integration_connection",
+        resource_id=uuid.UUID(chosen.connection_id),
+        metadata={"calendar": chosen.name},
+    )
+    await session.flush()
+    # (Built here: the change isn't committed yet, so a fresh read wouldn't see it.)
+    return [
+        WritableCalendarOut(key=c.key, name=c.name, account=c.account, is_default=c is chosen)
+        for c in [chosen, *(c for c in calendars if c is not chosen)]
+    ]
 
 
 # --- Microsoft sign-in --------------------------------------------------------------

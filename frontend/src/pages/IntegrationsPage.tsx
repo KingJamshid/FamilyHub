@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { ConnectEmail, ConnectGoogle, ConnectICloud } from "../components/ConnectAccounts";
+import DefaultCalendarCard from "../components/DefaultCalendar";
 import McpServersCard from "../components/McpServers";
 import { Button, Card, ErrorText, Field, Select, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
@@ -230,6 +231,7 @@ export default function IntegrationsPage() {
       </Card>
 
       {permissions.has("calendar.read") && mine.length > 0 && <Upcoming />}
+      {!isChild && permissions.has("calendar.write") && <DefaultCalendarCard />}
 
       {!isChild && available.data?.encryption && (
         <div className="grid gap-6 md:grid-cols-2">

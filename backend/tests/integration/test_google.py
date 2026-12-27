@@ -212,7 +212,20 @@ async def test_google_calendar_list_create_and_delete(
                 )
             ]
         )
-        await _chat(client, world.alice, "Add the party to the family calendar")
+        asked = await _chat(client, world.alice, "Add the party to the family calendar")
+        [to_add] = (
+            await client.get(
+                "/api/v1/confirmations",
+                params={"conversation_id": asked["conversation_id"]},
+                headers=world.alice.headers,
+            )
+        ).json()
+        added = await client.post(
+            f"/api/v1/confirmations/{to_add['id']}",
+            json={"confirm": True},
+            headers=world.alice.headers,
+        )
+        assert added.json()["status"] == "success", added.text
 
         # A calendar that isn't hers is refused before Google is asked.
         fake_llm.tool_script = _calls(

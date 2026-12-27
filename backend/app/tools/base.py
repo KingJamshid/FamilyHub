@@ -45,6 +45,9 @@ class ToolResult:
     # Text for the model. Always passed back as untrusted content.
     content: str
     error_code: str | None = None
+    # What happened, for the person (e.g. "Added “Dentist” … to Home"); never sent to
+    # the model in place of `content`.
+    done: str | None = None
 
     @classmethod
     def error(cls, code: str, message: str) -> "ToolResult":

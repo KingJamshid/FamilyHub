@@ -627,7 +627,7 @@ async def decide_and_record(
     if outcome.status == "cancelled":
         message = f"Cancelled: {outcome.summary}"
     elif outcome.status == "success":
-        message = f"Done: {outcome.summary}"
+        message = f"Done: {outcome.result.done or outcome.summary}"
     else:
         message = f"That didn't work: {outcome.result.content}"
     async with tenant_transaction(engine, ctx) as session:

@@ -12,7 +12,7 @@ from icalendar import Calendar
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.integrations import caldav
+from app.integrations import caldav, ical
 from app.models.base import ChatMessage, ToolCall, ToolSpec
 from app.models.fake import FakeLLM
 from app.models.services import AIServices, default_tools
@@ -21,6 +21,7 @@ from tests.integration.world import Actor, World
 
 USER, PASSWORD = "alice@icloud.com", "abcd-efgh-ijkl-mnop"
 HOME = "https://p55-caldav.icloud.com/123/calendars/home/"
+SCHOOL = "https://p55-caldav.icloud.com/123/calendars/school/"
 _COMPONENTS = (
     '<c:supported-calendar-component-set><c:comp name="{}"/></c:supported-calendar-component-set>'
 )
@@ -76,21 +77,26 @@ class FakeICloud:
                 "<d:displayname>Home</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
                 f"{_COMPONENTS.format('VEVENT')}"
                 "</d:prop></d:propstat></d:response>",
+                "<d:response><d:href>/123/calendars/school/</d:href><d:propstat><d:prop>"
+                "<d:displayname>School</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
+                f"{_COMPONENTS.format('VEVENT')}"
+                "</d:prop></d:propstat></d:response>",
                 "<d:response><d:href>/123/calendars/todo/</d:href><d:propstat><d:prop>"
                 "<d:displayname>Reminders</d:displayname><d:resourcetype><d:collection/><c:calendar/></d:resourcetype>"
                 f"{_COMPONENTS.format('VTODO')}"
                 "</d:prop></d:propstat></d:response>",
             )
-        if method == "REPORT" and url == HOME:
+        if method == "REPORT" and url in (HOME, SCHOOL):
             return _multistatus(
                 *(
                     f"<d:response><d:href>{href.removeprefix('https://p55-caldav.icloud.com')}</d:href>"
                     f'<d:propstat><d:prop><d:getetag>"1"</d:getetag><c:calendar-data>{ics}</c:calendar-data>'
                     "</d:prop></d:propstat></d:response>"
                     for href, ics in self.events.items()
+                    if href.startswith(url)
                 )
             )
-        if method == "PUT" and url.startswith(HOME):
+        if method == "PUT" and url.startswith((HOME, SCHOOL)):
             exists = url in self.events
             if request.headers.get("if-none-match") == "*" and exists:
                 return httpx.Response(412)
@@ -189,7 +195,7 @@ async def test_connecting_checks_the_password_and_stores_it_encrypted(
     assert ok.json()["details"] == {
         "host": "caldav.icloud.com",
         "account": USER,
-        "calendars": ["Home"],
+        "calendars": ["Home", "School"],
     }
     assert PASSWORD not in ok.text
     async with owner_engine.begin() as conn:
@@ -215,12 +221,13 @@ async def test_list_create_change_and_delete_events(
         await _chat(client, world.alice, "What's on this week?")
         listing = _tool_output(fake_llm)
 
-        # Creating in your own calendar needs no confirmation; it goes to iCloud first.
+        # Adding an event waits for the person's confirmation; then it goes to iCloud.
         fake_llm.tool_script = _calls(
             [ToolCall("calendar_create", {"title": "Dentist", "start": "2026-12-31T16:00"})]
         )
-        await _chat(client, world.alice, "Add the dentist")
-        created = _tool_output(fake_llm)
+        asked = await _chat(client, world.alice, "Add the dentist")
+        assert "Dentist" not in icloud.titles()  # nothing added before confirming
+        created = (await _confirm(client, world.alice, asked))["message"]
 
         fake_llm.tool_script = _calls(
             [
@@ -245,7 +252,7 @@ async def test_list_create_change_and_delete_events(
         f"Tue 29 Dec 17:00-18:00: Lila rowing @ Boat club [Home] (id: caldav:{HOME}lesson-1.ics)"
         in listing
     )
-    assert "Added “Dentist” on Thu 31 Dec 16:00 to Home (id: caldav:" in created
+    assert created == "Done: Added “Dentist” on Thu 31 Dec 16:00 to Home"
     assert changed["status"] == deleted["status"] == "success"
     assert icloud.titles() == ["Dentist"]
 
@@ -313,3 +320,61 @@ async def test_redirects_are_checked_and_the_password_stays_home(
     ]
     with pytest.raises(caldav.CalDavError, match="must use https"):
         await caldav.discover(caldav.Account("http://caldav.example.com/", "u", "p"))
+
+
+async def test_choosing_where_new_events_go(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with world.client() as client:
+        assert (await _connect(client, world.alice)).status_code == 201
+        before = (await client.get("/api/v1/calendar/writable", headers=world.alice.headers)).json()
+        school = next(c["key"] for c in before if c["name"] == "School")
+        bobs = await client.put(
+            "/api/v1/calendar/default", json={"key": school}, headers=world.bob.headers
+        )
+        chosen = await client.put(
+            "/api/v1/calendar/default", json={"key": school}, headers=world.alice.headers
+        )
+        # With no calendar named, the event goes to the chosen default, and says so.
+        fake_llm.tool_script = _calls(
+            [ToolCall("calendar_create", {"title": "Parents evening", "start": "2027-01-07T18:00"})]
+        )
+        asked = await _chat(client, world.alice, "Add parents evening on the 7th at 6pm")
+        context = fake_llm.last_context_text
+        done = await _confirm(client, world.alice, asked)
+    assert [(c["name"], c["is_default"]) for c in before] == [("Home", True), ("School", False)]
+    assert bobs.status_code == 400  # not one of his calendars
+    assert [(c["name"], c["is_default"]) for c in chosen.json()] == [
+        ("School", True),
+        ("Home", False),
+    ]
+    assert "Calendars you can add events to: School (default), Home." in context
+    assert done["message"] == "Done: Added “Parents evening” on Thu 07 Jan 18:00 to School"
+    assert any(url.startswith(SCHOOL) for url in icloud.events)
+
+
+async def test_an_entry_in_two_connected_calendars_is_shown_once(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The same iCloud calendar, connected as a shared feed *and* through the account.
+    feed = "https://p55-caldav.icloud.com/published/2/home-feed"
+
+    async def download(url: str) -> str:
+        return LESSON if url == feed else "BEGIN:VCALENDAR\nVERSION:2.0\nEND:VCALENDAR\n"
+
+    monkeypatch.setattr(ical, "download_feed", download)
+    async with world.client() as client:
+        assert (await _connect(client, world.alice)).status_code == 201
+        added = await client.post(
+            "/api/v1/integrations/ical",
+            json={"name": "Home feed", "url": feed, "scope": "family"},
+            headers=world.alice.headers,
+        )
+        assert added.status_code == 201, added.text
+        fake_llm.tool_script = _calls(
+            [ToolCall("calendar_list", {"start_date": "2026-12-29", "days": 1})]
+        )
+        await _chat(client, world.alice, "What's on Tuesday?")
+        listing = _tool_output(fake_llm)
+    assert listing.count("Lila rowing") == 1
+    assert f"(id: caldav:{HOME}lesson-1.ics)" in listing  # the editable copy is kept

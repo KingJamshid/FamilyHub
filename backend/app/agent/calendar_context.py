@@ -29,7 +29,13 @@ from app.models.base import ChatMessage
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
 from app.tools.base import ToolContext
-from app.tools.calendar import CACHE_DAYS, calendar_zone, upcoming_events
+from app.tools.calendar import (
+    CACHE_DAYS,
+    calendar_zone,
+    upcoming_events,
+    writable_calendars,
+    writable_summary,
+)
 
 logger = structlog.get_logger(__name__)
 
@@ -61,6 +67,7 @@ TRIGGERS = {
     "when", "where", "time", "schedule", "diary", "calendar", "free", "busy", "doing",
     "plans", "plan", "planned", "next", "pickup", "dropoff", "appointment", "appointments",
     "event", "events", "lesson", "lessons", "training", "practice", "club", "match",
+    "add", "put", "book", "booked", "move", "reschedule", "cancel",
 }  # fmt: skip
 # Words that aren't what an event is about (question words, dates, filler).
 GENERIC = {
@@ -78,6 +85,7 @@ GENERIC = {
     "many", "long", "start", "starts", "end", "ends", "finish", "finishes", "s",
     "no", "yes", "yeah", "not", "ok", "okay", "pls", "just", "sorry", "mean", "meant",
     "actually", "im", "like", "want", "know", "think", "said", "asked",
+    "add", "put", "book", "booked", "move", "reschedule", "cancel", "into", "onto",
     *PRONOUNS, *WEEKDAYS, *MONTHS,
 }  # fmt: skip
 # Calendar names that say nothing about who an event is for.
@@ -88,6 +96,8 @@ _ORDINAL = re.compile(r"^\d+(st|nd|rd|th)?$")
 _MONTH = "|".join(sorted(MONTHS, key=len, reverse=True))
 _DAY_MONTH = re.compile(rf"\b(\d{{1,2}})(?:st|nd|rd|th)?\s+(?:of\s+)?({_MONTH})\b")
 _MONTH_DAY = re.compile(rf"\b({_MONTH})\s+(\d{{1,2}})(?:st|nd|rd|th)?\b")
+# "on the 7th": a day of this month (or next month, if it has passed).
+_DAY_ONLY = re.compile(r"\bthe (\d{1,2})(?:st|nd|rd|th)\b(?!\s+(?:of\s+)?[a-z]{3})")
 _NUMERIC = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{2,4}))?\b")
 
 
@@ -197,6 +207,10 @@ def windows(text: str, today: date) -> tuple[list[Window], list[str]]:
         found += _explicit(today, int(match.group(2)), MONTHS[match.group(1)])
     for match in _NUMERIC.finditer(t):  # day/month, as written in the UK
         found += _explicit(today, int(match.group(1)), int(match.group(2)))
+    for match in _DAY_ONLY.finditer(t):
+        day = int(match.group(1))
+        month = today.month if day >= today.day else today.month % 12 + 1
+        found += _explicit(today, day, month)
     unique: list[Window] = []
     for w in found:
         if all(w.start != u.start or w.days != u.days for u in unique):
@@ -343,6 +357,7 @@ def build(
     tenant_id: uuid.UUID,
     problems: Sequence[str] = (),
     people: set[str] | None = None,
+    writable: str | None = None,
 ) -> CalendarContext | None:
     if not question.triggered:
         return None
@@ -383,6 +398,7 @@ def build(
         " calendar tool if you have it. If nothing is listed for someone, say the calendar"
         " shows nothing for them, rather than that they are definitely free.",
         *question.notes,
+        *([writable] if writable else []),
         *([f"Couldn't read: {'; '.join(problems)}"] if problems else []),
     ]
     body = "\n".join(lines).replace("</untrusted_content>", "")
@@ -472,7 +488,16 @@ async def calendar_context(
         return None
     people = people_in(entry.events, member_names)
     question = analyse(text, today, people, earlier_questions)
-    result = build(question, entry.events, now, tz, ctx.tenant_id, entry.problems, people)
+    result = build(
+        question,
+        entry.events,
+        now,
+        tz,
+        ctx.tenant_id,
+        entry.problems,
+        people,
+        await _writable(tool_ctx),
+    )
     logger.info(
         "calendar_presearch",
         found=bool(result),
@@ -481,6 +506,12 @@ async def calendar_context(
         ms=int((time.perf_counter() - started) * 1000),
     )
     return result
+
+
+async def _writable(tool_ctx: ToolContext) -> str | None:
+    if not tool_ctx.ctx.has(P.CALENDAR_WRITE):
+        return None
+    return writable_summary(await writable_calendars(tool_ctx))
 
 
 def earlier_questions(history: Sequence[ChatMessage]) -> list[str]:
@@ -524,7 +555,11 @@ def _short(day: date) -> str:
 
 
 def agenda_text(
-    events: Sequence[ical.CalendarEvent], now: datetime, tz: tzinfo, weeks: int = AGENDA_WEEKS
+    events: Sequence[ical.CalendarEvent],
+    now: datetime,
+    tz: tzinfo,
+    weeks: int = AGENDA_WEEKS,
+    writable: str | None = None,
 ) -> str | None:
     """Every entry in the next `weeks`, compactly: grouped by day (weekday and "+N days"
     written out), one line each, long repeated places numbered, the usual calendar name
@@ -584,7 +619,7 @@ def agenda_text(
             f" can see (today is {now:%A} {now.day} {now:%B %Y}; local times; +N = in N days;"
             f" @N = a numbered place; calendar is {usual} unless shown in [brackets]). Days"
             " not listed have nothing in the calendar. For later dates use any search"
-            " results below, or the calendar tool.",
+            " results below, or the calendar tool." + (f" {writable}" if writable else ""),
             '<untrusted_content source="calendars">',
             body,
             "</untrusted_content>",
@@ -605,7 +640,7 @@ async def full_agenda(tool_ctx: ToolContext) -> CalendarContext | None:
         return None
     if entry is None:
         return None
-    text = agenda_text(entry.events, now, tz)
+    text = agenda_text(entry.events, now, tz, writable=await _writable(tool_ctx))
     if text is None:
         return None
     names = sorted({e.calendar for e in entry.events}) or ["Calendars"]

@@ -43,6 +43,7 @@ import type {
   User,
   Vault,
   VoiceSettings,
+  WritableCalendar,
 } from "../types/api";
 import {
   apiDownload,
@@ -400,3 +401,8 @@ export const setVoiceSettings = (voice: string, speed: number) =>
   apiRequest<VoiceSettings>("/api/v1/voice/settings", { method: "PUT", body: { voice, speed } });
 export const previewVoice = (voice: string, speed: number) =>
   apiPostForBlob("/api/v1/voice/preview", { voice, speed });
+
+// The calendars Jarvis can add your events to, and which one it uses by default.
+export const writableCalendars = () => apiRequest<WritableCalendar[]>("/api/v1/calendar/writable");
+export const setDefaultCalendar = (key: string) =>
+  apiRequest<WritableCalendar[]>("/api/v1/calendar/default", { method: "PUT", body: { key } });

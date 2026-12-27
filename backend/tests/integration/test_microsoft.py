@@ -373,11 +373,16 @@ async def test_outlook_calendar_tools(
         )
         await _chat(client, world.alice, "What's on this week?")
         listing = _tool_output(fake_llm)
-        # Creating an event in your own calendar is low risk: no confirmation.
+        # Adding an event waits for confirmation, like deleting one.
         fake_llm.tool_script = _calls(
             [ToolCall("calendar_create", {"title": "Dentist", "start": "2026-12-31T16:00:00"})]
         )
         await _chat(client, world.alice, "Add dentist at 4pm on New Year's Eve")
+        assert fake_microsoft.created_events == []
+        [to_add] = await _pending(world, "calendar.create")
+        await client.post(
+            f"/api/v1/confirmations/{to_add}", json={"confirm": True}, headers=world.alice.headers
+        )
         # Deleting one needs confirmation.
         fake_llm.tool_script = _calls(
             [

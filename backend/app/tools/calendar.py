@@ -6,7 +6,8 @@ ones (RLS enforces the same). Microsoft calendars join this tool in Phase 4a.3.
 
 import asyncio
 import time
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, cast
 
@@ -19,6 +20,7 @@ from app.integrations import caldav, event_cache, google, ical, microsoft
 from app.integrations.service import (
     active_connections,
     google_connection,
+    microsoft_connection,
     open_secret,
     own_accounts,
 )
@@ -132,6 +134,7 @@ def _dav_for_ref(accounts: list[DavAccount], ref: str) -> tuple[DavAccount, str]
 class GoogleAccount:
     client: google.GoogleClient
     calendars: list[dict[str, str]]  # {id, name, primary}
+    connection: IntegrationConnection
 
     def owns(self, calendar_id: str) -> bool:
         return any(c["id"] == calendar_id for c in self.calendars)
@@ -153,7 +156,7 @@ async def _google_account(tool_ctx: ToolContext) -> GoogleAccount | None:
     client = google.GoogleClient(
         tool_ctx.settings, tool_ctx.secrets, tool_ctx.ctx, tool_ctx.engine, connection.id
     )
-    return GoogleAccount(client, calendars)
+    return GoogleAccount(client, calendars, connection)
 
 
 def _google_ref(ref: str) -> tuple[str, str] | None:
@@ -347,7 +350,19 @@ async def gather_events(
                 .values(status=status, last_error=error, last_synced_at=datetime.now(tz))
             )
     events.sort(key=lambda e: e.start)
-    return Gathered(events, problems, connected=True)
+    return Gathered(unique(events), problems, connected=True)
+
+
+def unique(events: Sequence[ical.CalendarEvent]) -> list[ical.CalendarEvent]:
+    """One copy of an entry that's in two connected calendars (the same iCloud calendar
+    shared as a feed *and* through the account): same title, times and all-day flag.
+    The editable copy (with an id) is kept."""
+    kept: dict[tuple[str, datetime, datetime, bool], ical.CalendarEvent] = {}
+    for e in events:
+        key = (" ".join(e.title.lower().split()), e.start, e.end, e.all_day)
+        if key not in kept or (kept[key].ref is None and e.ref is not None):
+            kept[key] = e
+    return sorted(kept.values(), key=lambda e: e.start)
 
 
 async def calendar_zone(tool_ctx: ToolContext) -> tzinfo:
@@ -499,6 +514,7 @@ async def _create_in_outlook(
         True,
         f"Added “{args.title}” on {start:%a %d %b %H:%M} to Outlook"
         f" (id: {microsoft.obj(created).get('id')}).",
+        done=f"Added “{args.title}” on {start:%a %d %b %H:%M} to Outlook",
     )
 
 
@@ -511,33 +527,104 @@ Target = tuple[
 ]  # ("outlook", None) | ("dav", (DavAccount, RemoteCalendar)) | ("google", id)
 
 
+@dataclass(frozen=True, slots=True)
+class WritableCalendar:
+    """A calendar this member can add events to, from their own accounts."""
+
+    key: str  # "dav:<connection>:<href>" | "google:<connection>:<id>" | "outlook:<connection>"
+    name: str
+    account: str  # e.g. "iCloud calendar", "Google (sam@gmail.com)"
+    connection_id: str
+    target: Target
+    is_default: bool = False
+
+
+async def writable_calendars(tool_ctx: ToolContext) -> list[WritableCalendar]:
+    """Default first: the one the member chose (Settings > Connections), else their
+    iCloud default, then Google, then Outlook. Reads only stored settings (no network)."""
+    found: list[WritableCalendar] = []
+    chosen: str | None = None
+    for dav in await _dav_accounts(tool_ctx):
+        if dav.connection.config.get("preferred"):
+            chosen = f"dav:{dav.connection.id}:{dav.default.href}"
+        for remote in [dav.default, *(c for c in dav.calendars if c != dav.default)]:
+            found.append(
+                WritableCalendar(
+                    f"dav:{dav.connection.id}:{remote.href}",
+                    remote.name,
+                    dav.connection.display_name,
+                    str(dav.connection.id),
+                    ("dav", (dav, remote)),
+                )
+            )
+    account = await _google_account(tool_ctx)
+    if account is not None:
+        wanted = account.connection.config.get("default_calendar")
+        ordered = sorted(
+            account.calendars, key=lambda c: (c["id"] != wanted, c["primary"] != "True")
+        )
+        if account.connection.config.get("preferred"):
+            chosen = f"google:{account.connection.id}:{ordered[0]['id']}"
+        found += [
+            WritableCalendar(
+                f"google:{account.connection.id}:{c['id']}",
+                c["name"],
+                account.connection.display_name,
+                str(account.connection.id),
+                ("google", c["id"]),
+            )
+            for c in ordered
+        ]
+    if microsoft.configured(tool_ctx.settings):
+        async with tenant_transaction(tool_ctx.engine, tool_ctx.ctx) as session:
+            outlook = await microsoft_connection(session, tool_ctx.ctx)
+        if outlook is not None:
+            key = f"outlook:{outlook.id}"
+            if outlook.config.get("preferred"):
+                chosen = key
+            found.append(
+                WritableCalendar(
+                    key, "Outlook", outlook.display_name, str(outlook.id), ("outlook", None)
+                )
+            )
+    if not found:
+        return []
+    first = next((c for c in found if c.key == chosen), found[0])
+    rest = [c for c in found if c is not first]
+    return [replace(first, is_default=True), *rest]
+
+
+def writable_summary(calendars: Sequence[WritableCalendar]) -> str | None:
+    """For the model: where new events can go, and how to pick."""
+    if not calendars:
+        return None
+    names = ", ".join(c.name + (" (default)" if c.is_default else "") for c in calendars)
+    return (
+        f"Calendars you can add events to: {names}. Pick the one that clearly fits (e.g."
+        " school events in a school calendar); otherwise use the default. Say which"
+        " calendar you used."
+    )
+
+
 async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResult:
     tz, tz_name = await _tenant_zone(tool_ctx)
     start = _local(args.start, tz)
-    dav_accounts = await _dav_accounts(tool_ctx)
-    google_account = await _google_account(tool_ctx)
-    # Order is the default preference: iPhone/iCloud, then Google, then Outlook.
-    choices: list[tuple[str, Target]] = [
-        (c.name, ("dav", (d, c))) for d in dav_accounts for c in [d.default, *d.calendars]
-    ]
-    if google_account is not None:
-        choices += [(c["name"], ("google", c["id"])) for c in google_account.calendars]
-    if await has_microsoft(tool_ctx):
-        choices.append(("Outlook", ("outlook", None)))
-    if not choices:
+    calendars = await writable_calendars(tool_ctx)
+    if not calendars:
         return ToolResult.error("NOT_CONNECTED", "No calendar Jarvis can add to is connected.")
+    chosen = calendars[0]
     if args.calendar:
         wanted = args.calendar.strip().lower()
-        matched = [c for c in choices if c[0].lower() == wanted]
+        matched = [c for c in calendars if c.name.lower() == wanted]
         if not matched:
-            names = ", ".join(dict.fromkeys(name for name, _ in choices))
+            names = ", ".join(dict.fromkeys(c.name for c in calendars))
             return ToolResult.error(
                 "UNKNOWN_CALENDAR",
                 f"There's no calendar called “{args.calendar}”. Choose from: {names}.",
             )
-        name, (kind, target) = matched[0]
-    else:
-        name, (kind, target) = choices[0]
+        chosen = matched[0]
+    name, (kind, target) = chosen.name, chosen.target
+    google_account = await _google_account(tool_ctx) if kind == "google" else None
     if kind == "outlook":
         return await _create_in_outlook(tool_ctx, args, start, tz_name)
     try:
@@ -561,8 +648,11 @@ async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResu
             )
     except (caldav.CalDavError, google.GoogleError) as exc:
         return ToolResult.error(exc.code, exc.message)
+    when = f"{start:%a %d %b %H:%M}"
     return ToolResult(
-        True, f"Added “{args.title}” on {start:%a %d %b %H:%M} to {name} (id: {ref})."
+        True,
+        f"Added “{args.title}” on {when} to {name} (id: {ref}).",
+        done=f"Added “{args.title}” on {when} to {name}",
     )
 
 
@@ -575,12 +665,13 @@ CALENDAR_CREATE = ToolDefinition(
     input_model=CreateEventArgs,
     handler=create_event,
     permissions=(P.CALENDAR_WRITE,),
-    # Spec §22: creating low-risk personal events can be automatic.
     risk=Risk.MEDIUM,
+    # The family chose to confirm every new event (spec §22 allows either).
+    requires_confirmation=True,
     data_scopes=("calendar",),
     available=_has_writable,
     summarise=lambda a: (
-        f"Add “{a.title}” at {a.start:%a %d %b %H:%M} to {a.calendar or 'your calendar'}"
+        f"Add “{a.title}” at {a.start:%a %d %b %H:%M} to {a.calendar or 'your default calendar'}"
     ),
 )
 
