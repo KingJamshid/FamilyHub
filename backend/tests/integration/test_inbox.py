@@ -76,11 +76,13 @@ class FakeMailbox(FakeMicrosoft):
     def __init__(self) -> None:
         super().__init__()
         self.inbox_queries: list[dict[str, str]] = []
+        self.prefer = ""
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1.0")
         if request.url.host == "graph.microsoft.com" and path == "/me/mailFolders/inbox/messages":
             self.inbox_queries.append(dict(request.url.params))
+            self.prefer = request.headers.get("prefer", "")
             return httpx.Response(200, json={"value": EMAILS})
         return super().handler(request)
 
@@ -171,7 +173,8 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     # (The test world's own photo-payment suggestion is there too.)
     assert sorted(suggestions) == ["event", "form", "payment"]
     form = suggestions["form"]
-    assert form["link"] == "https://outlook.live.com/owa/?ItemID=msg-trip"
+    # Today's Outlook deep link (Graph's own webLink is the old, unreliable form).
+    assert form["link"] == "https://outlook.live.com/mail/0/deeplink/read/msg-trip"
     assert form["sender"] == "St Mary's Office <office@stmarys.sch.uk>"
     assert form["due_on"] == "2027-01-08" and form["concerns"] == "Ayda"
     assert SECRET not in for_bob.text  # bodies aren't kept
@@ -187,3 +190,4 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     assert [i["kind"] for i in left.json()] == ["payment"]
     # The next scan asks only for mail since the newest one read.
     assert "2026-12-24T09:00:00" in mailbox.inbox_queries[-1]["$filter"]
+    assert 'IdType="ImmutableId"' in mailbox.prefer  # links survive the email being moved

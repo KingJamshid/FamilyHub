@@ -16,6 +16,7 @@ from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDe
 from app.api.schemas import RequestModel
 from app.database.entities import InboxItem
 from app.inbox import service as inbox
+from app.integrations import microsoft
 from app.models.services import AIServices
 from app.tools.base import ToolContext
 
@@ -84,7 +85,10 @@ def _out(item: InboxItem) -> ItemOut:
         sender=item.sender,
         subject=item.subject,
         received_at=item.received_at,
-        link=item.link,
+        # Links saved before the deep-link fix are rebuilt from the email's id.
+        link=microsoft.outlook_link(item.link, item.message_ref)
+        if item.link and "/owa/?ItemID=" in item.link
+        else item.link,
         status=item.status,
         result=item.result,
     )

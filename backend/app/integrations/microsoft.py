@@ -19,7 +19,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 from cryptography.fernet import InvalidToken
@@ -34,6 +34,24 @@ from app.tenancy.context import TenantContext
 from app.tenancy.transactions import tenant_transaction
 
 GRAPH = "https://graph.microsoft.com/v1.0"
+# Ask Graph for ids that don't change when an email is moved to another folder.
+IMMUTABLE_IDS = 'IdType="ImmutableId"'
+
+
+def outlook_link(web_link: str | None, message_id: str) -> str | None:
+    """A link that opens the email in today's Outlook on the web.
+
+    Graph's `webLink` is the old "owa/?ItemID=" form, which current Outlook.com often
+    answers with "moved or deleted". The read deep link works for personal
+    (outlook.live.com) and work or school (outlook.office.com) mailboxes."""
+    if not web_link:
+        return None
+    host = (
+        "outlook.live.com/mail/0" if "outlook.live.com" in web_link else "outlook.office.com/mail"
+    )
+    return f"https://{host}/deeplink/read/{quote(message_id, safe='')}"
+
+
 SCOPES = (
     "offline_access",
     "openid",

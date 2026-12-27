@@ -209,7 +209,7 @@ async def _email_messages(
         "GET",
         "/me/mailFolders/inbox/messages",
         params=params,
-        headers={"Prefer": 'outlook.body-content-type="text"'},
+        headers={"Prefer": f'outlook.body-content-type="text", {microsoft.IMMUTABLE_IDS}'},
     )
     found: list[Message] = []
     for item in microsoft.objects(microsoft.obj(data).get("value")):
@@ -226,7 +226,7 @@ async def _email_messages(
                 if received
                 else None,
                 body=str(microsoft.obj(item.get("body")).get("content", "")),
-                link=str(item.get("webLink") or "")[:1000] or None,
+                link=microsoft.outlook_link(item.get("webLink"), str(item.get("id"))),
             )
         )
     return found
