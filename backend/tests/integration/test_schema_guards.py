@@ -49,6 +49,8 @@ FORCED_RLS = {
     "mcp_tools",
     "access_tokens",
     "tenant_ai_keys",
+    "inbox_items",
+    "inbox_messages",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {

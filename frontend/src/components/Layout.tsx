@@ -44,11 +44,14 @@ export default function Layout() {
   const isChild = Boolean(membership?.is_child);
   const fill = useLocation().pathname.startsWith("/chat");
   const isGuardian = (membership?.guardian_of.length ?? 0) > 0;
+  // Parents review what Jarvis found in the family mailbox (ADR 0010).
+  const canReview = !isChild && Boolean(membership?.permissions.includes("tasks.assign"));
 
   const nav = [
     { to: "/dashboard", label: isChild ? "Home" : "Dashboard" },
     { to: "/chat", label: "Chat" },
     { to: "/tasks", label: "Tasks" },
+    ...(canReview ? [{ to: "/inbox", label: "Inbox" }] : []),
     ...(isGuardian ? [{ to: "/children", label: "Children" }] : []),
     ...(isChild ? [] : [{ to: "/family", label: "Members" }]),
     { to: "/memory", label: "Memory" },

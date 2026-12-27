@@ -91,6 +91,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/access-tokens"),
     ("GET", "/api/v1/voice/settings"),
     ("GET", "/api/v1/calendar/writable"),
+    ("GET", "/api/v1/inbox/sources"),
+    ("GET", "/api/v1/inbox/items"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -137,6 +139,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.mcp_server_id is not None
     assert world.mcp_tool_id is not None
     assert world.access_token_id is not None
+    assert world.inbox_item_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -160,6 +163,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "server_id": world.mcp_server_id,
         "tool_id": world.mcp_tool_id,
         "token_id": world.access_token_id,
+        "item_id": world.inbox_item_id,
     }
 
 
@@ -190,6 +194,10 @@ def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
         return {"json": {"pin": "123456"}}
     if path.endswith("/objects") and method == "POST":
         return {"files": {"file": ("x.txt", b"intruder", "text/plain")}}
+    if path == "/api/v1/inbox/items/{item_id}/accept":
+        return {"json": {"as": "task"}}
+    if path == "/api/v1/inbox/sources/{connection_id}" and method == "PUT":
+        return {"json": {"enabled": True}}
     return {}
 
 

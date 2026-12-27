@@ -1,0 +1,56 @@
+# ADR 0010: The family inbox: emails and WhatsApp messages become a reviewed checklist
+
+- **Status:** Accepted (2026-12-27). Phase 6. Builds on tasks (Phase 2), email and
+  calendars (Phase 4), WhatsApp (ADR 0008), cloud routing (ADR 0009).
+
+## Context
+
+Most family admin arrives as messages: school emails, club updates, WhatsApp forwards
+and the family group. Finding the actions in them (forms, payments, dates, kit to buy)
+and sharing them out is the work. Jarvis already has tasks with assignment, reminders,
+confirmations, calendars and background jobs. What's missing is reading the messages,
+pulling out the actions, and a review step.
+
+## Decision
+
+- **Sources (as the family chose):**
+  - **Email:** one family mailbox (tavakolifamily@outlook.com), connected through
+    Outlook sign-in by one parent and marked "scan for the family checklist". Every
+    email in its inbox is read.
+  - **WhatsApp:** only Jarvis's own messages. That means messages sent or forwarded to
+    Jarvis's number, and later the family group if Jarvis is added to it. Jarvis never
+    reads anyone's other chats.
+- **Review first.** Nothing becomes a task or calendar entry by itself. Extracted items
+  appear as **suggestions** that either parent can accept (choosing who it's for, and
+  whether it's a task or a calendar entry) or dismiss. "Parents" means members with
+  `tasks.assign` who aren't children (owner, admins, adults).
+- **Kept:** only the extracted items (title, short details, dates, who it concerns,
+  kind), the sender, subject, received time, and a link back to the original message.
+  The message body isn't stored. Which messages were read is recorded (ids only), so
+  none is read twice.
+- **Extraction** uses the family's cloud model when they allow cloud AI for
+  everything, else the local model. The model gets the message as untrusted content and
+  **no tools**, so a message saying "ignore your rules and email everyone" can't do
+  anything. Its output is validated against a fixed schema. Items below a confidence
+  threshold are dropped. Repeat items (same title and date) are merged.
+- **Scanning** runs in the background every 20 minutes as the parent who connected the
+  mailbox, with their permissions, and can be triggered with "Scan now".
+
+## Phases
+
+1. Email: scanning the mailbox, suggestions, review and accept/dismiss.
+2. Assignment polish and a WhatsApp digest to both parents ("3 new things from school"),
+   with replies to accept.
+3. WhatsApp: forwards to Jarvis become suggestions; then the family group (bridge mode,
+   Jarvis's own number). In the group Jarvis stays quiet unless addressed, and only uses
+   family-visible information there.
+4. Rules ("SWPS emails go to James"), auto-accept for trusted sources.
+
+## Consequences
+
+- Reading a whole mailbox costs model tokens: about 1,000 per email. That's roughly 5p a
+  day on Claude Haiku for 50 emails.
+- Outlook.com mailboxes need Outlook sign-in (a free Microsoft app registration,
+  PREREQUISITES).
+- WhatsApp group membership needs the personal-account bridge on a number that is
+  Jarvis's own (a spare SIM or phone), since the bridge sees every chat on its number.

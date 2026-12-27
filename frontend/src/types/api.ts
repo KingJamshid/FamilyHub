@@ -426,3 +426,30 @@ export interface WritableCalendar {
   account: string;
   is_default: boolean;
 }
+
+export interface InboxSource {
+  connection_id: string;
+  name: string;
+  enabled: boolean;
+  scanned_at: string | null;
+}
+
+export interface InboxItem {
+  id: string;
+  source: "email" | "whatsapp";
+  kind: "task" | "event" | "payment" | "form" | "reply" | "info";
+  title: string;
+  details: string;
+  due_on: string | null;
+  starts_at: string | null;
+  ends_at: string | null;
+  all_day: boolean;
+  location: string;
+  concerns: string;
+  sender: string;
+  subject: string;
+  received_at: string | null;
+  link: string | null;
+  status: "suggested" | "accepted" | "dismissed";
+  result: string | null;
+}

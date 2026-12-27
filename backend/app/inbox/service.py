@@ -1,0 +1,502 @@
+"""The family inbox (ADR 0010): scanning the family mailbox, suggestions, and review.
+
+* A parent marks their connected Outlook mailbox "scan for the family checklist". Jarvis
+  then reads its inbox every SCAN_MINUTES, as that parent, and turns what needs doing
+  into suggestions. Each message is read once (InboxMessage records the id).
+* Both parents (members with tasks.assign who aren't children) see the suggestions and
+  accept (as a task for someone, or a calendar entry) or dismiss them. Nothing is
+  created without that review.
+* Only the extracted items, sender, subject, time and a link to the email are stored.
+"""
+
+import hashlib
+import uuid
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from typing import Any
+
+import structlog
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+
+from app.agent.calendar_context import calendar_names
+from app.api.errors import AppError, NotFoundError, PermissionDeniedError
+from app.audit.service import record
+from app.config.settings import Settings
+from app.conversations.service import cloud_policy
+from app.database.entities import (
+    InboxItem,
+    InboxMessage,
+    IntegrationConnection,
+    Role,
+    TaskList,
+    Tenant,
+    TenantMembership,
+    User,
+)
+from app.inbox.extract import Extracted, Message, extract
+from app.integrations import ical, microsoft
+from app.models.cloud import tenant_cloud
+from app.models.router import ModelChoice, ModelNotConfiguredError
+from app.models.services import AIServices
+from app.scheduler.jobs import enqueue
+from app.tasks import service as tasks
+from app.tasks.recurrence import zone
+from app.tenancy.catalogue import P
+from app.tenancy.context import TenantContext
+from app.tenancy.transactions import tenant_transaction
+from app.tools.base import ToolContext
+from app.tools.calendar import CreateEventArgs, create_event
+
+logger = structlog.get_logger(__name__)
+
+INBOX_JOB = "inbox.scan"
+SCAN_MINUTES = 20
+FIRST_SCAN_DAYS = 7  # when a mailbox is first switched on, read the last week
+PAGE = 25  # emails read per scan; the rest wait for the next one
+
+
+class InboxError(AppError):
+    code = "INBOX_ERROR"
+    message = "That couldn't be done."
+
+
+def is_parent(ctx: TenantContext) -> bool:
+    return ctx.has(P.TASKS_ASSIGN) and not ctx.is_child
+
+
+def require_parent(ctx: TenantContext) -> None:
+    if not is_parent(ctx):
+        raise PermissionDeniedError
+
+
+# --- Sources ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class Source:
+    connection_id: uuid.UUID
+    name: str
+    enabled: bool
+    scanned_at: str | None
+
+
+async def _own_mailbox(
+    session: AsyncSession, ctx: TenantContext, connection_id: uuid.UUID
+) -> IntegrationConnection:
+    connection = (
+        await session.execute(
+            select(IntegrationConnection).where(
+                IntegrationConnection.id == connection_id,
+                IntegrationConnection.tenant_id == ctx.tenant_id,
+                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.kind == "microsoft",
+            )
+        )
+    ).scalar_one_or_none()
+    if connection is None:
+        raise NotFoundError
+    return connection
+
+
+async def list_sources(session: AsyncSession, ctx: TenantContext) -> list[Source]:
+    """The caller's own Outlook mailboxes, and whether each is scanned."""
+    require_parent(ctx)
+    rows = (
+        await session.execute(
+            select(IntegrationConnection).where(
+                IntegrationConnection.tenant_id == ctx.tenant_id,
+                IntegrationConnection.owner_membership_id == ctx.membership_id,
+                IntegrationConnection.kind == "microsoft",
+                IntegrationConnection.status.in_(("active", "error")),
+            )
+        )
+    ).scalars()
+    return [
+        Source(c.id, c.display_name, bool(c.config.get("inbox")), c.config.get("inbox_scanned_at"))
+        for c in rows
+    ]
+
+
+async def set_source(
+    session: AsyncSession, ctx: TenantContext, connection_id: uuid.UUID, enabled: bool
+) -> None:
+    require_parent(ctx)
+    connection = await _own_mailbox(session, ctx, connection_id)
+    config = dict(connection.config)
+    config["inbox"] = enabled
+    if enabled:
+        if not config.get("inbox_since"):
+            since = datetime.now(UTC) - timedelta(days=FIRST_SCAN_DAYS)
+            config["inbox_since"] = since.isoformat()
+        # A new chain of scans; an older one (switched off and on) stops by itself.
+        config["inbox_chain"] = str(uuid.uuid4())
+        await enqueue(
+            session,
+            ctx,
+            INBOX_JOB,
+            {"connection_id": str(connection.id), "chain": config["inbox_chain"]},
+        )
+    connection.config = config
+    await record(
+        session,
+        ctx,
+        "inbox.source_enabled" if enabled else "inbox.source_disabled",
+        resource_type="integration_connection",
+        resource_id=connection.id,
+    )
+    await session.flush()
+
+
+# --- Scanning --------------------------------------------------------------------------
+
+
+async def member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
+    names = (
+        await session.execute(
+            select(User.display_name)
+            .join(TenantMembership, TenantMembership.user_id == User.id)
+            .where(
+                TenantMembership.tenant_id == ctx.tenant_id,
+                TenantMembership.status == "active",
+            )
+        )
+    ).scalars()
+    members = sorted({n.split(" ")[0] for n in names if n})
+    return members + calendar_names(ctx, members)
+
+
+async def _model(
+    session: AsyncSession, ctx: TenantContext, settings: Settings, ai: AIServices
+) -> ModelChoice:
+    """The family's cloud model when it allows cloud AI for everything, else the local one."""
+    cloud = await tenant_cloud(session, ctx, settings, ai.secrets, ai.cloud)
+    if cloud is not None and await cloud_policy(session, ctx) == "all":
+        return ModelChoice(cloud[0], cloud[1], "inbox: the family allows cloud AI for everything")
+    return ai.router.choose()
+
+
+def dedupe_key(item: Extracted) -> str:
+    when = item.due_date or (item.start.date() if item.start else None)
+    text = " ".join(ical.words(item.title))
+    return hashlib.sha256(f"{text}|{when}".encode()).hexdigest()
+
+
+def _local(moment: datetime | None, tz: tzinfo) -> datetime | None:
+    if moment is None:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=tz)
+
+
+async def _email_messages(
+    settings: Settings,
+    ai: AIServices,
+    ctx: TenantContext,
+    engine: AsyncEngine,
+    connection: IntegrationConnection,
+) -> list[Message]:
+    graph = microsoft.GraphClient(settings, ai.secrets, ctx, engine, connection.id)
+    since = str(connection.config.get("inbox_since") or "")
+    params: dict[str, Any] = {
+        "$select": "id,subject,from,receivedDateTime,body,webLink",
+        "$orderby": "receivedDateTime asc",
+        "$top": PAGE,
+    }
+    if since:
+        params["$filter"] = f"receivedDateTime ge {since.replace('+00:00', 'Z')}"
+    data = await graph.request(
+        "GET",
+        "/me/mailFolders/inbox/messages",
+        params=params,
+        headers={"Prefer": 'outlook.body-content-type="text"'},
+    )
+    found: list[Message] = []
+    for item in microsoft.objects(microsoft.obj(data).get("value")):
+        address = microsoft.obj(microsoft.obj(item.get("from")).get("emailAddress"))
+        name, email = str(address.get("name", "")), str(address.get("address", ""))
+        received = item.get("receivedDateTime")
+        found.append(
+            Message(
+                source="email",
+                ref=str(item.get("id")),
+                sender=(f"{name} <{email}>" if name and email else email or name)[:200],
+                subject=str(item.get("subject") or "(no subject)")[:300],
+                received_at=datetime.fromisoformat(str(received).replace("Z", "+00:00"))
+                if received
+                else None,
+                body=str(microsoft.obj(item.get("body")).get("content", "")),
+                link=str(item.get("webLink") or "")[:1000] or None,
+            )
+        )
+    return found
+
+
+@dataclass(frozen=True, slots=True)
+class ScanResult:
+    read: int
+    suggested: int
+
+
+async def scan(
+    engine: AsyncEngine,
+    settings: Settings,
+    ai: AIServices,
+    ctx: TenantContext,
+    connection_id: uuid.UUID,
+) -> ScanResult:
+    """Read new emails in the mailbox and add what needs doing as suggestions."""
+    async with tenant_transaction(engine, ctx) as session:
+        connection = await _own_mailbox(session, ctx, connection_id)
+        if not connection.config.get("inbox"):
+            return ScanResult(0, 0)
+        choice = await _model(session, ctx, settings, ai)
+        members = await member_names(session, ctx)
+        tz = zone(
+            (
+                await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
+            ).scalar_one()
+        )
+    messages = await _email_messages(settings, ai, ctx, engine, connection)
+    read = suggested = 0
+    latest: datetime | None = None
+    for message in messages:
+        async with tenant_transaction(engine, ctx) as session:
+            seen = (
+                await session.execute(
+                    select(InboxMessage.id).where(
+                        InboxMessage.source == message.source,
+                        InboxMessage.message_ref == message.ref,
+                    )
+                )
+            ).first()
+        if seen is None:
+            # A model error stops the scan; this message is tried again next time.
+            items = await extract(choice, message, datetime.now(tz).date(), members)
+            async with tenant_transaction(engine, ctx) as session:
+                added = await _store(session, ctx, message, items, tz)
+                session.add(
+                    InboxMessage(
+                        tenant_id=ctx.tenant_id,
+                        source=message.source,
+                        message_ref=message.ref,
+                        received_at=message.received_at,
+                        items_found=added,
+                    )
+                )
+            read += 1
+            suggested += added
+        if message.received_at and (latest is None or message.received_at > latest):
+            latest = message.received_at
+    async with tenant_transaction(engine, ctx) as session:
+        connection = await _own_mailbox(session, ctx, connection_id)
+        config = dict(connection.config)
+        if latest is not None:
+            config["inbox_since"] = latest.isoformat()
+        config["inbox_scanned_at"] = datetime.now(UTC).isoformat()
+        connection.config = config
+    logger.info("inbox_scanned", read=read, suggested=suggested, model=choice.label)
+    return ScanResult(read, suggested)
+
+
+async def _store(
+    session: AsyncSession,
+    ctx: TenantContext,
+    message: Message,
+    items: Sequence[Extracted],
+    tz: tzinfo,
+) -> int:
+    added = 0
+    for item in items:
+        key = dedupe_key(item)
+        exists = (
+            await session.execute(select(InboxItem.id).where(InboxItem.dedupe_key == key))
+        ).first()
+        if exists is not None:
+            continue  # the same thing from another message (a reminder, or by WhatsApp too)
+        session.add(
+            InboxItem(
+                tenant_id=ctx.tenant_id,
+                source=message.source,
+                sender=message.sender,
+                subject=message.subject,
+                received_at=message.received_at,
+                link=message.link,
+                message_ref=message.ref,
+                kind=item.kind,
+                title=item.title,
+                details=item.details,
+                due_on=item.due_date,
+                starts_at=_local(item.start, tz),
+                ends_at=_local(item.end, tz),
+                all_day=item.all_day,
+                location=item.location,
+                concerns=item.concerns,
+                confidence=item.confidence,
+                dedupe_key=key,
+            )
+        )
+        await session.flush()
+        added += 1
+    return added
+
+
+def scan_handler(engine: AsyncEngine, settings: Settings, ai: Any) -> Any:
+    """The background job: scan, then queue the next scan (while still switched on)."""
+
+    async def handle(session: AsyncSession, ctx: TenantContext, payload: dict[str, Any]) -> None:
+        connection_id = uuid.UUID(str(payload["connection_id"]))
+        connection = (
+            await session.execute(
+                select(IntegrationConnection).where(IntegrationConnection.id == connection_id)
+            )
+        ).scalar_one_or_none()
+        if (
+            connection is None
+            or not connection.config.get("inbox")
+            or connection.config.get("inbox_chain") != payload.get("chain")
+        ):
+            return  # switched off, or replaced by a newer chain
+        try:
+            await scan(engine, settings, ai(), ctx, connection_id)
+        except (microsoft.MicrosoftError, ModelNotConfiguredError, Exception):
+            logger.warning("inbox_scan_failed", exc_info=True)
+        await enqueue(
+            session,
+            ctx,
+            INBOX_JOB,
+            dict(payload),
+            run_at=datetime.now(UTC) + timedelta(minutes=SCAN_MINUTES),
+        )
+
+    return handle
+
+
+# --- Review ----------------------------------------------------------------------------
+
+
+async def list_items(session: AsyncSession, ctx: TenantContext, status: str) -> list[InboxItem]:
+    require_parent(ctx)
+    rows = await session.execute(
+        select(InboxItem)
+        .where(InboxItem.status == status)
+        .order_by(
+            InboxItem.due_on.asc().nulls_last(),
+            InboxItem.starts_at.asc().nulls_last(),
+            InboxItem.created_at,
+        )
+        .limit(200)
+    )
+    return list(rows.scalars())
+
+
+async def _item(session: AsyncSession, item_id: uuid.UUID) -> InboxItem:
+    item = (
+        await session.execute(select(InboxItem).where(InboxItem.id == item_id))
+    ).scalar_one_or_none()
+    if item is None:
+        raise NotFoundError
+    if item.status != "suggested":
+        raise InboxError("That has already been dealt with.")
+    return item
+
+
+async def dismiss(session: AsyncSession, ctx: TenantContext, item_id: uuid.UUID) -> InboxItem:
+    require_parent(ctx)
+    item = await _item(session, item_id)
+    item.status, item.decided_by_membership_id = "dismissed", ctx.membership_id
+    item.decided_at = datetime.now(UTC)
+    await record(session, ctx, "inbox.dismissed", resource_type="inbox_item", resource_id=item.id)
+    await session.flush()
+    return item
+
+
+async def _family_list(session: AsyncSession, ctx: TenantContext) -> uuid.UUID:
+    await tasks.ensure_default_lists(session, ctx)
+    found = (
+        await session.execute(
+            select(TaskList.id).where(
+                TaskList.visibility == "family_shared", TaskList.archived_at.is_(None)
+            )
+        )
+    ).scalar()
+    if found is None:
+        raise InboxError("There's no family task list to add it to.")
+    return found
+
+
+async def accept_as_task(
+    session: AsyncSession,
+    ctx: TenantContext,
+    item_id: uuid.UUID,
+    *,
+    assignee_membership_id: uuid.UUID | None,
+    title: str | None,
+) -> InboxItem:
+    require_parent(ctx)
+    item = await _item(session, item_id)
+    tz_name = (
+        await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
+    ).scalar_one()
+    due = item.due_on or (item.starts_at.date() if item.starts_at else None)
+    due_at = datetime.combine(due, time(18, 0), tzinfo=zone(tz_name)) if due else None
+    # Is the person it's for a child? (Their task goes in their own list.)
+    for_child = bool(
+        assignee_membership_id
+        and (
+            await session.execute(
+                select(Role.is_child)
+                .join(TenantMembership, TenantMembership.role_id == Role.id)
+                .where(TenantMembership.id == assignee_membership_id)
+            )
+        ).scalar()
+    )
+    source = f"From {item.sender}: {item.subject}" + (f"\n{item.link}" if item.link else "")
+    task = await tasks.create_task(
+        session,
+        ctx,
+        # A child's task goes in their own list; anyone else's in the family list.
+        list_id=None if for_child else await _family_list(session, ctx),
+        title=(title or item.title)[:200],
+        description=f"{item.details}\n\n{source}".strip(),
+        assignee_membership_id=assignee_membership_id,
+        due_at=due_at,
+    )
+    item.status, item.decided_by_membership_id = "accepted", ctx.membership_id
+    item.decided_at, item.result = datetime.now(UTC), f"task:{task.id}"
+    await record(session, ctx, "inbox.accepted", resource_type="inbox_item", resource_id=item.id)
+    await session.flush()
+    return item
+
+
+async def accept_as_event(
+    session: AsyncSession, ctx: TenantContext, tool_ctx: ToolContext, item_id: uuid.UUID
+) -> tuple[InboxItem, str]:
+    """Into the person's default calendar. Accepting here is the confirmation."""
+    require_parent(ctx)
+    item = await _item(session, item_id)
+    if item.starts_at is None or item.all_day:
+        raise InboxError("Only entries with a start time can go in the calendar for now.")
+    minutes = 60
+    if item.ends_at and item.ends_at > item.starts_at:
+        minutes = min(int((item.ends_at - item.starts_at).total_seconds() // 60), 24 * 60)
+    result = await create_event(
+        tool_ctx,
+        CreateEventArgs(
+            title=item.title,
+            start=item.starts_at,
+            duration_minutes=max(minutes, 5),
+            location=item.location or None,
+        ),
+    )
+    if not result.ok:
+        raise InboxError(result.content)
+    item.status, item.decided_by_membership_id = "accepted", ctx.membership_id
+    item.decided_at, item.result = datetime.now(UTC), (result.done or "Added to the calendar")[:300]
+    await record(session, ctx, "inbox.accepted", resource_type="inbox_item", resource_id=item.id)
+    await session.flush()
+    return item, result.done or "Added to the calendar"
+
+
+def due_label(item: InboxItem) -> date | None:
+    return item.due_on or (item.starts_at.date() if item.starts_at else None)

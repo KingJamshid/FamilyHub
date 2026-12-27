@@ -1,0 +1,154 @@
+"""The family inbox (ADR 0010): which mailbox is scanned, and reviewing suggestions.
+
+Parents only (tasks.assign, never children). A suggestion becomes a task or a calendar
+entry only when a parent accepts it here.
+"""
+
+import uuid
+from dataclasses import asdict
+from datetime import date, datetime
+from typing import Literal
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel, Field
+
+from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
+from app.api.schemas import RequestModel
+from app.database.entities import InboxItem
+from app.inbox import service as inbox
+from app.models.services import AIServices
+from app.tools.base import ToolContext
+
+router = APIRouter(tags=["inbox"])
+
+
+class SourceOut(BaseModel):
+    connection_id: uuid.UUID
+    name: str
+    enabled: bool
+    scanned_at: str | None
+
+
+class SetSource(RequestModel):
+    enabled: bool
+
+
+class ItemOut(BaseModel):
+    id: uuid.UUID
+    source: str
+    kind: str
+    title: str
+    details: str
+    due_on: date | None
+    starts_at: datetime | None
+    ends_at: datetime | None
+    all_day: bool
+    location: str
+    concerns: str
+    sender: str
+    subject: str
+    received_at: datetime | None
+    link: str | None
+    status: str
+    result: str | None
+
+
+class Accept(RequestModel):
+    as_: Literal["task", "event"] = Field(alias="as")
+    assignee_membership_id: uuid.UUID | None = None
+    title: str | None = Field(default=None, max_length=200)
+
+
+class ScanOut(BaseModel):
+    read: int
+    suggested: int
+
+
+def _ai(request: Request) -> AIServices:
+    return request.app.state.ai
+
+
+def _out(item: InboxItem) -> ItemOut:
+    return ItemOut(
+        id=item.id,
+        source=item.source,
+        kind=item.kind,
+        title=item.title,
+        details=item.details,
+        due_on=item.due_on,
+        starts_at=item.starts_at,
+        ends_at=item.ends_at,
+        all_day=item.all_day,
+        location=item.location,
+        concerns=item.concerns,
+        sender=item.sender,
+        subject=item.subject,
+        received_at=item.received_at,
+        link=item.link,
+        status=item.status,
+        result=item.result,
+    )
+
+
+@router.get("/inbox/sources")
+async def sources(session: DbSession, ctx: CurrentTenant) -> list[SourceOut]:
+    return [SourceOut(**asdict(s)) for s in await inbox.list_sources(session, ctx)]
+
+
+@router.put("/inbox/sources/{connection_id}")
+async def set_source(
+    connection_id: uuid.UUID, body: SetSource, session: DbSession, ctx: CurrentTenant
+) -> list[SourceOut]:
+    await inbox.set_source(session, ctx, connection_id, body.enabled)
+    return [SourceOut(**asdict(s)) for s in await inbox.list_sources(session, ctx)]
+
+
+@router.post("/inbox/sources/{connection_id}/scan")
+async def scan_now(
+    connection_id: uuid.UUID,
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    ctx: CurrentTenant,
+) -> ScanOut:
+    inbox.require_parent(ctx)
+    result = await inbox.scan(engine, settings, _ai(request), ctx, connection_id)
+    return ScanOut(read=result.read, suggested=result.suggested)
+
+
+@router.get("/inbox/items")
+async def items(
+    session: DbSession,
+    ctx: CurrentTenant,
+    status: Literal["suggested", "accepted", "dismissed"] = "suggested",
+) -> list[ItemOut]:
+    return [_out(i) for i in await inbox.list_items(session, ctx, status)]
+
+
+@router.post("/inbox/items/{item_id}/accept")
+async def accept(
+    item_id: uuid.UUID,
+    body: Accept,
+    request: Request,
+    engine: EngineDep,
+    settings: SettingsDep,
+    session: DbSession,
+    ctx: CurrentTenant,
+) -> ItemOut:
+    if body.as_ == "event":
+        tool_ctx = ToolContext(engine, ctx, settings, _ai(request).secrets)
+        item, _done = await inbox.accept_as_event(session, ctx, tool_ctx, item_id)
+    else:
+        item = await inbox.accept_as_task(
+            session,
+            ctx,
+            item_id,
+            assignee_membership_id=body.assignee_membership_id,
+            title=body.title,
+        )
+    return _out(item)
+
+
+@router.post("/inbox/items/{item_id}/dismiss")
+async def dismiss(item_id: uuid.UUID, session: DbSession, ctx: CurrentTenant) -> ItemOut:
+    return _out(await inbox.dismiss(session, ctx, item_id))

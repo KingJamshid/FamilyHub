@@ -8,6 +8,8 @@ import type {
   ChannelIdentity,
   ChatMessageRecord,
   ChatResponse,
+  InboxItem,
+  InboxSource,
   ConfirmationOutcome,
   Connection,
   Conversation,
@@ -406,3 +408,25 @@ export const previewVoice = (voice: string, speed: number) =>
 export const writableCalendars = () => apiRequest<WritableCalendar[]>("/api/v1/calendar/writable");
 export const setDefaultCalendar = (key: string) =>
   apiRequest<WritableCalendar[]>("/api/v1/calendar/default", { method: "PUT", body: { key } });
+
+// The family inbox: suggestions found in the family mailbox, for parents to review.
+export const inboxSources = () => apiRequest<InboxSource[]>("/api/v1/inbox/sources");
+export const setInboxSource = (connectionId: string, enabled: boolean) =>
+  apiRequest<InboxSource[]>(`/api/v1/inbox/sources/${enc(connectionId)}`, {
+    method: "PUT",
+    body: { enabled },
+  });
+export const scanInbox = (connectionId: string) =>
+  apiRequest<{ read: number; suggested: number }>(
+    `/api/v1/inbox/sources/${enc(connectionId)}/scan`,
+    { method: "POST" },
+  );
+export const inboxItems = (status: InboxItem["status"] = "suggested") =>
+  apiRequest<InboxItem[]>(`/api/v1/inbox/items?status=${status}`);
+export const acceptInboxItem = (id: string, as: "task" | "event", assigneeMembershipId?: string) =>
+  apiRequest<InboxItem>(`/api/v1/inbox/items/${enc(id)}/accept`, {
+    method: "POST",
+    body: { as, ...(assigneeMembershipId ? { assignee_membership_id: assigneeMembershipId } : {}) },
+  });
+export const dismissInboxItem = (id: string) =>
+  apiRequest<InboxItem>(`/api/v1/inbox/items/${enc(id)}/dismiss`, { method: "POST" });

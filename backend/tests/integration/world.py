@@ -88,6 +88,7 @@ class World:
     mcp_server_id: uuid.UUID | None = None
     mcp_tool_id: uuid.UUID | None = None
     access_token_id: uuid.UUID | None = None
+    inbox_item_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -115,6 +116,7 @@ class World:
             self.mcp_server_id,
             self.mcp_tool_id,
             self.access_token_id,
+            self.inbox_item_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -453,6 +455,30 @@ async def _family_mcp(engine: AsyncEngine, alice: Actor) -> tuple[uuid.UUID, uui
         return server.id, tool.id
 
 
+async def _inbox_item(engine: AsyncEngine, alice: Actor) -> uuid.UUID:
+    """A suggestion in Family A's inbox (from an email that was never really read)."""
+    from app.database.entities import InboxItem
+    from app.tenancy.transactions import tenant_transaction
+
+    async with transaction(engine) as session:
+        ctx = await resolve_tenant_context(
+            session, UserContext(alice.user_id, alice.session_id), alice.tenant_id
+        )
+    assert ctx is not None
+    async with tenant_transaction(engine, ctx) as session:
+        item = InboxItem(
+            tenant_id=ctx.tenant_id,
+            source="email",
+            message_ref="world-email-1",
+            kind="payment",
+            title="Pay for the Smith school photos",
+            dedupe_key="world-photos",
+        )
+        session.add(item)
+        await session.flush()
+        return item.id
+
+
 async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -524,6 +550,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         )
         reminder_id = uuid.UUID(str(reminder["id"]))
         mcp_server_id, mcp_tool_id = await _family_mcp(engine, alice)
+        inbox_item_id = await _inbox_item(engine, alice)
         access_token = await _post(client, alice, "/api/v1/access-tokens", {"name": "Laptop"})
         calendar = await _post(
             client,
@@ -596,4 +623,5 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         mcp_server_id=mcp_server_id,
         mcp_tool_id=mcp_tool_id,
         access_token_id=uuid.UUID(access_token["id"]),
+        inbox_item_id=inbox_item_id,
     )
