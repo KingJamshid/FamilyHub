@@ -19,7 +19,7 @@ from app.api.routes import webhooks
 from app.config.settings import Settings
 from app.messaging import inbound, whatsapp
 from app.models.services import AIServices
-from app.voice import PiperSynthesizer, VoiceServices, WhisperTranscriber
+from app.voice import PiperSynthesizer, VoiceOption, VoiceServices, WhisperTranscriber
 from tests.integration.world import ALICE_WHATSAPP, World
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt fake"
@@ -40,9 +40,14 @@ class FakeTranscriber:
 class FakeSynthesizer:
     def __init__(self) -> None:
         self.spoken: list[str] = []
+        self.how: list[tuple[str | None, float]] = []  # (voice, speed) per call
 
-    async def speak(self, text: str) -> bytes:
+    def voices(self) -> list[VoiceOption]:
+        return [VoiceOption("en_GB-alba-medium", "Alba"), VoiceOption("en_GB-cori-high", "Cori")]
+
+    async def speak(self, text: str, *, voice: str | None = None, speed: float = 1.0) -> bytes:
         self.spoken.append(text)
+        self.how.append((voice, speed))
         return WAV
 
 
@@ -280,3 +285,53 @@ async def test_real_speech_round_trip() -> None:
         "base.en", str(VOICE_MODEL.parents[1] / "whisper"), 60
     ).transcribe(out.getvalue(), ["Dan", "Lila"])
     assert "football" in text.lower() and "dan" in text.lower(), text
+
+
+async def test_the_family_chooses_the_voice_and_speed(
+    world: World, voice: tuple[FakeTranscriber, FakeSynthesizer]
+) -> None:
+    _, mouth = voice
+    async with world.client() as client:
+        before = (await client.get("/api/v1/voice/settings", headers=world.bob.headers)).json()
+        choice = {"voice": "en_GB-cori-high", "speed": 1.25}
+        bob = await client.put("/api/v1/voice/settings", json=choice, headers=world.bob.headers)
+        dan = await client.put("/api/v1/voice/settings", json=choice, headers=world.dan.headers)
+        unknown = await client.put(
+            "/api/v1/voice/settings",
+            json={"voice": "../../etc/passwd", "speed": 1.0},
+            headers=world.alice.headers,
+        )
+        too_fast = await client.put(
+            "/api/v1/voice/settings",
+            json={"voice": "en_GB-cori-high", "speed": 3},
+            headers=world.alice.headers,
+        )
+        saved = await client.put("/api/v1/voice/settings", json=choice, headers=world.alice.headers)
+        preview = await client.post(
+            "/api/v1/voice/preview", json=choice, headers=world.alice.headers
+        )
+        child_preview = await client.post(
+            "/api/v1/voice/preview", json=choice, headers=world.dan.headers
+        )
+        # Bob's spoken reply now uses the family's choice.
+        reply = await client.post(
+            "/api/v1/chat", json={"content": "Hello"}, headers=world.bob.headers
+        )
+        await client.post(
+            "/api/v1/speech",
+            json={"message_id": reply.json()["message"]["id"]},
+            headers=world.bob.headers,
+        )
+        frank = (await client.get("/api/v1/voice/settings", headers=world.frank.headers)).json()
+        audit = (await client.get("/api/v1/audit", headers=world.alice.headers)).json()
+    assert before["voice"] == "en_GB-alba-medium" and before["speed"] == 1.0
+    assert before["can_change"] is False
+    assert [v["id"] for v in before["voices"]] == ["en_GB-alba-medium", "en_GB-cori-high"]
+    assert bob.status_code == dan.status_code == child_preview.status_code == 403
+    assert unknown.status_code == 422
+    assert too_fast.status_code == 422
+    assert saved.status_code == 200 and saved.json()["voice"] == "en_GB-cori-high"
+    assert preview.status_code == 200 and preview.headers["content-type"] == "audio/wav"
+    assert mouth.how[-1] == ("en_GB-cori-high", 1.25)
+    assert frank["voice"] == "en_GB-alba-medium"  # another family keeps its own setting
+    assert any(e["event_type"] == "voice.settings_changed" for e in audit)

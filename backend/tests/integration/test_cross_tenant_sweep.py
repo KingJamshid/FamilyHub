@@ -51,6 +51,8 @@ SELF_SCOPED = {
     ("PUT", "/api/v1/ai/settings"),  # the caller's own tenant
     ("PUT", "/api/v1/ai/key"),  # the caller's own tenant
     ("DELETE", "/api/v1/ai/key"),  # the caller's own tenant
+    ("PUT", "/api/v1/voice/settings"),  # the caller's own tenant
+    ("POST", "/api/v1/voice/preview"),  # a fixed sample, no stored data
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
 }
@@ -86,6 +88,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/voice/config"),
     ("GET", "/api/v1/ai/settings"),
     ("GET", "/api/v1/access-tokens"),
+    ("GET", "/api/v1/voice/settings"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {

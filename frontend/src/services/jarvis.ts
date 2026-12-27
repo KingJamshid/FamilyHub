@@ -42,6 +42,7 @@ import type {
   TokenResponse,
   User,
   Vault,
+  VoiceSettings,
 } from "../types/api";
 import {
   apiDownload,
@@ -392,3 +393,10 @@ export const createAccessToken = (name: string, days: number | null) =>
   apiRequest<CreatedAccessToken>("/api/v1/access-tokens", { method: "POST", body: { name, days } });
 export const revokeAccessToken = (id: string) =>
   apiRequest<undefined>(`/api/v1/access-tokens/${enc(id)}`, { method: "DELETE" });
+
+// The family's spoken-reply voice and speed.
+export const getVoiceSettings = () => apiRequest<VoiceSettings>("/api/v1/voice/settings");
+export const setVoiceSettings = (voice: string, speed: number) =>
+  apiRequest<VoiceSettings>("/api/v1/voice/settings", { method: "PUT", body: { voice, speed } });
+export const previewVoice = (voice: string, speed: number) =>
+  apiPostForBlob("/api/v1/voice/preview", { voice, speed });

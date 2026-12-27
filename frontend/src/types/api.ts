@@ -409,3 +409,13 @@ export interface AccessTokenItem {
 export interface CreatedAccessToken extends AccessTokenItem {
   token: string;
 }
+
+export interface VoiceSettings {
+  available: boolean;
+  voices: { id: string; label: string }[];
+  voice: string | null;
+  speed: number;
+  min_speed: number;
+  max_speed: number;
+  can_change: boolean;
+}

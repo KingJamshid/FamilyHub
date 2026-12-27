@@ -27,6 +27,7 @@ from app.models.services import AIServices
 from app.tenancy.transactions import tenant_transaction
 from app.tools.base import ToolContext
 from app.voice import MAX_AUDIO_BYTES, VoiceError, VoiceUnavailableError, family_names
+from app.voice.preferences import get_preferences
 
 router = APIRouter(tags=["chat"])
 
@@ -175,7 +176,8 @@ async def speech(
     synthesizer = _ai(request).voice.synthesizer
     if synthesizer is None:
         raise VoiceUnavailableError
-    audio = await synthesizer.speak(message.content)
+    prefs = await get_preferences(session, ctx)  # the family's chosen voice and speed
+    audio = await synthesizer.speak(message.content, voice=prefs.voice, speed=prefs.speed)
     return Response(audio, media_type="audio/wav", headers={"Cache-Control": "no-store"})
 
 

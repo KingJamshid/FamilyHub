@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import AccessTokensCard from "../components/AccessTokens";
 import AiSettingsCard from "../components/AiSettings";
 import MessagingSettings from "../components/MessagingSettings";
+import VoiceSettingsCard from "../components/VoiceSettings";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import { getCurrentTenant } from "../services/jarvis";
 import { useAuth } from "../stores/auth";
@@ -47,6 +48,7 @@ export default function SettingsPage() {
       </Card>
       <MessagingSettings />
       <AiSettingsCard />
+      <VoiceSettingsCard />
       <AccessTokensCard />
     </div>
   );

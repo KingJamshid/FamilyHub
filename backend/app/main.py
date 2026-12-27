@@ -27,6 +27,7 @@ from app.api.routes import (
     tasks,
     tenants,
     vaults,
+    voice,
     webhooks,
 )
 from app.api.routes import ai as ai_routes  # `ai` is create_app's parameter
@@ -153,6 +154,7 @@ def create_app(
         mcp,
         messaging,
         reminders,
+        voice,
         webhooks,
     ):
         app.include_router(module.router, prefix=API_V1_PREFIX)

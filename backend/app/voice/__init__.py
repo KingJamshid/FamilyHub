@@ -10,6 +10,7 @@ import importlib.util
 import io
 import threading
 import wave
+from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,7 @@ import structlog
 
 from app.api.errors import AppError
 from app.config.settings import Settings
+from app.voice.speakable import speakable
 
 logger = structlog.get_logger(__name__)
 
@@ -45,8 +47,33 @@ class Transcriber(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class VoiceOption:
+    id: str  # the voice file's name, e.g. "en_GB-alba-medium"
+    label: str
+
+
 class Synthesizer(Protocol):
-    async def speak(self, text: str) -> bytes: ...  # WAV
+    def voices(self) -> list[VoiceOption]: ...
+
+    async def speak(self, text: str, *, voice: str | None = None, speed: float = 1.0) -> bytes:
+        """WAV audio of `text`, cleaned for reading aloud (see speakable). An unknown
+        `voice` falls back to the default one."""
+        ...
+
+
+MIN_SPEED, MAX_SPEED = 0.7, 1.6
+# Friendly names for the Piper voices Jarvis suggests (any other .onnx voice in the
+# voices folder is offered too, under its file name).
+VOICE_LABELS = {
+    "en_GB-alba-medium": "Alba (Scottish woman)",
+    "en_GB-jenny_dioco-medium": "Jenny (English woman)",
+    "en_GB-cori-high": "Cori (English woman, clearest)",
+    "en_GB-alan-medium": "Alan (British man)",
+    "en_GB-northern_english_male-medium": "Northern English man",
+    "en_US-lessac-medium": "Lessac (American woman)",
+    "en_US-ryan-medium": "Ryan (American man)",
+}
 
 
 def _module(name: str) -> Any:
@@ -121,23 +148,48 @@ class WhisperTranscriber:
 
 class PiperSynthesizer:
     MAX_CHARS = 1500
+    LOADED_VOICES = 3  # each loaded voice holds ~60-110 MB
 
-    def __init__(self, model_path: str) -> None:
-        self._path = model_path
-        self._voice: Any = None
+    def __init__(self, model_path: str, voices_dir: str | None = None) -> None:
+        default = Path(model_path)
+        self._default = default.stem.removesuffix(".onnx")
+        self._paths: dict[str, Path] = {self._default: default}
+        folder = Path(voices_dir) if voices_dir else default.parent
+        for path in sorted(folder.glob("*.onnx")):
+            if path.with_suffix(".onnx.json").is_file():
+                self._paths.setdefault(path.stem, path)
+        self._loaded: OrderedDict[str, Any] = OrderedDict()
         self._lock = threading.Lock()
 
-    def _run(self, text: str) -> bytes:
+    def voices(self) -> list[VoiceOption]:
+        return [VoiceOption(v, VOICE_LABELS.get(v, v)) for v in self._paths]
+
+    def _voice(self, voice_id: str) -> Any:
+        loaded = self._loaded.get(voice_id)
+        if loaded is None:
+            loaded = _module("piper_tts").PiperVoice.load(str(self._paths[voice_id]))
+            self._loaded[voice_id] = loaded
+            while len(self._loaded) > self.LOADED_VOICES:
+                self._loaded.popitem(last=False)
+        self._loaded.move_to_end(voice_id)
+        return loaded
+
+    def _run(self, text: str, voice_id: str, speed: float) -> bytes:
+        config = _module("piper_tts").SynthesisConfig(
+            length_scale=1 / min(max(speed, MIN_SPEED), MAX_SPEED),  # < 1 is faster
+            sentence_silence=0.2,
+        )
         with self._lock:
-            if self._voice is None:
-                self._voice = _module("piper_tts").PiperVoice.load(self._path)
             buffer = io.BytesIO()
             with wave.open(buffer, "wb") as wav:
-                self._voice.synthesize_wav(text[: self.MAX_CHARS], wav)
+                self._voice(voice_id).synthesize_wav(
+                    speakable(text)[: self.MAX_CHARS], wav, syn_config=config
+                )
             return buffer.getvalue()
 
-    async def speak(self, text: str) -> bytes:
-        return await asyncio.to_thread(self._run, text)
+    async def speak(self, text: str, *, voice: str | None = None, speed: float = 1.0) -> bytes:
+        voice_id = voice if voice in self._paths else self._default
+        return await asyncio.to_thread(self._run, text, voice_id, speed)
 
 
 @dataclass(frozen=True, slots=True)
@@ -159,7 +211,7 @@ def build_voice(settings: Settings) -> VoiceServices:
         )
     if settings.voice_tts_model:
         if _installed("piper_tts") and Path(settings.voice_tts_model).is_file():
-            synthesizer = PiperSynthesizer(settings.voice_tts_model)
+            synthesizer = PiperSynthesizer(settings.voice_tts_model, settings.voice_voices_dir)
         else:
             logger.warning("voice_tts_unavailable", model=settings.voice_tts_model)
     return VoiceServices(transcriber, synthesizer)

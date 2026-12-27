@@ -565,7 +565,12 @@ audio formats (PyAV bundles its own decoders), so **FFmpeg isn't required**.
 3. For spoken replies, download a Piper voice, for example a British English one:
    `uv run python -m piper_tts.download_voices --download-dir var/voices en_GB-alba-medium`.
    Then set `VOICE_TTS_MODEL=./var/voices/en_GB-alba-medium.onnx` in `backend/.env`.
-4. Restart the API.
+   That's the default voice.
+4. Optionally, download more voices into the same folder for families to choose from
+   (about 60 MB each; `cori-high` is about 110 MB):
+   `uv run python -m piper_tts.download_voices --download-dir var/voices en_GB-jenny_dioco-medium en_GB-cori-high en_GB-alan-medium en_GB-northern_english_male-medium en_US-lessac-medium en_US-ryan-medium`.
+   Any Piper voice in `VOICE_VOICES_DIR` (default `./var/voices`) is offered.
+5. Restart the API.
 
 Then:
 
@@ -575,9 +580,14 @@ Then:
 - **On WhatsApp:** voice notes from linked numbers are transcribed and answered like text.
   A voice note from an unlinked number is never downloaded.
 
-Jarvis gives the model the family's first names as hints, because small speech models
-often mishear short names ("Dan" as "down"). On this PC the base model transcribes a
-short message in about 2 seconds on the CPU. An NVIDIA GPU is optional.
+- **Settings > Voice** (owners and admins): choose the family's voice and speed, with a
+  preview. Replies are cleaned before they're read: formatting, links and emoji aren't
+  read out, list items get pauses, and times like "18:00" are read as "6 pm".
+
+Jarvis gives the speech model the family's first names as hints, plus names that appear
+in your calendars (children without accounts, say), because small speech models often
+mishear short names ("Dan" as "down"). On this PC the base model transcribes a short
+message in about 2 seconds on the CPU. An NVIDIA GPU is optional.
 
 ### Cloud AI (optional, paid per use)
 
