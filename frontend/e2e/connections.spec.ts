@@ -25,8 +25,12 @@ test("connections page has family email and calendar cards and rejects bad links
     page.getByRole("heading", { name: /Good (morning|afternoon|evening), Sam/ }),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Connections" }).click();
-  await expect(page.getByRole("heading", { name: "Connections" })).toBeVisible();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Connections" }).click();
+  await expect(page.getByRole("tab", { name: "Connections" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   // One email account and one calendar for the family, each on its own card.
   await expect(page.getByRole("heading", { name: "Email", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Calendar", exact: true })).toBeVisible();
@@ -40,14 +44,15 @@ test("connections page has family email and calendar cards and rejects bad links
   await expect(page.getByRole("alert")).toContainText("webcal:// or https://");
   await expect(page.getByTestId("connection")).toHaveCount(0);
 
-  // MCP servers: only public https addresses are accepted.
+  // MCP servers (Settings > Advanced): only public https addresses are accepted.
+  await page.getByRole("tab", { name: "Advanced" }).click();
   await expect(page.getByRole("heading", { name: "Extra tools (MCP)" })).toBeVisible();
   await page.getByLabel("Server name").fill("Club tools");
   await page.getByLabel("Address (https://…)").fill("http://localhost:9000/mcp");
   await page.getByRole("button", { name: "Add server" }).click();
   await expect(page.getByRole("alert").last()).toContainText("must start with https://");
 
-  // Coming back from Microsoft sign-in shows the outcome.
+  // Coming back from Microsoft sign-in (the old address) shows the outcome in Settings.
   await page.goto("/integrations?microsoft=cancelled");
   await expect(page.getByRole("status")).toHaveText("Microsoft sign-in was cancelled.");
   expect(errors).toEqual([]);

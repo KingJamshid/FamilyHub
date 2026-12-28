@@ -23,7 +23,8 @@ test("set up Outlook sign-in on the Connections page", async ({ page }) => {
     page.getByRole("heading", { name: /Good (morning|afternoon|evening), Lee/ }),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Connections" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Connections" }).click();
   await expect(page.getByText("Set up Microsoft sign-in (once)")).toBeVisible();
   await expect(page.getByTestId("redirect-uri").first()).toContainText(
     "/api/v1/integrations/microsoft/callback",

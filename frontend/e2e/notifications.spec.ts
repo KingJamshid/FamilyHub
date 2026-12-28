@@ -23,6 +23,7 @@ test("test notification explains the free delivery options", async ({ page }) =>
   ).toBeVisible();
 
   await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Assistant" }).click();
   await expect(page.getByRole("heading", { name: "WhatsApp" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Reminders and notifications" })).toBeVisible();
 

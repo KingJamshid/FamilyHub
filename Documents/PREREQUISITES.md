@@ -259,7 +259,7 @@ re-saved. Losing every key means people have to reconnect their accounts.
 
 ### The family's accounts
 
-Accounts belong to the family, not to one person. The **Connections** page has an **Email**
+Accounts belong to the family, not to one person. **Settings → Connections** has an **Email**
 card and a **Calendar** card, and a family has one of each:
 
 - **Email:** the family mailbox (for example an Outlook.com address the family shares).
@@ -283,7 +283,7 @@ connect it with changes; you don't need the read-only link as well.
 1. At <https://account.apple.com>, go to **Sign-In and Security > App-Specific Passwords**
    and create one called "Jarvis". Two-factor authentication must be on. This is not your
    Apple ID password, and you can revoke it there at any time.
-2. In Jarvis, go to **Connections > Calendar > iCloud**. Enter the Apple ID email and
+2. In Jarvis, go to **Settings → Connections > Calendar > iCloud**. Enter the Apple ID email and
    that password.
 
 Jarvis signs in to check the password, finds the calendars, then stores the password
@@ -296,7 +296,7 @@ the same way: tick **Another CalDAV server** and enter its address.
 
 1. On the iPhone, open **Calendar**, tap **Calendars**, then the **(i)** next to a calendar.
 2. Turn on **Public Calendar** and tap **Share Link**. Copy the `webcal://` link.
-3. In Jarvis, go to **Connections > Calendar > Calendar link** and paste it.
+3. In Jarvis, go to **Settings → Connections > Calendar > Calendar link** and paste it.
 
 Anyone holding a public link can read that calendar, so Jarvis encrypts it and never shows it again.
 Turning off **Public Calendar** on the phone revokes it.
@@ -333,7 +333,7 @@ Microsoft account.
 4. Under **API permissions > Add a permission > Microsoft Graph > Delegated permissions**, add:
    `offline_access`, `openid`, `email`, `User.Read`, `Mail.ReadWrite`, `Mail.Send` and
    `Calendars.ReadWrite`. No admin consent is needed for personal accounts.
-5. In Jarvis, the family's owner or an admin opens **Connections**. The **Outlook email
+5. In Jarvis, the family's owner or an admin opens **Settings → Connections**. The **Outlook email
    and calendar** card has a **Set up Microsoft sign-in** form (it also shows the exact
    redirect address to register). Paste the client ID and secret and save. They're
    stored encrypted for your family, and the secret is never shown again. Then press
@@ -360,7 +360,7 @@ What Jarvis does with it:
 ### Other email accounts (Gmail, iCloud Mail, Yahoo, Fastmail…)
 
 No `.env` setup is needed. The owner or an admin connects the family's mailbox under
-**Connections > Email > Gmail, iCloud, other** with its address and an **app password**:
+**Settings → Connections > Email > Gmail, iCloud, other** with its address and an **app password**:
 
 - **Gmail:** turn on 2-Step Verification, then create an app password at
   <https://myaccount.google.com/apppasswords>.
@@ -386,7 +386,7 @@ Needs a free OAuth client in the [Google Cloud Console](https://console.cloud.go
    - **Data access:** add the scopes `.../auth/calendar.events` and `.../auth/calendar.readonly`.
 3. Under **Clients > Create client**, choose **Web application** and add the authorised
    redirect URI `http://localhost:5173/api/v1/integrations/google/callback` (the
-   **Calendar > Google** card on the Connections page shows the exact address). Copy the
+   **Calendar > Google** card in Settings → Connections shows the exact address). Copy the
    client ID and secret.
 4. The owner or an admin pastes them into the **Set up Google sign-in** form on that card
    (or sets `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` in `backend/.env` as a
@@ -406,7 +406,7 @@ or deleting any event.
 WhatsApp is Jarvis's main messaging channel (BUILD_SPEC §70,
 [ADR 0004](adr/0004-whatsapp-primary-messaging-channel.md),
 [ADR 0008](adr/0008-whatsapp-connection-and-free-delivery.md)). **Each family has its own
-Jarvis number**, set up on the Connections page. There's no server-wide number.
+Jarvis number**, set up in Settings → Connections. There's no server-wide number.
 
 You need:
 
@@ -419,12 +419,12 @@ You need:
 
 Then:
 
-1. The family's owner or an admin opens **Connections > WhatsApp for Jarvis**, enters
+1. The family's owner or an admin opens **Settings → Connections > WhatsApp for Jarvis**, enters
    the Jarvis number and presses **Set up**.
 2. Jarvis starts the family's bridge and shows a QR code. On the Jarvis phone, open
    **WhatsApp > Settings > Linked devices > Link a device** and scan it. The card shows
    **Connected** when it's done.
-3. Each person links their own phone number in **Settings > WhatsApp** (Jarvis sends a
+3. Each person links their own phone number in **Settings → Assistant > WhatsApp** (Jarvis sends a
    code to type into WhatsApp), so Jarvis knows who's writing.
 
 How it behaves:
@@ -463,7 +463,7 @@ app. No account is needed.
    `backend/.env`. To make a pair by hand: `cd backend; uv run python -m app.messaging.keys`.
    Set `VAPID_SUBJECT` to `mailto:` plus your email address (push services use it to
    contact you about problems).
-2. Restart the API. Each person goes to **Settings > Reminders and notifications > Turn on**
+2. Restart the API. Each person goes to **Settings → Assistant > Reminders and notifications > Turn on**
    on each device, then presses **Send me a test**.
 3. **iPhone:** notifications need iOS 16.4 or later, and Jarvis must be opened from the Home
    Screen. In Safari, tap **Share > Add to Home Screen**, open Jarvis from the new icon,
@@ -483,7 +483,7 @@ turn email off.
 
 ### MCP servers (extra tools, optional)
 
-MCP servers give Jarvis more tools. Families switch them on under **Connections > Extra
+MCP servers give Jarvis more tools. Families switch them on under **Settings → Advanced > Extra
 tools (MCP)**. Every tool starts switched off. Once on, Jarvis asks before each use unless
 the owner ticks **read-only**. Children can't use these tools.
 
@@ -550,7 +550,7 @@ Then:
 - **On WhatsApp:** voice notes from linked numbers are transcribed and answered like text.
   A voice note from an unlinked number is never downloaded.
 
-- **Settings > Voice** (owners and admins): choose the family's voice and speed, with a
+- **Settings → Assistant > Voice** (owners and admins): choose the family's voice and speed, with a
   preview. Replies are cleaned before they're read: formatting, links and emoji aren't
   read out, list items get pauses, and times like "18:00" are read as "6 pm".
 
@@ -575,7 +575,7 @@ Plus/Pro plan does not include API access, so the account needs prepaid API cred
    Claude Opus 5 costs about $5 per million input tokens and $25 per million output
    tokens, so a typical chat question costs about a cent. The smaller models (Claude
    Sonnet 5 and Haiku 4.5; GPT-5.4 mini and nano) are faster and cheaper.
-3. The family's owner (or an admin) chooses the provider in **Settings > AI and
+3. The family's owner (or an admin) chooses the provider in **Settings → Assistant > AI and
    privacy**, pastes the key and picks a model. Jarvis checks the key with the provider,
    then stores it encrypted; it is never shown again. A business tenant sets its own key
    the same way. Adding a key for the other provider replaces the current one.
@@ -599,11 +599,11 @@ stay local.
 Jarvis can read a family mailbox and suggest what needs doing (forms, payments, dates,
 replies), for either parent to accept or dismiss on the **Inbox** page (ADR 0010).
 
-1. Set up Outlook sign-in first, on the Connections page
+1. Set up Outlook sign-in first, in Settings → Connections
    ([Microsoft 365 email and calendar](#microsoft-365-email-and-calendar)): it needs a
    free Microsoft app registration. Outlook.com mailboxes can only be read that way.
 2. Connect the family mailbox (e.g. tavakolifamily@outlook.com) on the **Email** card in
-   **Connections > Outlook**.
+   **Settings → Connections > Outlook**.
 3. On the **Inbox** page, tick **Scan … for the family checklist**. The first scan reads
    the last 7 days; after that Jarvis checks every 20 minutes, or press **Scan now**. Any
    parent can do this.
@@ -667,7 +667,7 @@ doing (in amber), dinners (in green) and the week's notes.
 Apps that support MCP over HTTP (Claude Desktop, Claude Code, some IDEs) can use Jarvis's
 tools as you. Nothing to install on the Jarvis side:
 
-1. In **Settings > Use Jarvis from other AI apps**, create a token and copy it. It is shown
+1. In **Settings → Advanced > Use Jarvis from other AI apps**, create a token and copy it. It is shown
    once and expires after 90 days. Children can't create tokens.
 2. In the other app, add a streamable HTTP MCP server at `http://<this PC>:8000/mcp` (or
    your public HTTPS address) with the header `Authorization: Bearer <token>`. For example,

@@ -272,7 +272,8 @@ function PendingInvitations() {
   );
 }
 
-export default function FamilyPage() {
+/** Settings > Family: the members, adding children, inviting adults. */
+export default function MembersSection() {
   const { activeMembership, membership, can } = useAuth();
   const tenantId = activeMembership?.tenant_id;
   const members = useQuery({ queryKey: ["members", tenantId], queryFn: jarvis.listMembers });
@@ -283,7 +284,6 @@ export default function FamilyPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">{activeMembership?.tenant_name}</h1>
       <Card title="Members">
         {members.isPending && <Spinner />}
         <ErrorText error={members.error} />

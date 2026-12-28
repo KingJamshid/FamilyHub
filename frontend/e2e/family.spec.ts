@@ -33,7 +33,7 @@ test("parent and child complete a chore together", async ({ browser }) => {
   await expectNoCrash(parent);
 
   // Add a child and get a pairing code.
-  await parent.getByRole("link", { name: "Members" }).click();
+  await parent.getByRole("link", { name: "Settings" }).click(); // Family section: members
   await parent.getByLabel("Child's name").fill("Kiddo");
   await parent.getByRole("button", { name: "Add child" }).click();
   await expect(parent.getByText(/Kiddo added/)).toBeVisible();
@@ -41,9 +41,10 @@ test("parent and child complete a chore together", async ({ browser }) => {
   const code = (await parent.getByTestId("pairing-code").textContent())?.trim() ?? "";
   expect(code).toMatch(/^\d{6}$/);
 
-  // Assign a chore from the Children page.
-  await parent.getByRole("link", { name: "Children" }).click();
-  await expect(parent.getByRole("heading", { name: "Kiddo" })).toBeVisible();
+  // Assign a chore: Tasks > People > Kiddo.
+  await parent.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  await parent.getByRole("button", { name: "Kiddo", exact: true }).click();
+  await expect(parent.getByRole("heading", { name: "Kiddo's tasks" })).toBeVisible();
   await parent.getByLabel("New task").fill("Tidy your room");
   await parent.getByRole("button", { name: "Add", exact: true }).click();
   await expect(parent.getByText("Tidy your room")).toBeVisible();

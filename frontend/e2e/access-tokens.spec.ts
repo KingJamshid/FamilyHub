@@ -23,6 +23,7 @@ test("create, use and revoke an access token", async ({ page }) => {
   ).toBeVisible();
 
   await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Advanced" }).click();
   await expect(page.getByRole("heading", { name: "Use Jarvis from other AI apps" })).toBeVisible();
   await page.getByLabel("New token for").fill("Claude Desktop");
   await page.getByRole("button", { name: "Create", exact: true }).click();

@@ -80,7 +80,7 @@ function WhatsAppCard({ config }: { config: MessagingConfig }) {
       <Card title="WhatsApp">
         <p className="text-sm text-slate-600">
           This family doesn't have a Jarvis WhatsApp number yet. The owner or an admin can set one
-          up on the Connections page.
+          up in Settings → Connections.
         </p>
       </Card>
     );

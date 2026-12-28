@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
 
+import ChildRequestsCard from "../components/ChildRequests";
 import RemindersCard from "../components/Reminders";
 import { TaskListView } from "../components/tasks";
 import { Card, ErrorText, Spinner } from "../components/ui";
@@ -70,6 +71,7 @@ function AdultDashboard() {
         </p>
       </div>
 
+      <ChildRequestsCard />
       {reviewable.length > 0 && (
         <Card title="Waiting for you to check">
           <TaskListView tasks={reviewable} showList empty="" />

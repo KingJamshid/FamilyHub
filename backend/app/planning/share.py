@@ -92,7 +92,7 @@ async def share_week(
     channel = channels.for_tenant(ctx.tenant_id).get("whatsapp") if channels else None
     sender = getattr(channel, "send_image_to_group", None)
     if channel is None or sender is None:
-        raise ShareError("The family's WhatsApp number isn't running (see Connections).")
+        raise ShareError("The family's WhatsApp number isn't running (see Settings > Connections).")
     view = await planning.week_view(ToolContext(engine, ctx, settings, secrets), week)
     png = image.render(view)
     result = await cast(BridgeChannel, channel).send_image_to_group(group[0], png, caption(view))

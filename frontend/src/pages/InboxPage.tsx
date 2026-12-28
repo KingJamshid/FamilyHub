@@ -135,7 +135,7 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
   );
 }
 
-/** The family's Jarvis WhatsApp number, as an Inbox source (set up in Connections). */
+/** The family's Jarvis WhatsApp number, as an Inbox source (set up in Settings → Connections). */
 function WhatsAppSource() {
   const setup = useQuery({ queryKey: ["whatsapp", "setup"], queryFn: jarvis.whatsappSetup });
   const data = setup.data;
@@ -143,9 +143,9 @@ function WhatsAppSource() {
     <Card title="WhatsApp">
       {!data?.number ? (
         <p className="text-sm text-slate-600">
-          Set up Jarvis's WhatsApp number in Connections. Then messages you forward to Jarvis, and
-          anything to do in the family group (once Jarvis is added to it), appear here as
-          suggestions.
+          Set up Jarvis's WhatsApp number in Settings → Connections. Then messages you forward to
+          Jarvis, and anything to do in the family group (once Jarvis is added to it), appear here
+          as suggestions.
         </p>
       ) : (
         <div className="space-y-1 text-sm" data-testid="whatsapp-source">
@@ -182,9 +182,10 @@ function Sources() {
     <Card title="Family mailbox">
       {list.length === 0 ? (
         <p className="text-sm text-slate-600">
-          Connect the family's Outlook mailbox in Connections, then switch scanning on here. Jarvis
-          reads new emails every 20 minutes and suggests what needs doing. Nothing is added until a
-          parent accepts it, and email text isn't kept, only what was found and a link.
+          Connect the family's Outlook mailbox in Settings → Connections, then switch scanning on
+          here. Jarvis reads new emails every 20 minutes and suggests what needs doing. Nothing is
+          added until a parent accepts it, and email text isn't kept, only what was found and a
+          link.
         </p>
       ) : (
         <ul className="space-y-3">

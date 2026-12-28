@@ -254,7 +254,8 @@ export default function WeekPage() {
           <>
             {!data.calendar_connected && (
               <p className="mb-3 text-sm text-amber-800">
-                No family calendar is connected (Connections), so only lifts and dinners show.
+                No family calendar is connected (Settings → Connections), so only lifts and dinners
+                show.
               </p>
             )}
             {data.problems.map((p) => (

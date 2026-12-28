@@ -33,8 +33,11 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
     changes).
   - The child ticks a chore off, and the parent approves it or sends it back. Notes and
     history are kept.
-- **Children page** for parents: what's waiting to be checked, what each child is doing,
-  and requests needing approval.
+- **For parents:**
+  - **Tasks > People** shows what each child (or adult) has to do, across every list, and
+    adds a task for them.
+  - The **Dashboard** shows what's waiting to be checked and the children's requests
+    needing approval.
 - **Child-friendly home screen:** big "Done" buttons and nothing that isn't theirs.
 - **Vaults:** upload, download and delete files in your own vault and the shared one.
   Text, Markdown, CSV, PDF, Word, Excel and web pages (HTML) become searchable by Jarvis,
@@ -54,7 +57,7 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
     ([ADR 0011](adr/0011-family-accounts.md)).
   - **Sending email and changing or deleting events always wait for you to press Confirm**
     in the chat. A child's request also needs a parent's approval.
-  - Set up on the **Connections** page. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).
+  - Set up in **Settings → Connections**. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).
 - **Tasks in chat:** "what's left to do this week?", "what does Lila still have to do?",
   "add sign Ayda's trip form by Friday", "tick that off". Jarvis only sees the tasks the
   person asking can see.
@@ -71,11 +74,11 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   free: WhatsApp (when free), then notifications on your devices (web push), then email.
   Jarvis never sends anything that costs money.
 - **Chat with Jarvis on WhatsApp.** Each family has its own Jarvis number (a spare SIM),
-  set up and linked on the Connections page
+  set up and linked in Settings → Connections
   ([setup](PREREQUISITES.md#whatsapp-primary-messaging-channel)). Then link your own number
   in Settings: send the code from your phone and approve the number. Reply YES or NO when
   Jarvis asks before doing something.
-- **Extra tools through MCP servers:** owners switch individual tools on in **Connections**.
+- **Extra tools through MCP servers:** owners switch individual tools on in **Settings → Advanced**.
   Jarvis asks before using any tool that isn't marked read-only.
 - **Family inbox:** Jarvis reads the family mailbox, messages forwarded to it on WhatsApp
   and the family WhatsApp group, and suggests what needs doing (forms, payments, dates).

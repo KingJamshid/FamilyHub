@@ -11,7 +11,6 @@ import {
 } from "../components/ConnectAccounts";
 import DefaultCalendar from "../components/DefaultCalendar";
 import WhatsAppSetupCard from "../components/WhatsAppSetup";
-import McpServersCard from "../components/McpServers";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
@@ -312,7 +311,8 @@ function CalendarCard({ family, connections, canConnect, app }: CardProps) {
   );
 }
 
-export default function IntegrationsPage() {
+/** Settings > Connections: the family's email, calendar and WhatsApp. */
+export default function ConnectionsSection() {
   const { membership } = useAuth();
   const [params] = useSearchParams();
   const permissions = new Set(membership?.permissions ?? []);
@@ -341,7 +341,6 @@ export default function IntegrationsPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold text-slate-900">Connections</h1>
       {result && (
         <p
           role="status"
@@ -383,7 +382,6 @@ export default function IntegrationsPage() {
       )}
 
       {!isChild && <WhatsAppSetupCard />}
-      {available.data?.encryption && <McpServersCard />}
     </div>
   );
 }

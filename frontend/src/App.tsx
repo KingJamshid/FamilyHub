@@ -1,15 +1,12 @@
 import type { ReactNode } from "react";
-import { Navigate, Route, Routes } from "react-router";
+import { Navigate, Route, Routes, useLocation } from "react-router";
 
 import { AnonymousOnly, RequireAuth, RequireTenant } from "./components/guards";
 import Layout from "./components/Layout";
 import { LoginPage, RegisterPage } from "./pages/AuthPages";
 import ChatPage from "./pages/ChatPage";
-import ChildrenPage from "./pages/ChildrenPage";
 import DashboardPage from "./pages/DashboardPage";
-import FamilyPage from "./pages/FamilyPage";
 import InboxPage from "./pages/InboxPage";
-import IntegrationsPage from "./pages/IntegrationsPage";
 import { JoinPage, PairPage } from "./pages/JoinPages";
 import MemoryPage from "./pages/MemoryPage";
 import SelectTenantPage from "./pages/SelectTenantPage";
@@ -19,6 +16,14 @@ import WeekPage from "./pages/WeekPage";
 import VaultsPage from "./pages/VaultsPage";
 
 const tenantPage = (page: ReactNode) => <RequireTenant>{page}</RequireTenant>;
+
+/** Old pages that are now Settings sections; keeps any query (e.g. ?microsoft=connected,
+ * the Outlook and Google sign-in return links). */
+function ToSettings({ section }: { section: string }) {
+  const params = new URLSearchParams(useLocation().search);
+  params.set("section", section);
+  return <Navigate to={`/settings?${params.toString()}`} replace />;
+}
 
 export default function App() {
   return (
@@ -63,10 +68,10 @@ export default function App() {
         <Route path="/week" element={tenantPage(<WeekPage />)} />
         <Route path="/inbox" element={tenantPage(<InboxPage />)} />
         <Route path="/memory" element={tenantPage(<MemoryPage />)} />
-        <Route path="/children" element={tenantPage(<ChildrenPage />)} />
-        <Route path="/family" element={tenantPage(<FamilyPage />)} />
+        <Route path="/children" element={<Navigate to="/tasks" replace />} />
+        <Route path="/family" element={<ToSettings section="family" />} />
         <Route path="/vaults" element={tenantPage(<VaultsPage />)} />
-        <Route path="/integrations" element={tenantPage(<IntegrationsPage />)} />
+        <Route path="/integrations" element={<ToSettings section="connections" />} />
         <Route path="/settings" element={tenantPage(<SettingsPage />)} />
       </Route>
       <Route path="*" element={<Navigate to="/dashboard" replace />} />

@@ -24,7 +24,8 @@ test("set up and remove the family's Jarvis WhatsApp number", async ({ page }) =
     page.getByRole("heading", { name: /Good (morning|afternoon|evening), Mo/ }),
   ).toBeVisible();
 
-  await page.getByRole("link", { name: "Connections" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await page.getByRole("tab", { name: "Connections" }).click();
   await expect(page.getByRole("heading", { name: "WhatsApp for Jarvis" })).toBeVisible();
   await expect(page.getByText("never your own number")).toBeVisible();
 

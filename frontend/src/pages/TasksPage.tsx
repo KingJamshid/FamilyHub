@@ -8,6 +8,7 @@ import { useAuth } from "../stores/auth";
 import type { Task, TaskList } from "../types/api";
 
 const ASSIGNED = "__assigned";
+const PERSON = "person:"; // a family member's tasks, across every list
 const CLOSED: Task["status"][] = ["completed", "cancelled", "archived"];
 
 /** Finished tasks, most recently finished first, folded away until asked for. */
@@ -88,12 +89,16 @@ export default function TasksPage() {
   const lists = useQuery({ queryKey: ["tasks", "lists", tenantId], queryFn: jarvis.listTaskLists });
   const members = useQuery({ queryKey: ["members", tenantId], queryFn: jarvis.listMembers });
   const selectedList = lists.data?.find((l) => l.id === selected);
+  const personId = selected.startsWith(PERSON) ? selected.slice(PERSON.length) : null;
+  const person = members.data?.find((m) => m.membership_id === personId);
   const tasks = useQuery({
     queryKey: ["tasks", "items", tenantId, selected],
     queryFn: () =>
       selected === ASSIGNED
         ? jarvis.listTasks({ assigneeId: membership?.membership_id, includeClosed: true })
-        : jarvis.listTasks({ listId: selected, includeClosed: true }),
+        : personId
+          ? jarvis.listTasks({ assigneeId: personId, includeClosed: true })
+          : jarvis.listTasks({ listId: selected, includeClosed: true }),
     enabled: Boolean(membership),
   });
 
@@ -101,6 +106,12 @@ export default function TasksPage() {
   const open = (tasks.data ?? []).filter((t) => !CLOSED.includes(t.status));
   const done = (tasks.data ?? []).filter((t) => CLOSED.includes(t.status));
   const canAssign = can("tasks.assign");
+  // Parents see each family member's tasks (a child's go in the child's own list).
+  const people = canAssign
+    ? (members.data ?? []).filter((m) => !m.is_me && m.status === "active")
+    : [];
+  const familyList = groups.shared.find((l) => l.can_write);
+  const showList = selected === ASSIGNED || Boolean(personId);
 
   return (
     <div className="grid gap-6 md:grid-cols-[220px_1fr]">
@@ -112,6 +123,19 @@ export default function TasksPage() {
             onSelect={() => setSelected(ASSIGNED)}
           />
         </div>
+        {people.length > 0 && (
+          <div>
+            <p className="px-3 text-xs font-semibold uppercase text-slate-400">People</p>
+            {people.map((m) => (
+              <ListButton
+                key={m.membership_id}
+                label={m.display_name}
+                active={selected === PERSON + m.membership_id}
+                onSelect={() => setSelected(PERSON + m.membership_id)}
+              />
+            ))}
+          </div>
+        )}
         {groups.mine.length > 0 && (
           <div>
             <p className="px-3 text-xs font-semibold uppercase text-slate-400">Mine</p>
@@ -153,8 +177,25 @@ export default function TasksPage() {
         )}
       </nav>
 
-      <Card title={selectedList ? selectedList.name : "Assigned to me"}>
+      <Card
+        title={
+          selectedList
+            ? selectedList.name
+            : person
+              ? `${person.display_name}'s tasks`
+              : "Assigned to me"
+        }
+      >
         <div className="space-y-4">
+          {person && (
+            <NewTaskForm
+              key={person.membership_id}
+              list={person.is_child ? undefined : familyList}
+              members={members.data ?? []}
+              canAssign={canAssign}
+              defaultAssignee={person.membership_id}
+            />
+          )}
           {selectedList?.can_write && (
             <NewTaskForm
               key={selectedList.id}
@@ -175,10 +216,16 @@ export default function TasksPage() {
           <ErrorText error={tasks.error ?? lists.error ?? defaults.error} />
           <TaskListView
             tasks={tasks.data && open}
-            showList={selected === ASSIGNED}
-            empty={selected === ASSIGNED ? "Nothing assigned to you right now." : "No tasks yet."}
+            showList={showList}
+            empty={
+              selected === ASSIGNED
+                ? "Nothing assigned to you right now."
+                : person
+                  ? `${person.display_name} is all caught up.`
+                  : "No tasks yet."
+            }
           />
-          <DoneSection key={selected} tasks={done} showList={selected === ASSIGNED} />
+          <DoneSection key={selected} tasks={done} showList={showList} />
         </div>
       </Card>
     </div>
