@@ -15,6 +15,7 @@ import MemoryPage from "./pages/MemoryPage";
 import SelectTenantPage from "./pages/SelectTenantPage";
 import SettingsPage from "./pages/SettingsPage";
 import TasksPage from "./pages/TasksPage";
+import WeekPage from "./pages/WeekPage";
 import VaultsPage from "./pages/VaultsPage";
 
 const tenantPage = (page: ReactNode) => <RequireTenant>{page}</RequireTenant>;
@@ -59,6 +60,7 @@ export default function App() {
         <Route path="/dashboard" element={tenantPage(<DashboardPage />)} />
         <Route path="/chat" element={tenantPage(<ChatPage />)} />
         <Route path="/tasks" element={tenantPage(<TasksPage />)} />
+        <Route path="/week" element={tenantPage(<WeekPage />)} />
         <Route path="/inbox" element={tenantPage(<InboxPage />)} />
         <Route path="/memory" element={tenantPage(<MemoryPage />)} />
         <Route path="/children" element={tenantPage(<ChildrenPage />)} />

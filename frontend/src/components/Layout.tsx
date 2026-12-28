@@ -51,6 +51,7 @@ export default function Layout() {
     { to: "/dashboard", label: isChild ? "Home" : "Dashboard" },
     { to: "/chat", label: "Chat" },
     { to: "/tasks", label: "Tasks" },
+    { to: "/week", label: "This week" },
     ...(canReview ? [{ to: "/inbox", label: "Inbox" }] : []),
     ...(isGuardian ? [{ to: "/children", label: "Children" }] : []),
     ...(isChild ? [] : [{ to: "/family", label: "Members" }]),

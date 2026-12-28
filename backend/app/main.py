@@ -23,6 +23,7 @@ from app.api.routes import (
     mcp,
     messaging,
     onboarding,
+    plan,
     reminders,
     roles,
     tasks,
@@ -44,6 +45,7 @@ from app.messaging.bridges import Bridges, Channels
 from app.models.services import AIServices, build_ai_services
 from app.observability.logging import configure_logging
 from app.observability.middleware import RequestIdMiddleware
+from app.planning import share
 from app.reminders.service import REMINDER_JOB, reminder_handler
 from app.scheduler.worker import stop as stop_worker
 from app.scheduler.worker import worker_loop
@@ -98,6 +100,7 @@ def create_app(
         # shared by every family.
         bridges = Bridges(settings, app.state.ai.secrets)
         app.state.channels = Channels(bridges, channels)
+        share.channels_provider = lambda: app.state.channels
         if settings.run_whatsapp_bridges:
             await bridges.load(app.state.engine)
         if run_startup_checks:
@@ -164,6 +167,7 @@ def create_app(
         integrations,
         mcp,
         messaging,
+        plan,
         reminders,
         voice,
         webhooks,

@@ -41,6 +41,7 @@ from app.messaging import identities
 from app.messaging.base import MessagingChannel, PaidMessageBlockedError, send
 from app.messaging.identities import ClaimOutcome, Sender
 from app.models.services import AIServices
+from app.planning import share
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
 from app.tenancy.transactions import tenant_transaction
@@ -386,6 +387,8 @@ async def handle_group(
     )
     if sender is None or sender.ctx is None or not sender.ctx.has(P.MESSAGING_READ):
         return InboundResult(True, None, ["group_ignored"])
+    # The family's group (where the week's picture is posted): the one they write in.
+    await share.remember_group(engine, sender.ctx, group, group_name)
     content = text.strip()[:MAX_INBOUND_CHARS]
     addressed = ADDRESSED.match(content)
     if mentioned or addressed:

@@ -18,6 +18,7 @@ import type {
   FactItem,
   FamilyAccounts,
   FamilyProfile,
+  WeekPlan,
   MemoryItem,
   MessagingConfig,
   Child,
@@ -415,6 +416,17 @@ export const setDefaultCalendar = (key: string) =>
   apiRequest<WritableCalendar[]>("/api/v1/calendar/default", { method: "PUT", body: { key } });
 
 // The family inbox: suggestions found in the family mailbox, for parents to review.
+// The family's week plan (lifts and dinners; changed in chat).
+const weekQuery = (weekOf?: string) => (weekOf ? `?week_of=${enc(weekOf)}` : "");
+export const weekPlan = (weekOf?: string) =>
+  apiRequest<WeekPlan>(`/api/v1/plan/week${weekQuery(weekOf)}`);
+export const weekPlanPicture = (weekOf?: string) =>
+  apiDownload(`/api/v1/plan/week.png${weekQuery(weekOf)}`);
+export const shareWeekPlan = (weekOf?: string) =>
+  apiRequest<{ posted_to: string }>("/api/v1/plan/week/share", {
+    method: "POST",
+    body: { week_of: weekOf ?? null },
+  });
 export const linkDomains = () => apiRequest<{ domains: string[] }>("/api/v1/inbox/links");
 export const setLinkDomains = (domains: string[]) =>
   apiRequest<{ domains: string[] }>("/api/v1/inbox/links", { method: "PUT", body: { domains } });

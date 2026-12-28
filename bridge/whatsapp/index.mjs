@@ -36,7 +36,8 @@ const SECRET = process.env.WHATSAPP_BRIDGE_SECRET ?? "";
 const JARVIS = (process.env.JARVIS_API_URL ?? "http://127.0.0.1:8000").replace(/\/$/, "");
 const PORT = Number(process.env.BRIDGE_PORT ?? 3010);
 const AUTH_DIR = process.env.AUTH_DIR ?? "./auth";
-const MAX_BODY = 64 * 1024;
+// Big enough for a picture (the family's week, as a PNG, sent base64).
+const MAX_BODY = 8 * 1024 * 1024;
 const MAX_AUDIO = 10 * 1024 * 1024;
 const BRIDGE_ID = process.env.BRIDGE_ID ?? "";
 const WEBHOOK = `${JARVIS}/api/v1/webhooks/whatsapp-bridge/${encodeURIComponent(BRIDGE_ID)}`;
@@ -199,19 +200,28 @@ const server = createServer(async (req, res) => {
   let to;
   let group;
   let text;
+  let image;
   try {
-    ({ to, group, text } = JSON.parse(body.toString("utf8")));
+    ({ to, group, text, image } = JSON.parse(body.toString("utf8")));
   } catch {
     return reply(400, { error: "bad json" });
   }
   // To a person (digits) or to a group Jarvis is in (its id).
   const target = group ? (isGroup(group) ? group : null) : /^\d{8,15}$/.test(String(to)) ? `${to}@s.whatsapp.net` : null;
-  if (!target || typeof text !== "string" || !text) {
-    return reply(400, { error: "need to (digits) or group, and text" });
+  // A picture (PNG, base64) with the text as its caption, or just the text.
+  const picture = typeof image === "string" && image ? Buffer.from(image, "base64") : null;
+  if (!target || (!picture && (typeof text !== "string" || !text))) {
+    return reply(400, { error: "need to (digits) or group, and text or image" });
+  }
+  if (picture && (picture.length < 8 || picture.subarray(0, 8).toString("hex") !== "89504e470d0a1a0a")) {
+    return reply(400, { error: "image must be a PNG" });
   }
   if (!connected || !sock) return reply(503, { error: "WhatsApp isn't connected" });
   try {
-    const sent = await sock.sendMessage(target, { text: text.slice(0, 4096) });
+    const content = picture
+      ? { image: picture, mimetype: "image/png", caption: String(text ?? "").slice(0, 1024) }
+      : { text: text.slice(0, 4096) };
+    const sent = await sock.sendMessage(target, content);
     return reply(200, { id: sent?.key?.id ?? null });
   } catch {
     return reply(502, { error: "WhatsApp didn't accept the message" });

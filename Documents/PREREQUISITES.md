@@ -637,6 +637,31 @@ The same thing arriving twice (a reminder, or the email forwarded again) is sugg
 once. That includes things a parent dismissed: they stay dismissed. To get one back, open
 **Dismissed** on the Inbox page and press **Restore**.
 
+### Planning the week
+
+Nothing to install. The **This week** page shows the week. Each person has a row, with
+their events from the family calendar, plus the drop-offs and pick-ups they're given or
+doing (in amber), dinners (in green) and the week's notes.
+
+- **Who's who:** names come from family members, **About the family** on the Inbox page,
+  and names in event titles ("Lila rowing"). Fill in About the family so every child gets
+  a row. The calendar's own name (e.g. "Tavakoli") isn't treated as a person, and events
+  that don't name anyone go under **Everyone**.
+- **Plan this week with Jarvis** (parents) opens a chat with a starter message. Jarvis
+  reads the week, asks about the events that need a lift and about dinners, and records
+  your answers. You can say several at once ("Mon pasta, Tue fajitas, Wed leftovers").
+  At the weekend, "the week" means the week ahead.
+- **Changes any time** in chat or on WhatsApp: "Grandma does Saturday drop-off for Ayda",
+  "swap Wednesday and Thursday dinners", "who's picking Lila up on Thursday?".
+- Lifts and dinners are kept **only in Jarvis**, never written to the calendar.
+  Everyone in the family can see the week, including children. Parents change it.
+- **Posting to the family WhatsApp group:**
+  1. Add Jarvis's number to your family group and send any message there, so Jarvis
+     knows which group is the family's.
+  2. On the This week page, press **Post to the family group**, or ask in chat. In chat,
+     Jarvis asks you to confirm first.
+  - The picture is a PNG of the week. **Download picture** saves the same image.
+
 ### Use Jarvis from other AI apps (MCP)
 
 Apps that support MCP over HTTP (Claude Desktop, Claude Code, some IDEs) can use Jarvis's

@@ -445,6 +445,37 @@ export interface WritableCalendar {
   is_default: boolean;
 }
 
+export interface WeekPlanEvent {
+  title: string;
+  start: string;
+  end: string;
+  all_day: boolean;
+  location: string;
+}
+
+/** The family's week: who's where (from the calendar), lifts and dinners. */
+export interface WeekPlan {
+  week_start: string;
+  days: string[];
+  people: string[];
+  cells: { person: string; day: string; events: WeekPlanEvent[] }[];
+  lifts: {
+    day: string;
+    kind: "drop-off" | "pick-up";
+    person: string;
+    driver: string;
+    time: string;
+    place: string;
+    note: string;
+  }[];
+  meals: { day: string; dinner: string; cook: string; note: string }[];
+  notes: string;
+  calendar_connected: boolean;
+  problems: string[];
+  can_change: boolean;
+  family_group: string | null;
+}
+
 /** What the family is like, for Inbox relevance. */
 export interface FamilyProfile {
   people: { name: string; about: string }[];

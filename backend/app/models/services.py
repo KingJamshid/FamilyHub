@@ -27,6 +27,14 @@ def default_tools() -> ToolRegistry:
     from app.integrations.mcp_service import mcp_tools
     from app.tools.calendar import CALENDAR_CREATE, CALENDAR_DELETE, CALENDAR_LIST, CALENDAR_UPDATE
     from app.tools.email import EMAIL_DRAFT, EMAIL_READ, EMAIL_SEARCH, EMAIL_SEND
+    from app.tools.planning import (
+        PLAN_DINNER,
+        PLAN_LIFT,
+        PLAN_NOTES,
+        PLAN_REMOVE_LIFT,
+        PLAN_SHARE,
+        PLAN_WEEK,
+    )
     from app.tools.reminders import REMINDERS_CANCEL, REMINDERS_CREATE, REMINDERS_LIST
     from app.tools.tasks import TASKS_COMPLETE, TASKS_CREATE, TASKS_LIST
     from app.tools.web import WEB_FETCH, WEB_SEARCH
@@ -49,6 +57,12 @@ def default_tools() -> ToolRegistry:
             TASKS_LIST,
             TASKS_CREATE,
             TASKS_COMPLETE,
+            PLAN_WEEK,
+            PLAN_LIFT,
+            PLAN_REMOVE_LIFT,
+            PLAN_DINNER,
+            PLAN_NOTES,
+            PLAN_SHARE,
         ],
         # Each family's switched-on MCP tools, looked up per request.
         sources=[mcp_tools],

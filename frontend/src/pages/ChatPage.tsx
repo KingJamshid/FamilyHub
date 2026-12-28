@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 
 import { Button, ErrorText } from "../components/ui";
 import VoiceButton, { SpeakToggle } from "../components/VoiceButton";
@@ -147,8 +148,13 @@ export default function ChatPage() {
   const { activeMembership, me } = useAuth();
   const tenantId = activeMembership?.tenant_id;
   const queryClient = useQueryClient();
+  const [params, setParams] = useSearchParams();
   const [conversationId, setConversationId] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
+  // A link can open a new chat with a message ready to send ("Plan this week").
+  const [draft, setDraft] = useState(() => params.get("draft") ?? "");
+  useEffect(() => {
+    if (params.has("draft")) setParams({}, { replace: true });
+  }, [params, setParams]);
   const [pending, setPending] = useState<string | null>(null);
   const [reply, setReply] = useState<LiveReply | null>(null);
   const [error, setError] = useState<unknown>(null);

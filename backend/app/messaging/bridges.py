@@ -12,6 +12,7 @@ Processes are supervised with threads rather than asyncio, so this works whichev
 loop the server runs on (Windows' selector loop can't start subprocesses).
 """
 
+import base64
 import json
 import os
 import shutil
@@ -61,6 +62,12 @@ class BridgeChannel:
     async def send_to_group(self, group: str, text: str) -> SendResult:
         """A reply in a group Jarvis is in (always free on a linked device)."""
         return await self._send({"group": group, "text": text[:MAX_TEXT]})
+
+    async def send_image_to_group(self, group: str, png: bytes, caption: str) -> SendResult:
+        """A picture (PNG) in a group Jarvis is in, e.g. the family's week."""
+        return await self._send(
+            {"group": group, "image": base64.b64encode(png).decode(), "text": caption[:1024]}
+        )
 
     async def _send(self, message: dict[str, str]) -> SendResult:
         body = json.dumps(message).encode()

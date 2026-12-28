@@ -59,6 +59,7 @@ SELF_SCOPED = {
     ("PUT", "/api/v1/integrations/family"),
     ("PUT", "/api/v1/inbox/profile"),  # names and descriptions only, no ids
     ("PUT", "/api/v1/inbox/links"),  # website names only, no ids
+    ("POST", "/api/v1/plan/week/share"),  # a week (a date), the caller's own family
     # {provider} is "microsoft" or "google", not an id: the caller's own family's app.
     ("PUT", "/api/v1/integrations/apps/{provider}"),
     ("DELETE", "/api/v1/integrations/apps/{provider}"),
@@ -109,6 +110,8 @@ LIST_ROUTES = {
     ("GET", "/api/v1/inbox/sources"),
     ("GET", "/api/v1/inbox/profile"),
     ("GET", "/api/v1/inbox/links"),
+    ("GET", "/api/v1/plan/week"),
+    ("GET", "/api/v1/plan/week.png"),
     ("GET", "/api/v1/integrations/family"),
     ("GET", "/api/v1/inbox/items"),
     ("GET", "/api/v1/integrations/apps"),

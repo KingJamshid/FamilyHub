@@ -58,6 +58,13 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
 - **Tasks in chat:** "what's left to do this week?", "what does Lila still have to do?",
   "add sign Ayda's trip form by Friday", "tick that off". Jarvis only sees the tasks the
   person asking can see.
+- **Planning the week:** the **This week** page shows who's where each day (from the
+  family calendar), with drop-offs, pick-ups and dinners.
+  - **Plan this week with Jarvis** opens a chat. Jarvis looks at the calendar and asks
+    who's doing each lift and what's for dinner each night.
+  - Change it in chat any time ("Anna does Thursday pick-up instead").
+  - Post the week's picture to the family WhatsApp group from the page or in chat.
+  - Lifts and dinners stay in Jarvis; nothing is added to the calendar.
 - **Reminders:** "remind me at 5 to pick up Dan", repeating reminders ("every weekday"), and
   parents can remind children. Set them in chat or on the dashboard. There's also an
   optional **morning briefing** (today's calendar and tasks, in Settings). They reach you for
