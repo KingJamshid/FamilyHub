@@ -771,7 +771,7 @@ Outlook and Google sign-in.
    - Google: `https://jarvis.example.uk/api/v1/integrations/google/callback`
 7. Run `.\scripts\install-startup.ps1` once. Jarvis then starts when you sign in to Windows
    (the tunnel starts by itself as a service). Start it now with
-   `Start-ScheduledTask -TaskName Jarvis`. Its log is `backendar\logs\jarvis.log`.
+   `Start-ScheduledTask -TaskName Jarvis`. Its log is `backend\var\logs\jarvis.log`.
 
 `scripts\serve.ps1` is what the task runs:
 - it builds the web app if needed (`-Build` rebuilds it after an update);
