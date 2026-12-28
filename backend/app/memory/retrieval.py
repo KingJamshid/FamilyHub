@@ -174,6 +174,15 @@ async def retrieve(
             text = f"{f.subject} - {f.attribute}: {f.value}"
             result.facts.append(Source("fact", f.id, text[:60], text, _scope(f.visibility)))
 
+    # Document cards (app/files/cards.py): a document's key details, exactly as checked
+    # by a parent. Not in the family group, like the file share's documents.
+    if terms and not family_only:
+        from app.files.cards import describe, matching  # local: cards import the inbox
+
+        for card in await matching(session, ctx, terms):
+            text = describe(card)
+            result.facts.append(Source("fact", card.id, card.title[:60], text, "document"))
+
     # Document passages from vaults the member can read (and only live documents).
     # Hybrid search: by meaning (embeddings) and by words (full-text), merged with
     # reciprocal-rank fusion so a passage either search ranks highly comes first.
@@ -210,7 +219,7 @@ async def retrieve(
         if len(terms) >= 2:
             # Any word matches most pages of a long policy ("policy" is everywhere), so
             # also rank passages with all the words, and with them as a phrase ("policy
-            # number: 139116849-01"), which is how key details are labelled.
+            # number: PN-4400123-07"), which is how key details are labelled.
             for together in (
                 func.phraseto_tsquery("english", " ".join(terms)),
                 func.plainto_tsquery("english", " ".join(terms)),

@@ -220,7 +220,7 @@ async def member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
     return members + calendar_names(ctx, members)
 
 
-async def _model(
+async def family_model(
     session: AsyncSession, ctx: TenantContext, settings: Settings, ai: AIServices
 ) -> ModelChoice:
     """The family's cloud model when it allows cloud AI for everything, else the local one."""
@@ -304,7 +304,7 @@ async def scan(
         connection = await _own_mailbox(session, ctx, connection_id)
         if not connection.config.get("inbox"):
             return ScanResult(0, 0)
-        choice = await _model(session, ctx, settings, ai)
+        choice = await family_model(session, ctx, settings, ai)
         members = await member_names(session, ctx)
         about = (await get_profile(session, ctx)).describe()
         link_domains = await get_link_domains(session, ctx)
@@ -755,7 +755,7 @@ async def suggest_from_message(
         ).first()
         if seen is not None:
             return []
-        choice = await _model(session, ctx, settings, ai)
+        choice = await family_model(session, ctx, settings, ai)
         members = await member_names(session, ctx)
         about = (await get_profile(session, ctx)).describe()
         tz = zone(

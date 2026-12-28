@@ -80,6 +80,10 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   Jarvis asks before doing something.
 - **Extra tools through MCP servers:** owners switch individual tools on in **Settings → Advanced**.
   Jarvis asks before using any tool that isn't marked read-only.
+- **File share and document cards:** Jarvis mirrors a network folder (e.g. on a
+  Synology) into a searchable vault. For each policy or agreement, it drafts a card (provider,
+  policy number, renewal date) for a parent to check; checked dates get a reminder and
+  show on This week ([setup](PREREQUISITES.md#file-share-a-network-folder-jarvis-keeps-up-to-date)).
 - **Family inbox:** Jarvis reads the family mailbox, messages forwarded to it on WhatsApp
   and the family WhatsApp group, and suggests what needs doing (forms, payments, dates).
   It only suggests what applies to the family ("About the family": year groups, clubs).

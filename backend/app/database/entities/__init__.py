@@ -1,6 +1,7 @@
 """Importing this package registers every ORM entity on `Base.metadata`."""
 
 from app.database.entities.ai import TenantAiKey, TenantOAuthApp
+from app.database.entities.cards import DocumentCard
 from app.database.entities.files import FileShare, FileShareFile
 from app.database.entities.identity import (
     AuthSession,
@@ -67,6 +68,7 @@ __all__ = [
     "Conversation",
     "ConversationMessage",
     "Delivery",
+    "DocumentCard",
     "DocumentChunk",
     "Fact",
     "FileShare",

@@ -658,9 +658,30 @@ What happens next:
   `@eaDir` folders are ignored.
 - Everyone in the family can search the files, children included. The vault is read-only
   in Jarvis: add, change and remove files on the share.
-- Very long documents are indexed up to about 180,000 characters, roughly the first
-  30–40 pages.
+- Very long documents are indexed up to about 540,000 characters, roughly the first
+  100 pages.
 - Scanned documents that are only pictures of pages can't be read yet.
+
+**Document cards.** Jarvis reads the first pages of each new or changed document once
+and drafts a card:
+- what it is, the provider and the policy or reference number;
+- the key date (renews, expires, due or ends) and a two-line summary;
+- other details such as the excess, helpline numbers or vehicle.
+
+Parents check the cards in **Knowledge → Documents**:
+1. Correct anything wrong and press **Looks right: confirm**.
+2. A confirmed date gets a reminder two weeks before and shows on **This week**.
+3. Documents with nothing to keep track of (manuals, leaflets) are set aside as "not key
+   documents".
+
+What happens after that:
+- When a document changes on the share, its card is drafted again and comes back for
+  checking, with what changed.
+- Chat uses the cards for exact answers ("what's the car insurance policy number?").
+  Cards a parent hasn't checked yet are marked as such, and children see only checked
+  cards.
+- Reading a document sends its first pages (about 15,000 characters) to the same model
+  as the Inbox.
 
 For safety, only a network share is accepted (`\\server\share\...`): never a drive on
 this PC, the PC itself or a hidden admin share (`C$`). A folder can belong to only one

@@ -476,6 +476,41 @@ export interface WeekPlan {
   family_group: string | null;
 }
 
+/** A document's key details, drafted by Jarvis and checked by a parent. */
+export interface DocumentCard {
+  id: string;
+  stored_object_id: string;
+  filename: string;
+  status: "suggested" | "confirmed" | "dismissed";
+  kind:
+    | "insurance"
+    | "mot"
+    | "service"
+    | "warranty"
+    | "rental"
+    | "tenancy"
+    | "membership"
+    | "subscription"
+    | "licence"
+    | "passport"
+    | "school"
+    | "medical"
+    | "finance"
+    | "utility"
+    | "other";
+  title: string;
+  provider: string;
+  reference: string;
+  start_date: string | null;
+  end_date: string | null;
+  end_label: "renews" | "expires" | "due" | "ends";
+  summary: string;
+  details: { label: string; value: string }[];
+  previous: Record<string, unknown> | null;
+  has_reminder: boolean;
+  confirmed_at: string | null;
+}
+
 /** The family's file share (Settings > Connections). */
 export interface FileShareStatus {
   share: {

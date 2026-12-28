@@ -319,6 +319,23 @@ async def week_view(tool_ctx: ToolContext, week_start: date) -> WeekView:
                     events.setdefault((owner, day), []).append(
                         DayEvent(e.title, local_start, local_end, e.all_day, e.location, e.calendar)
                     )
+    async with tenant_transaction(tool_ctx.engine, ctx) as session:
+        from app.files.cards import dates_between  # local: cards import the inbox
+
+        for card in await dates_between(session, ctx, week, week + timedelta(days=7)):
+            if card.end_date is None:
+                continue
+            at = datetime.combine(card.end_date, time(0), tzinfo=tz)
+            events.setdefault((EVERYONE, card.end_date), []).append(
+                DayEvent(
+                    f"{card.title} {card.end_label}",
+                    at,
+                    at + timedelta(days=1),
+                    True,
+                    "",
+                    "Documents",
+                )
+            )
     used = {p for p, _ in events} | {x.person for x in plan.lifts} | {x.driver for x in plan.lifts}
     people = [p for p in people if p in used or p in known]
     if any(p == EVERYONE for p, _ in events):

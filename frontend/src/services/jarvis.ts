@@ -18,6 +18,7 @@ import type {
   FactItem,
   FamilyAccounts,
   FamilyProfile,
+  DocumentCard,
   FileShareStatus,
   WeekPlan,
   MemoryItem,
@@ -428,13 +429,31 @@ export const shareWeekPlan = (weekOf?: string) =>
     method: "POST",
     body: { week_of: weekOf ?? null },
   });
+// Summary cards for the family's documents (Knowledge > Documents).
+export const documentCards = () =>
+  apiRequest<{ cards: DocumentCard[]; can_change: boolean }>("/api/v1/documents/cards");
+export const saveDocumentCard = (
+  id: string,
+  body: Omit<
+    DocumentCard,
+    "id" | "stored_object_id" | "filename" | "status" | "previous" | "has_reminder" | "confirmed_at"
+  > & {
+    confirm: boolean;
+  },
+) => apiRequest<DocumentCard>(`/api/v1/documents/cards/${enc(id)}`, { method: "PUT", body });
+export const dismissDocumentCard = (id: string) =>
+  apiRequest<DocumentCard>(`/api/v1/documents/cards/${enc(id)}/dismiss`, { method: "POST" });
+export const rereadDocumentCard = (id: string) =>
+  apiRequest<undefined>(`/api/v1/documents/cards/${enc(id)}/reread`, { method: "POST" });
+
 // The family's file share, mirrored into the "File share" vault.
 export const fileShare = () => apiRequest<FileShareStatus>("/api/v1/files/share");
 export const setFileShare = (path: string) =>
   apiRequest<FileShareStatus>("/api/v1/files/share", { method: "PUT", body: { path } });
 export const syncFileShare = () =>
   apiRequest<FileShareStatus>("/api/v1/files/share/sync", { method: "POST" });
-export const removeFileShare = () => apiRequest<undefined>("/api/v1/files/share", { method: "DELETE" });
+export const removeFileShare = () =>
+  apiRequest<undefined>("/api/v1/files/share", { method: "DELETE" });
 export const linkDomains = () => apiRequest<{ domains: string[] }>("/api/v1/inbox/links");
 export const setLinkDomains = (domains: string[]) =>
   apiRequest<{ domains: string[] }>("/api/v1/inbox/links", { method: "PUT", body: { domains } });

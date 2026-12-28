@@ -1,5 +1,6 @@
 import { useSearchParams } from "react-router";
 
+import DocumentCardsSection from "../components/DocumentCards";
 import MemorySection from "./MemoryPage";
 import VaultsSection from "./VaultsPage";
 
@@ -9,6 +10,12 @@ const SECTIONS = [
     label: "Memory",
     about:
       "What Jarvis should remember: notes and preferences, and exact household facts (dates, numbers, references).",
+  },
+  {
+    key: "documents",
+    label: "Documents",
+    about:
+      "The key details of your documents (policy numbers, renewal dates), read by Jarvis and checked by you.",
   },
   {
     key: "vaults",
@@ -51,7 +58,9 @@ export default function KnowledgePage() {
         </div>
         <p className="text-sm text-slate-600">{current.about}</p>
       </div>
-      {current.key === "memory" ? <MemorySection /> : <VaultsSection />}
+      {current.key === "memory" && <MemorySection />}
+      {current.key === "documents" && <DocumentCardsSection />}
+      {current.key === "vaults" && <VaultsSection />}
     </div>
   );
 }

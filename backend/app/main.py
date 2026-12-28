@@ -15,6 +15,7 @@ from app.api.errors import PermissionDeniedError, error_body, register_error_han
 from app.api.routes import (
     access_tokens,
     auth,
+    cards,
     chat,
     confirmations,
     files,
@@ -39,6 +40,7 @@ from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
 from app.diagnostics import format_results, startup_checks
+from app.files.cards import CARD_JOB, card_handler
 from app.files.service import FILES_JOB, files_handler
 from app.inbox.service import INBOX_JOB, scan_handler
 from app.mcp_server import JarvisMcp
@@ -114,6 +116,7 @@ def create_app(
                 INGEST_JOB: ingest_handler(app.state.storage, app.state.ai.router),
                 INBOX_JOB: scan_handler(app.state.engine, settings, lambda: app.state.ai),
                 FILES_JOB: files_handler(app.state.engine, app.state.storage),
+                CARD_JOB: card_handler(settings, lambda: app.state.ai, app.state.storage),
                 REMINDER_JOB: reminder_handler(
                     app.state.engine,
                     settings,
@@ -162,6 +165,7 @@ def create_app(
         roles,
         tasks,
         vaults,
+        cards,
         chat,
         ai_routes,
         access_tokens,

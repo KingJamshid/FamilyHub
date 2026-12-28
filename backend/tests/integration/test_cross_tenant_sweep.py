@@ -116,6 +116,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/inbox/links"),
     ("GET", "/api/v1/plan/week"),
     ("GET", "/api/v1/files/share"),
+    ("GET", "/api/v1/documents/cards"),
     ("GET", "/api/v1/plan/week.png"),
     ("GET", "/api/v1/integrations/family"),
     ("GET", "/api/v1/inbox/items"),
@@ -168,6 +169,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.mcp_tool_id is not None
     assert world.access_token_id is not None
     assert world.inbox_item_id is not None
+    assert world.card_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -192,6 +194,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "tool_id": world.mcp_tool_id,
         "token_id": world.access_token_id,
         "item_id": world.inbox_item_id,
+        "card_id": world.card_id,
     }
 
 
@@ -222,6 +225,8 @@ def _body_for(method: str, path: str, world: World) -> dict[str, Any]:
         return {"json": {"pin": "123456"}}
     if path.endswith("/objects") and method == "POST":
         return {"files": {"file": ("x.txt", b"intruder", "text/plain")}}
+    if path == "/api/v1/documents/cards/{card_id}" and method == "PUT":
+        return {"json": {"title": "hijacked", "confirm": True}}
     if path == "/api/v1/inbox/items/{item_id}/accept":
         return {"json": {"as": "task"}}
     if path == "/api/v1/inbox/sources/{connection_id}" and method == "PUT":

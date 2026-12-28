@@ -56,6 +56,7 @@ FORCED_RLS = {
     "week_plans",
     "file_shares",
     "file_share_files",
+    "document_cards",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {

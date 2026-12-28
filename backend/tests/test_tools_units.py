@@ -146,6 +146,6 @@ def test_short_follow_ups_are_searched_with_the_question_before() -> None:
     assert search_query("policy number?", history) == (
         "when is the mercedes due for insurance renewal policy number?"
     )
-    long_question = "what does the Spindrift insurance cover for storm damage at the mooring"
+    long_question = "what does the Seaview insurance cover for storm damage at the mooring"
     assert search_query(long_question, history) == long_question
     assert search_query("policy number?", []) == "policy number?"

@@ -34,6 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
 from app.database.entities import DocumentChunk, FileShare, FileShareFile, StoredObject, Vault
+from app.files import cards
+from app.files.cards import CARD_JOB
 from app.scheduler.jobs import enqueue
 from app.tenancy.catalogue import P
 from app.tenancy.context import TenantContext
@@ -194,7 +196,7 @@ async def set_share(session: AsyncSession, ctx: TenantContext, value: str) -> Sh
         ) from exc
     if changed:
         # Files from another folder no longer belong: the next sync rebuilds the vault.
-        await _forget_files(session, share)
+        await _forget_files(session, ctx, share)
     await enqueue(session, ctx, FILES_JOB, {"share_id": str(share.id), "chain": share.chain})
     await record(
         session,
@@ -218,7 +220,8 @@ async def sync_now(session: AsyncSession, ctx: TenantContext) -> None:
     await enqueue(session, ctx, FILES_JOB, {"share_id": str(share.id), "chain": share.chain})
 
 
-async def _remove_object(session: AsyncSession, object_id: uuid.UUID) -> None:
+async def _remove_object(session: AsyncSession, ctx: TenantContext, object_id: uuid.UUID) -> None:
+    await cards.forget(session, ctx, object_id)
     await session.execute(delete(DocumentChunk).where(DocumentChunk.stored_object_id == object_id))
     stored = (
         await session.execute(select(StoredObject).where(StoredObject.id == object_id))
@@ -227,12 +230,12 @@ async def _remove_object(session: AsyncSession, object_id: uuid.UUID) -> None:
         stored.deleted_at = datetime.now(UTC)
 
 
-async def _forget_files(session: AsyncSession, share: FileShare) -> None:
+async def _forget_files(session: AsyncSession, ctx: TenantContext, share: FileShare) -> None:
     rows = (
         await session.execute(select(FileShareFile).where(FileShareFile.share_id == share.id))
     ).scalars()
     for row in list(rows):
-        await _remove_object(session, row.stored_object_id)
+        await _remove_object(session, ctx, row.stored_object_id)
         await session.delete(row)
     share.file_count = share.skipped_count = 0
     await session.flush()
@@ -244,7 +247,7 @@ async def remove_share(session: AsyncSession, ctx: TenantContext) -> None:
     share = await _share(session, ctx)
     if share is None:
         raise NotFoundError
-    await _forget_files(session, share)
+    await _forget_files(session, ctx, share)
     vault = (
         await session.execute(select(Vault).where(Vault.id == share.vault_id))
     ).scalar_one_or_none()
@@ -373,6 +376,7 @@ async def sync(
                 stored.size_bytes, stored.sha256, stored.content_type = len(data), digest, kind
                 row.sha256 = digest
                 await enqueue(session, ctx, INGEST_JOB, {"object_id": str(stored.id)})
+                await enqueue(session, ctx, CARD_JOB, {"object_id": str(stored.id)})
                 updated += 1
             else:
                 object_id = uuid.uuid4()
@@ -404,12 +408,13 @@ async def sync(
                     )
                 )
                 await enqueue(session, ctx, INGEST_JOB, {"object_id": str(object_id)})
+                await enqueue(session, ctx, CARD_JOB, {"object_id": str(object_id)})
                 added += 1
     gone = [rel for rel in known if rel not in present]
     async with tenant_transaction(engine, ctx) as session:
         for rel in gone:
             row_id, _size, _mtime, _sha, object_id = known[rel]
-            await _remove_object(session, object_id)
+            await _remove_object(session, ctx, object_id)
             await session.execute(delete(FileShareFile).where(FileShareFile.id == row_id))
             removed += 1
         share = (

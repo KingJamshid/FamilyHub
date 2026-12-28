@@ -89,6 +89,7 @@ class World:
     mcp_tool_id: uuid.UUID | None = None
     access_token_id: uuid.UUID | None = None
     inbox_item_id: uuid.UUID | None = None
+    card_id: uuid.UUID | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -117,6 +118,7 @@ class World:
             self.mcp_tool_id,
             self.access_token_id,
             self.inbox_item_id,
+            self.card_id,
             *self.memories.values(),
             *self.lists.values(),
             *self.tasks.values(),
@@ -479,6 +481,30 @@ async def _inbox_item(engine: AsyncEngine, alice: Actor) -> uuid.UUID:
         return item.id
 
 
+async def _document_card(engine: AsyncEngine, alice: Actor, object_id: uuid.UUID) -> uuid.UUID:
+    """A summary card for Family A's uploaded document (app/files/cards.py)."""
+    from app.database.entities import DocumentCard
+    from app.tenancy.transactions import tenant_transaction
+
+    async with transaction(engine) as session:
+        ctx = await resolve_tenant_context(
+            session, UserContext(alice.user_id, alice.session_id), alice.tenant_id
+        )
+    assert ctx is not None
+    async with tenant_transaction(engine, ctx) as session:
+        card = DocumentCard(
+            tenant_id=ctx.tenant_id,
+            stored_object_id=object_id,
+            filename="world-letter.txt",
+            title="Smith home insurance",
+            reference="WORLD-REF-1",
+            source_sha256="0" * 64,
+        )
+        session.add(card)
+        await session.flush()
+        return card.id
+
+
 async def remove_family_calendar(client: httpx.AsyncClient, world: "World") -> None:
     """Remove the world's calendar link ("Smith school"): a family has one calendar
     account, so tests connecting another calendar remove it first."""
@@ -602,6 +628,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
                 tenant_object_id=await upload(client, owner, tenant_vault, f"{key}-shared"),
                 roles=await _roles(client, owner),
             )
+        card_id = await _document_card(engine, alice, infos["a"].tenant_object_id)
 
     return World(
         app=app,
@@ -634,4 +661,5 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         mcp_tool_id=mcp_tool_id,
         access_token_id=uuid.UUID(access_token["id"]),
         inbox_item_id=inbox_item_id,
+        card_id=card_id,
     )

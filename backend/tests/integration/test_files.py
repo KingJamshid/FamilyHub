@@ -16,7 +16,7 @@ from app.vault.ingestion import INGEST_JOB, ingest_handler
 from tests.integration.world import World
 
 MOT = "# Mercedes\n\nMOT due 6 January 2027 at Halfords Woking. Booking ref HW-4471."
-POLICY = "Spindrift insurance with Esure. Policy number P0005698062. Renews 14 January 2027."
+POLICY = "Seaview insurance with Esure. Policy number HX-77001234. Renews 14 January 2027."
 
 
 @pytest.fixture
@@ -25,7 +25,7 @@ def share(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "Cars").mkdir()
     (tmp_path / "Household").mkdir()
     (tmp_path / "Cars" / "Mercedes.md").write_text(MOT, encoding="utf-8")
-    (tmp_path / "Household" / "Spindrift insurance.txt").write_text(POLICY, encoding="utf-8")
+    (tmp_path / "Household" / "Seaview insurance.txt").write_text(POLICY, encoding="utf-8")
     (tmp_path / "Household" / "~$lock.docx").write_bytes(b"lock")  # Office lock file
     (tmp_path / ".hidden.md").write_text("secret", encoding="utf-8")
     (tmp_path / "Household" / "photo.jpg").write_bytes(b"\xff\xd8 not readable")
@@ -86,7 +86,7 @@ async def test_the_share_is_mirrored_and_searchable(
         # Everyone in the family can search it (children included); it's read-only here.
         await client.post(
             "/api/v1/chat",
-            json={"content": "What's the Spindrift insurance policy number?"},
+            json={"content": "What's the Seaview insurance policy number?"},
             headers=world.dan.headers,
         )
         dans_context = fake_llm.last_context_text
@@ -103,7 +103,7 @@ async def test_the_share_is_mirrored_and_searchable(
         (share / "Cars" / "Mercedes.md").write_text(MOT + "\nNew tyres fitted.", encoding="utf-8")
         mtime = (share / "Cars" / "Mercedes.md").stat().st_mtime_ns + 5_000_000_000
         os.utime(share / "Cars" / "Mercedes.md", ns=(mtime, mtime))
-        (share / "Household" / "Spindrift insurance.txt").unlink()
+        (share / "Household" / "Seaview insurance.txt").unlink()
         (share / "Household" / "Bins.md").write_text("Bins go out Monday night.", encoding="utf-8")
         again = await client.post("/api/v1/files/share/sync", headers=world.bob.headers)
         await _run_jobs(app, app_engine)
@@ -111,7 +111,7 @@ async def test_the_share_is_mirrored_and_searchable(
         after = await _vault_files(client, world, vault_id)
         await client.post(
             "/api/v1/chat",
-            json={"content": "What's the Spindrift insurance policy number?"},
+            json={"content": "What's the Seaview insurance policy number?"},
             headers=world.alice.headers,
         )
         gone_context = fake_llm.last_context_text
@@ -124,12 +124,12 @@ async def test_the_share_is_mirrored_and_searchable(
     assert taken.status_code == 400 and "already connected to another family" in taken.text
     assert first["share"]["file_count"] == 2  # type: ignore[index]
     assert first["share"]["skipped_count"] == 1  # the photo (hidden and lock files aren't counted)  # type: ignore[index]
-    assert listed == ["Cars/Mercedes.md", "Household/Spindrift insurance.txt"]
-    assert "P0005698062" in dans_context
+    assert listed == ["Cars/Mercedes.md", "Household/Seaview insurance.txt"]
+    assert "HX-77001234" in dans_context
     assert upload.status_code == 403  # files are managed on the share
     assert elsewhere.status_code in (403, 404)
     assert again.status_code == 202
     assert after == ["Cars/Mercedes.md", "Household/Bins.md"]
     assert second["share"]["file_count"] == 2  # type: ignore[index]
-    assert "P0005698062" not in gone_context  # deleted from the share: gone from Jarvis
+    assert "HX-77001234" not in gone_context  # deleted from the share: gone from Jarvis
     assert removed.status_code == 204 and none["share"] is None
