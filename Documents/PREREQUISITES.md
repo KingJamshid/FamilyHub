@@ -764,6 +764,8 @@ Outlook and Google sign-in.
 5. In `backend/.env`, set:
    - `APP_ENV=production`
    - `PUBLIC_API_URL=https://jarvis.example.uk`
+   - `PUBLIC_APP_URL=https://jarvis.example.uk` (links in invitations, device pairing, and back
+     from Outlook/Google sign-in)
    - `CORS_ORIGINS=["https://jarvis.example.uk","http://localhost:5173"]`
 6. Add the new sign-in return addresses to your app registrations, keeping the localhost
    ones:
