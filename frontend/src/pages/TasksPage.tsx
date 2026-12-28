@@ -189,7 +189,7 @@ export default function TasksPage() {
         <div className="space-y-4">
           {person && (
             <NewTaskForm
-              key={person.membership_id}
+              key={`person-form:${person.membership_id}`}
               list={person.is_child ? undefined : familyList}
               members={members.data ?? []}
               canAssign={canAssign}
@@ -198,7 +198,7 @@ export default function TasksPage() {
           )}
           {selectedList?.can_write && (
             <NewTaskForm
-              key={selectedList.id}
+              key={`list-form:${selectedList.id}`}
               list={selectedList}
               members={members.data ?? []}
               canAssign={canAssign}
@@ -225,7 +225,7 @@ export default function TasksPage() {
                   : "No tasks yet."
             }
           />
-          <DoneSection key={selected} tasks={done} showList={showList} />
+          <DoneSection key={`done:${selected}`} tasks={done} showList={showList} />
         </div>
       </Card>
     </div>
