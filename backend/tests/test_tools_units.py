@@ -133,3 +133,19 @@ async def test_google_search_parses_results(monkeypatch: pytest.MonkeyPatch) -> 
     assert "Kew Gardens" in result.content
     assert seen["safe"] == "active"  # SafeSearch on for children
     assert seen["q"] == "kew opening"
+
+
+def test_short_follow_ups_are_searched_with_the_question_before() -> None:
+    from app.conversations.service import search_query
+    from app.models.base import ChatMessage
+
+    history = [
+        ChatMessage("user", "when is the mercedes due for insurance renewal"),
+        ChatMessage("assistant", "22 March 2027."),
+    ]
+    assert search_query("policy number?", history) == (
+        "when is the mercedes due for insurance renewal policy number?"
+    )
+    long_question = "what does the Spindrift insurance cover for storm damage at the mooring"
+    assert search_query(long_question, history) == long_question
+    assert search_query("policy number?", []) == "policy number?"

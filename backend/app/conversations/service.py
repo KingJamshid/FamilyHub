@@ -15,7 +15,7 @@ asking the model, so what gets saved is exactly what the person said.
 import asyncio
 import re
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -60,6 +60,8 @@ logger = structlog.get_logger(__name__)
 HISTORY_MESSAGES = 12
 # Tool rounds per turn, and calls per round (a small model can loop).
 MAX_TOOL_ROUNDS = 3
+# A question this short is a follow-up to the one before (app: search_query).
+FOLLOW_UP_WORDS = 6
 MAX_CALLS_PER_ROUND = 3
 MAX_MESSAGE_CHARS = 8000
 Event = dict[str, Any]
@@ -226,6 +228,16 @@ async def _member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
     return sorted({n.split(" ")[0] for n in names if n})
 
 
+def search_query(content: str, history: Sequence[ChatMessage]) -> str:
+    """What to search memories and documents for. A short follow-up ("policy number?",
+    "and when does it renew?") means the thing asked about just before, so it's searched
+    together with the person's previous question."""
+    if len(content.split()) > FOLLOW_UP_WORDS:
+        return content
+    previous = next((m.content for m in reversed(history) if m.role == "user"), "")
+    return f"{previous[:300]} {content}".strip()
+
+
 async def _history(
     session: AsyncSession, conversation_id: uuid.UUID, exclude: uuid.UUID
 ) -> list[ChatMessage]:
@@ -367,11 +379,13 @@ async def chat_turn(
 
         yield {"type": "status", "status": "retrieving"}
         # family_only: the answer is seen by the whole family (the family WhatsApp group).
-        retrieved = await retrieve(session, ctx, router, content, family_only=family_only)
+        history = await _history(session, conversation.id, user_message.id)
+        retrieved = await retrieve(
+            session, ctx, router, search_query(content, history), family_only=family_only
+        )
         persona = await _persona(session, ctx)
         if family_only:
             persona = replace(persona, audience="family")
-        history = await _history(session, conversation.id, user_message.id)
         # Jarvis looks in the calendars itself, so the model needn't decide to.
         names = await _member_names(session, ctx)
         found = await calendar_context(

@@ -207,6 +207,21 @@ async def retrieve(
             .limit(CANDIDATES)
         )
         ranked.append([(c, f) for c, f in rows])
+        if len(terms) >= 2:
+            # Any word matches most pages of a long policy ("policy" is everywhere), so
+            # also rank passages with all the words, and with them as a phrase ("policy
+            # number: 139116849-01"), which is how key details are labelled.
+            for together in (
+                func.phraseto_tsquery("english", " ".join(terms)),
+                func.plainto_tsquery("english", " ".join(terms)),
+            ):
+                rows = await session.execute(
+                    readable()
+                    .where(DocumentChunk.search.op("@@")(together))
+                    .order_by(func.ts_rank_cd(DocumentChunk.search, together).desc())
+                    .limit(CANDIDATES)
+                )
+                ranked.append([(c, f) for c, f in rows])
     for chunk, filename in fuse(ranked)[:MAX_CHUNKS]:
         result.documents.append(
             Source("document", chunk.stored_object_id, filename, chunk.content, "document")
