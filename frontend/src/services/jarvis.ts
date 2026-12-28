@@ -18,6 +18,7 @@ import type {
   FactItem,
   FamilyAccounts,
   FamilyProfile,
+  FileShareStatus,
   WeekPlan,
   MemoryItem,
   MessagingConfig,
@@ -427,6 +428,13 @@ export const shareWeekPlan = (weekOf?: string) =>
     method: "POST",
     body: { week_of: weekOf ?? null },
   });
+// The family's file share, mirrored into the "File share" vault.
+export const fileShare = () => apiRequest<FileShareStatus>("/api/v1/files/share");
+export const setFileShare = (path: string) =>
+  apiRequest<FileShareStatus>("/api/v1/files/share", { method: "PUT", body: { path } });
+export const syncFileShare = () =>
+  apiRequest<FileShareStatus>("/api/v1/files/share/sync", { method: "POST" });
+export const removeFileShare = () => apiRequest<undefined>("/api/v1/files/share", { method: "DELETE" });
 export const linkDomains = () => apiRequest<{ domains: string[] }>("/api/v1/inbox/links");
 export const setLinkDomains = (domains: string[]) =>
   apiRequest<{ domains: string[] }>("/api/v1/inbox/links", { method: "PUT", body: { domains } });

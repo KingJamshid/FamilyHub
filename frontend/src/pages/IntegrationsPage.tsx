@@ -10,6 +10,7 @@ import {
   ConnectMicrosoft,
 } from "../components/ConnectAccounts";
 import DefaultCalendar from "../components/DefaultCalendar";
+import FileShareCard from "../components/FileShare";
 import WhatsAppSetupCard from "../components/WhatsAppSetup";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
@@ -382,6 +383,7 @@ export default function ConnectionsSection() {
       )}
 
       {!isChild && <WhatsAppSetupCard />}
+      {!isChild && <FileShareCard />}
     </div>
   );
 }

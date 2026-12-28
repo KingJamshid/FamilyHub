@@ -54,6 +54,8 @@ FORCED_RLS = {
     "inbox_sources",
     "tenant_oauth_apps",
     "week_plans",
+    "file_shares",
+    "file_share_files",
 }
 # User-scoped identity tables: RLS enabled (not forced; see migration 0001).
 USER_RLS = {

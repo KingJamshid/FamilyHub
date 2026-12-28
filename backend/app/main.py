@@ -17,6 +17,7 @@ from app.api.routes import (
     auth,
     chat,
     confirmations,
+    files,
     health,
     inbox,
     integrations,
@@ -38,6 +39,7 @@ from app.audit.service import record_detached
 from app.config.settings import Settings, get_settings
 from app.database.engine import create_engine
 from app.diagnostics import format_results, startup_checks
+from app.files.service import FILES_JOB, files_handler
 from app.inbox.service import INBOX_JOB, scan_handler
 from app.mcp_server import JarvisMcp
 from app.messaging.base import MessagingChannel
@@ -111,6 +113,7 @@ def create_app(
             handlers = {
                 INGEST_JOB: ingest_handler(app.state.storage, app.state.ai.router),
                 INBOX_JOB: scan_handler(app.state.engine, settings, lambda: app.state.ai),
+                FILES_JOB: files_handler(app.state.engine, app.state.storage),
                 REMINDER_JOB: reminder_handler(
                     app.state.engine,
                     settings,
@@ -163,6 +166,7 @@ def create_app(
         ai_routes,
         access_tokens,
         confirmations,
+        files,
         inbox,
         integrations,
         mcp,

@@ -33,7 +33,10 @@ class Vault(Base):
             ["tenant_memberships.tenant_id", "tenant_memberships.id"],
             ondelete="CASCADE",
         ),
-        CheckConstraint("vault_type IN ('personal', 'tenant', 'shared')", name="type_valid"),
+        # "folder": the family's file share, mirrored and read-only in Jarvis (app/files).
+        CheckConstraint(
+            "vault_type IN ('personal', 'tenant', 'shared', 'folder')", name="type_valid"
+        ),
         CheckConstraint(
             "visibility IN ('private', 'guardians', 'shared_with_users', 'family_shared',"
             " 'tenant_admin')",

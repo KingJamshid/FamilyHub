@@ -69,7 +69,7 @@ export interface Role {
 export interface Vault {
   id: string;
   name: string;
-  vault_type: "personal" | "tenant" | "shared";
+  vault_type: "personal" | "tenant" | "shared" | "folder";
   visibility: string;
   is_mine: boolean;
   can_write: boolean;
@@ -474,6 +474,20 @@ export interface WeekPlan {
   problems: string[];
   can_change: boolean;
   family_group: string | null;
+}
+
+/** The family's file share (Settings > Connections). */
+export interface FileShareStatus {
+  share: {
+    path: string;
+    enabled: boolean;
+    file_count: number;
+    skipped_count: number;
+    last_synced_at: string | null;
+    last_error: string | null;
+    vault_id: string;
+  } | null;
+  can_manage: boolean;
 }
 
 /** What the family is like, for Inbox relevance. */

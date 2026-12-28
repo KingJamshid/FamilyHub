@@ -60,7 +60,11 @@ function VaultContents({ vault }: { vault: Vault }) {
             />
           </label>
         ) : (
-          <p className="text-sm text-slate-500">You can view this vault but not add to it.</p>
+          <p className="text-sm text-slate-500">
+            {vault.vault_type === "folder"
+              ? "These files come from your file share (Settings → Connections). Add, change or delete them there."
+              : "You can view this vault but not add to it."}
+          </p>
         )}
         <ErrorText error={upload.error ?? remove.error ?? downloadError} />
         {objects.isPending && <Spinner />}

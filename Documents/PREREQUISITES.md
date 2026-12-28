@@ -637,6 +637,35 @@ The same thing arriving twice (a reminder, or the email forwarded again) is sugg
 once. That includes things a parent dismissed: they stay dismissed. To get one back, open
 **Dismissed** on the Inbox page and press **Restore**.
 
+### File share (a network folder Jarvis keeps up to date)
+
+Put the family's reference documents (insurance policies, MOTs, rental agreements,
+manuals) in a folder on your network. Jarvis keeps the **File share** vault in step with
+it.
+
+1. Make sure this PC can open the folder: open it once in File Explorer and sign in if
+   asked. Jarvis reads it as the Windows account the server runs as.
+2. In **Settings → Connections → File share** (owner or admin), enter the folder, e.g.
+   `\\synology\Private Share\Jarvis`, and press **Connect**.
+
+What happens next:
+- Jarvis checks the folder, subfolders included, every 15 minutes, or when you press
+  **Check now**.
+- New and changed files are copied in and indexed, so chat can answer from them. Files
+  deleted from the share are removed from Jarvis.
+- It reads PDF, Word, Excel, text, Markdown and HTML files, up to 25 MB each. Other files
+  (photos, zips) are skipped and counted. Hidden files, Office lock files and Synology's
+  `@eaDir` folders are ignored.
+- Everyone in the family can search the files, children included. The vault is read-only
+  in Jarvis: add, change and remove files on the share.
+- Very long documents are indexed up to about 180,000 characters, roughly the first
+  30–40 pages.
+- Scanned documents that are only pictures of pages can't be read yet.
+
+For safety, only a network share is accepted (`\\server\share\...`): never a drive on
+this PC, the PC itself or a hidden admin share (`C$`). A folder can belong to only one
+family on a Jarvis.
+
 ### Planning the week
 
 Nothing to install. The **This week** page shows the week. Each person has a row, with
