@@ -619,8 +619,19 @@ isn't kept, only what was found, the sender, the subject and a link back to the 
 Jarvis also reads the text of files attached to a new email (up to 3 PDF, Word, Excel or
 text files of up to 10 MB each, such as a letter or consent form), so a "please see
 attached" email still gives suggestions. Like the email, the attachment's text goes to
-the same model and isn't kept. Pictures (including scanned letters) aren't read yet, and
-Jarvis doesn't open links in emails.
+the same model and isn't kept. Pictures (including scanned letters) aren't read yet.
+
+**Links in emails** (team sheets, newsletters, letters as PDFs): list the school's websites
+under **Links Jarvis may open** on the Inbox page (e.g. `swps.org.uk`, `swpssport.org.uk`).
+- Jarvis opens up to 3 links per new email, and only to those sites. With none listed, it
+  opens no links.
+- It never opens links that do something (unsubscribe, confirm, RSVP, pay, sign in),
+  tracking redirects, or just a site's front page.
+- **Jarvis doesn't log in, and doesn't keep school passwords.** A page that's only a
+  sign-in form isn't read, and the suggestion says it needs a login, so you can open it
+  yourself. A page that shows details to everyone with a sign-in box for the rest (like
+  many school sports sites) is read, and Jarvis notes that some details may need a login.
+- Like attachments, the page's text goes to the same model and isn't kept.
 
 The same thing arriving twice (a reminder, or the email forwarded again) is suggested only
 once. That includes things a parent dismissed: they stay dismissed. To get one back, open

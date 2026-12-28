@@ -92,3 +92,36 @@ async def set_profile(
     )
     await session.flush()
     return clean
+
+
+# --- Links Jarvis may open (app/inbox/links.py) ---------------------------------------
+
+
+async def get_link_domains(session: AsyncSession, ctx: TenantContext) -> list[str]:
+    raw: object = ((await _tenant(session, ctx)).settings or {}).get("inbox_links")
+    saved = cast(dict[str, object], raw) if isinstance(raw, dict) else {}
+    domains = saved.get("domains")
+    return (
+        [d for d in cast(list[object], domains) if isinstance(d, str)]
+        if isinstance(domains, list)
+        else []
+    )
+
+
+async def set_link_domains(
+    session: AsyncSession, ctx: TenantContext, domains: list[str]
+) -> list[str]:
+    """The caller has checked that they're a parent, and cleaned the domains."""
+    unique = list(dict.fromkeys(domains))
+    tenant = await _tenant(session, ctx)
+    tenant.settings = {**(tenant.settings or {}), "inbox_links": {"domains": unique}}
+    await record(
+        session,
+        ctx,
+        "inbox.link_domains_changed",
+        resource_type="tenant",
+        resource_id=ctx.tenant_id,
+        metadata={"domains": unique},
+    )
+    await session.flush()
+    return unique

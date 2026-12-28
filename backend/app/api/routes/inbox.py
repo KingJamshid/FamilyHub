@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
 from app.api.schemas import RequestModel
 from app.database.entities import InboxItem
-from app.inbox import profile
+from app.inbox import links, profile
 from app.inbox import service as inbox
 from app.integrations import microsoft
 from app.models.services import AIServices
@@ -147,6 +147,35 @@ async def set_family_profile(body: ProfileIn, session: DbSession, ctx: CurrentTe
         profile.FamilyProfile([profile.Person(p.name, p.about) for p in body.people], body.notes),
     )
     return await _profile_out(session, ctx)
+
+
+class LinkDomainsIn(RequestModel):
+    domains: list[str] = Field(default_factory=list[str], max_length=links.MAX_DOMAINS)
+
+
+class LinkDomainsOut(BaseModel):
+    domains: list[str]
+
+
+@router.get("/inbox/links")
+async def link_domains(session: DbSession, ctx: CurrentTenant) -> LinkDomainsOut:
+    """The websites whose links in emails Jarvis may open (parents)."""
+    inbox.require_parent(ctx)
+    return LinkDomainsOut(domains=await profile.get_link_domains(session, ctx))
+
+
+@router.put("/inbox/links")
+async def set_link_domains(
+    body: LinkDomainsIn, session: DbSession, ctx: CurrentTenant
+) -> LinkDomainsOut:
+    inbox.require_parent(ctx)
+    cleaned: list[str] = []
+    for value in body.domains:
+        domain = links.clean_domain(value)
+        if domain is None:
+            raise inbox.InboxError(f"“{value[:80]}” isn't a website address.")
+        cleaned.append(domain)
+    return LinkDomainsOut(domains=await profile.set_link_domains(session, ctx, cleaned))
 
 
 @router.get("/inbox/sources")

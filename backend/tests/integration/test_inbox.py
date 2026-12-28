@@ -16,10 +16,12 @@ import docx
 import httpx
 import pytest
 
+from app.inbox import links
 from app.integrations import microsoft
 from app.models.base import ChatMessage
 from app.models.fake import FakeLLM
 from app.models.services import AIServices, default_tools
+from app.tools import web
 from tests.integration.test_microsoft import (  # the same simulated Microsoft account
     FakeMicrosoft,
     _connect,  # pyright: ignore[reportPrivateUsage]
@@ -403,3 +405,96 @@ async def test_attachments_are_read_with_the_email(
     [item] = [i for i in items.json() if i["subject"] == "Netball fixture"]
     assert item["title"] == "Ayda's netball match v Hampton"
     assert SECRET not in items.text  # the attachment's text isn't kept
+
+
+async def test_links_on_listed_sites_are_opened(
+    world: World, mailbox: FakeMailbox, fake_llm: FakeLLM, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only links to the family's listed websites are opened, never actions; a page
+    behind a login isn't read but is flagged; the page text isn't kept."""
+    requested: list[str] = []
+
+    def site(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        requested.append(url)
+        if url.startswith("http://www.swpssport.org.uk/teamsheet"):
+            return httpx.Response(
+                200,
+                html=f"<html><body><h1>Team sheet</h1><p>Ayda T - coach from SWPS 7.45am</p>"
+                f"<p>{SECRET}</p></body></html>",
+            )
+        if url == "https://swps.org.uk/parents/letter":
+            return httpx.Response(302, headers={"location": "https://swps.org.uk/login?next=x"})
+        if url == "https://portal.swps.org.uk/newsletter":
+            return httpx.Response(
+                200, html="<form><input name=u><input type=password name=p></form>"
+            )
+        return httpx.Response(404)
+
+    async def public(_url: str) -> None:
+        return None
+
+    monkeypatch.setattr(links, "transport_override", httpx.MockTransport(site))
+    monkeypatch.setattr(web, "check_url", public)
+    mailbox.emails = [
+        {
+            "id": "msg-fixture",
+            "subject": "Football Girls-U12A v KGS",
+            "receivedDateTime": "2026-12-26T09:00:00Z",
+            "from": {"emailAddress": {"name": "SWPS Sport", "address": "sport@swps.org.uk"}},
+            "webLink": "https://outlook.live.com/owa/?ItemID=msg-fixture",
+            "body": {
+                "contentType": "text",
+                "content": (
+                    "Team sheet: http://www.swpssport.org.uk/teamsheet?ID=1. "
+                    "Letter: https://swps.org.uk/parents/letter "
+                    "Newsletter: https://portal.swps.org.uk/newsletter "
+                    "Unsubscribe: https://swps.org.uk/unsubscribe?u=9 "
+                    "Elsewhere: https://tracker.example.com/click?id=5"
+                ),
+            },
+        }
+    ]
+    seen: list[str] = []
+
+    def reply(messages: Sequence[ChatMessage]) -> str:
+        seen.append(messages[-1].content)
+        return json.dumps({"items": []})
+
+    fake_llm.reply = reply
+    async with world.client() as client:
+        child = await client.put(
+            "/api/v1/inbox/links", json={"domains": ["swps.org.uk"]}, headers=world.dan.headers
+        )
+        bad = await client.put(
+            "/api/v1/inbox/links", json={"domains": ["localhost"]}, headers=world.alice.headers
+        )
+        saved = await client.put(
+            "/api/v1/inbox/links",
+            json={"domains": ["https://www.swps.org.uk/", "swpssport.org.uk"]},
+            headers=world.bob.headers,
+        )
+        await _connect(client, world.alice, mailbox)
+        [source] = (await client.get("/api/v1/inbox/sources", headers=world.alice.headers)).json()
+        await client.put(
+            f"/api/v1/inbox/sources/{source['connection_id']}",
+            json={"enabled": True},
+            headers=world.alice.headers,
+        )
+        await client.post(
+            f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
+        )
+        elsewhere = await client.get("/api/v1/inbox/links", headers=world.frank.headers)
+    assert child.status_code == 403 and bad.status_code == 400
+    assert saved.json() == {"domains": ["swps.org.uk", "swpssport.org.uk"]}
+    assert elsewhere.status_code == 403 or elsewhere.json() == {"domains": []}
+    [prompt] = seen
+    assert "--- Linked page: http://www.swpssport.org.uk/teamsheet?ID=1 ---" in prompt
+    assert "Ayda T - coach from SWPS 7.45am" in prompt
+    assert "Linked page (needs a login, not read): https://swps.org.uk/parents/letter" in prompt
+    assert "needs a login, not read): https://portal.swps.org.uk/newsletter" in prompt
+    # Never requested: the action link, the unlisted site, and the login page itself.
+    assert not any("unsubscribe" in u or "tracker" in u or "/login" in u for u in requested)
+    async with world.client() as client:
+        items = await _items(client, world.alice.headers)
+    assert SECRET not in items.text

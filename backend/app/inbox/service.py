@@ -40,7 +40,8 @@ from app.database.entities import (
 from app.database.session import transaction
 from app.inbox.attachments import read_attachments
 from app.inbox.extract import Extracted, Message, extract
-from app.inbox.profile import get_profile
+from app.inbox.links import pick_links, read_links
+from app.inbox.profile import get_link_domains, get_profile
 from app.integrations import family, ical, microsoft
 from app.models.cloud import tenant_cloud
 from app.models.router import ModelChoice, ModelNotConfiguredError
@@ -306,6 +307,7 @@ async def scan(
         choice = await _model(session, ctx, settings, ai)
         members = await member_names(session, ctx)
         about = (await get_profile(session, ctx)).describe()
+        link_domains = await get_link_domains(session, ctx)
         tz = zone(
             (
                 await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
@@ -329,6 +331,10 @@ async def scan(
                 graph = microsoft.GraphClient(settings, ai.secrets, ctx, engine, connection_id)
                 found = await read_attachments(graph, message.ref)
                 message = replace(message, attachments=tuple(found))
+            urls = pick_links(message.body, link_domains)
+            if urls:
+                pages = await read_links(urls, link_domains)
+                message = replace(message, pages=tuple(pages))
             # A model error stops the scan; this message is tried again next time.
             items = await extract(choice, message, datetime.now(tz).date(), members, about)
             async with tenant_transaction(engine, ctx) as session:

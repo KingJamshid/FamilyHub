@@ -66,9 +66,23 @@ pulling out the actions, and a review step.
    - like the body, the text is untrusted, goes to the same model, and isn't stored;
    - reading an attachment has no side effects.
 
-   Links are next, and riskier: opening one can confirm, unsubscribe or be tracked. Only
-   trusted school domains, the real address rather than the tracking redirect, nothing
-   that looks like an action or a login, and a few per email.
+   **Links done** (`app/inbox/links.py`). Opening a link is riskier than reading an
+   attachment: it can confirm, unsubscribe or be tracked. So:
+   - only links to websites the parents list (Inbox page), none by default;
+   - Outlook safe links are unwrapped, and other redirectors aren't listed;
+   - anything that looks like an action or a login is skipped, and so is a site's front
+     page;
+   - up to 3 per email; plain GETs with no cookies;
+   - public addresses only, and every redirect must stay on a listed site;
+   - HTML, text and PDF only, up to 5 MB.
+
+   Jarvis never logs in or stores school passwords:
+   - a redirect to a sign-in page, a 401/403, or a page that's only a password form is
+     passed to the model as "needs a login, not read";
+   - a page with real content plus a sign-in box (school sports sites show fixtures to
+     everyone, names after login) is read, noted as "some details may need a login".
+
+   School newsletters are now read for dates (only marketing newsletters are skipped).
 
 ## Consequences
 
