@@ -10,7 +10,7 @@ _hasher = PasswordHasher()
 # whether an identifier is registered.
 _DUMMY_HASH = _hasher.hash("jarvis-dummy-password-for-timing")
 
-MIN_PASSWORD_LENGTH = 12
+MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_LENGTH = 256
 
 

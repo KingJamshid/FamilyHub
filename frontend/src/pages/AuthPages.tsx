@@ -123,10 +123,10 @@ export function RegisterPage() {
         />
         <Field
           id="new_password"
-          label="Password (at least 12 characters)"
+          label="Password (at least 8 characters)"
           type="password"
           autoComplete="new-password"
-          minLength={12}
+          minLength={8}
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
