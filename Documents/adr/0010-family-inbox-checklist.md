@@ -59,6 +59,16 @@ pulling out the actions, and a review step.
    calendars only, look-up tools only (no email, reminders or anything needing a
    confirmation), and a separate group conversation so private history never appears.
 4. Rules ("SWPS emails go to James"), auto-accept for trusted sources.
+5. Attachments and links in emails. **Attachments done** (`app/inbox/attachments.py`):
+   - the text of up to 3 files attached to a new email (PDF, Word, Excel, text; up to
+     10 MB each; the first 4,000 characters of each) is read with the email;
+   - signature pictures, attached emails and cloud links are skipped;
+   - like the body, the text is untrusted, goes to the same model, and isn't stored;
+   - reading an attachment has no side effects.
+
+   Links are next, and riskier: opening one can confirm, unsubscribe or be tracked. Only
+   trusted school domains, the real address rather than the tracking redirect, nothing
+   that looks like an action or a login, and a few per email.
 
 ## Consequences
 

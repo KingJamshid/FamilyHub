@@ -5,11 +5,14 @@ and suggests what needs doing; both parents review; children and other families 
 see any of it; message bodies aren't kept.
 """
 
+import base64
+import io
 import json
 from collections.abc import Iterator, Sequence
 from typing import Any
 from urllib.parse import unquote
 
+import docx
 import httpx
 import pytest
 
@@ -78,16 +81,40 @@ class FakeMailbox(FakeMicrosoft):
         super().__init__()
         self.inbox_queries: list[dict[str, str]] = []
         self.prefer = ""
+        self.emails: list[dict[str, Any]] = list(EMAILS)
+        # Message id -> its attachments (Graph's shape, with contentBytes).
+        self.attachments: dict[str, list[dict[str, Any]]] = {}
+        self.downloaded: list[str] = []  # attachment ids whose content was fetched
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path.removeprefix("/v1.0")
         if request.url.host == "graph.microsoft.com" and path == "/me/mailFolders/inbox/messages":
             self.inbox_queries.append(dict(request.url.params))
             self.prefer = request.headers.get("prefer", "")
-            return httpx.Response(200, json={"value": EMAILS})
+            return httpx.Response(200, json={"value": self.emails})
+        if request.url.host == "graph.microsoft.com" and "/attachments" in path:
+            message_id, _, rest = unquote(path.removeprefix("/me/messages/")).partition(
+                "/attachments"
+            )
+            files = self.attachments.get(message_id, [])
+            if not rest:  # the listing never includes file contents
+                return httpx.Response(
+                    200,
+                    json={
+                        "value": [
+                            {k: v for k, v in f.items() if k != "contentBytes"} for f in files
+                        ]
+                    },
+                )
+            wanted = rest.removeprefix("/")
+            found = next((f for f in files if f["id"] == wanted), None)
+            if found is not None:
+                self.downloaded.append(wanted)
+                return httpx.Response(200, json=found)
+            return httpx.Response(404)
         if request.url.host == "graph.microsoft.com" and path.startswith("/me/messages/"):
             wanted = unquote(path.removeprefix("/me/messages/"))
-            found = next((e for e in EMAILS if e["id"] == wanted), None)
+            found = next((e for e in self.emails if e["id"] == wanted), None)
             if found is not None:
                 return httpx.Response(
                     200,
@@ -287,3 +314,92 @@ async def test_a_dismissed_suggestion_can_be_restored(world: World) -> None:
     assert restored.status_code == 200 and restored.json()["status"] == "suggested"
     assert again.status_code >= 400  # only a dismissed suggestion can be restored
     assert str(item) in [i["id"] for i in suggested.json()]
+
+
+def _docx(text: str) -> bytes:
+    document = docx.Document()
+    document.add_paragraph(text)
+    buffer = io.BytesIO()
+    document.save(buffer)
+    return buffer.getvalue()
+
+
+def _file(file_id: str, name: str, content_type: str, data: bytes, **extra: Any) -> dict[str, Any]:
+    return {
+        "@odata.type": "#microsoft.graph.fileAttachment",
+        "id": file_id,
+        "name": name,
+        "contentType": content_type,
+        "size": len(data),
+        "isInline": False,
+        "contentBytes": base64.b64encode(data).decode(),
+        **extra,
+    }
+
+
+async def test_attachments_are_read_with_the_email(
+    world: World, mailbox: FakeMailbox, fake_llm: FakeLLM
+) -> None:
+    """A one-line email with the letter attached: the letter's text reaches the model
+    (marked as an attached file), pictures and unreadable files are skipped, and nothing
+    from the attachment is stored except what was found."""
+    letter = f"Year 7 netball v Hampton, Saturday 16 January, meet 8.30am. {SECRET}"
+    mailbox.emails = [
+        {
+            "id": "msg-netball",
+            "subject": "Netball fixture",
+            "receivedDateTime": "2026-12-26T09:00:00Z",
+            "from": {"emailAddress": {"name": "SWPS Sport", "address": "sport@swps.org.uk"}},
+            "webLink": "https://outlook.live.com/owa/?ItemID=msg-netball",
+            "hasAttachments": True,
+            "body": {"contentType": "text", "content": "Please see the attached letter."},
+        }
+    ]
+    docx_type = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    mailbox.attachments["msg-netball"] = [
+        _file("a-letter", "Netball letter.docx", docx_type, _docx(letter)),
+        _file("a-logo", "logo.png", "image/png", b"png", isInline=True),  # signature picture
+        _file("a-zip", "photos.zip", "application/zip", b"zip"),  # not a readable type
+    ]
+    seen: list[str] = []
+
+    def reply(messages: Sequence[ChatMessage]) -> str:
+        seen.append(messages[-1].content)
+        return json.dumps(
+            {
+                "items": [
+                    {
+                        "kind": "event",
+                        "title": "Ayda's netball match v Hampton",
+                        "details": "From the attached Netball letter.docx: meet 8.30am.",
+                        "start": "2027-01-16T08:30",
+                        "concerns": "Ayda",
+                        "confidence": 0.9,
+                    }
+                ]
+            }
+        )
+
+    fake_llm.reply = reply
+    async with world.client() as client:
+        await _connect(client, world.alice, mailbox)
+        [source] = (await client.get("/api/v1/inbox/sources", headers=world.alice.headers)).json()
+        await client.put(
+            f"/api/v1/inbox/sources/{source['connection_id']}",
+            json={"enabled": True},
+            headers=world.alice.headers,
+        )
+        scanned = await client.post(
+            f"/api/v1/inbox/sources/{source['connection_id']}/scan", headers=world.alice.headers
+        )
+        items = await _items(client, world.alice.headers)
+    assert scanned.json() == {"read": 1, "suggested": 1}
+    [prompt] = seen
+    assert "Please see the attached letter." in prompt
+    assert "--- Attached file: Netball letter.docx ---" in prompt
+    assert "Saturday 16 January, meet 8.30am" in prompt
+    assert "logo.png" not in prompt and "photos.zip" not in prompt
+    assert mailbox.downloaded == ["a-letter"]  # skipped files aren't even downloaded
+    [item] = [i for i in items.json() if i["subject"] == "Netball fixture"]
+    assert item["title"] == "Ayda's netball match v Hampton"
+    assert SECRET not in items.text  # the attachment's text isn't kept

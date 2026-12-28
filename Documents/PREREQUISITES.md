@@ -616,6 +616,12 @@ Suggestions use the family's cloud model if it's allowed for everything (more ac
 otherwise the model on this PC. Nothing is added until a parent accepts it. Email text
 isn't kept, only what was found, the sender, the subject and a link back to the email.
 
+Jarvis also reads the text of files attached to a new email (up to 3 PDF, Word, Excel or
+text files of up to 10 MB each, such as a letter or consent form), so a "please see
+attached" email still gives suggestions. Like the email, the attachment's text goes to
+the same model and isn't kept. Pictures (including scanned letters) aren't read yet, and
+Jarvis doesn't open links in emails.
+
 The same thing arriving twice (a reminder, or the email forwarded again) is suggested only
 once. That includes things a parent dismissed: they stay dismissed. To get one back, open
 **Dismissed** on the Inbox page and press **Restore**.

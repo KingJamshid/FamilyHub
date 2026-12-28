@@ -12,7 +12,7 @@
 import hashlib
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from typing import Any
 from urllib.parse import quote
@@ -38,6 +38,7 @@ from app.database.entities import (
     User,
 )
 from app.database.session import transaction
+from app.inbox.attachments import read_attachments
 from app.inbox.extract import Extracted, Message, extract
 from app.inbox.profile import get_profile
 from app.integrations import family, ical, microsoft
@@ -250,7 +251,7 @@ async def _email_messages(
     graph = microsoft.GraphClient(settings, ai.secrets, ctx, engine, connection.id)
     since = str(connection.config.get("inbox_since") or "")
     params: dict[str, Any] = {
-        "$select": "id,subject,from,receivedDateTime,body,webLink",
+        "$select": "id,subject,from,receivedDateTime,body,webLink,hasAttachments",
         "$orderby": "receivedDateTime asc",
         "$top": PAGE,
     }
@@ -278,6 +279,7 @@ async def _email_messages(
                 else None,
                 body=str(microsoft.obj(item.get("body")).get("content", "")),
                 link=microsoft.outlook_link(item.get("webLink"), str(item.get("id"))),
+                has_attachments=bool(item.get("hasAttachments")),
             )
         )
     return found
@@ -323,6 +325,10 @@ async def scan(
                 )
             ).first()
         if seen is None:
+            if message.has_attachments:
+                graph = microsoft.GraphClient(settings, ai.secrets, ctx, engine, connection_id)
+                found = await read_attachments(graph, message.ref)
+                message = replace(message, attachments=tuple(found))
             # A model error stops the scan; this message is tried again next time.
             items = await extract(choice, message, datetime.now(tz).date(), members, about)
             async with tenant_transaction(engine, ctx) as session:
