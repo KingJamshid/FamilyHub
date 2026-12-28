@@ -2,6 +2,7 @@ import asyncio
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from datetime import date
+from pathlib import Path
 
 import structlog
 from fastapi import FastAPI, Request
@@ -59,6 +60,7 @@ from app.tools.base import ToolContext
 from app.tools.calendar import ListEventsArgs, list_events
 from app.vault.ingestion import INGEST_JOB, ingest_handler
 from app.vault.storage import LocalFileStorage
+from app.web import default_dist, serve_web_app
 
 logger = structlog.get_logger(__name__)
 
@@ -186,6 +188,10 @@ def create_app(
 
     # Jarvis's own tools for other AI apps, with a personal access token (app/mcp_server.py).
     app.router.routes.append(Route("/mcp", _McpEndpoint(app), methods=["GET", "POST", "DELETE"]))
+    # Last: the built web app, so one address serves everything (app/web.py).
+    if settings.web_app_dist != "none":
+        dist = Path(settings.web_app_dist) if settings.web_app_dist else default_dist()
+        serve_web_app(app, dist)
     return app
 
 

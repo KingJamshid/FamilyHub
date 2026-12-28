@@ -86,6 +86,9 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr = SecretStr("")
     # Where Microsoft sends the user back after consent (the API's callback URL).
     public_api_url: str = "http://localhost:5173"
+    # The built web app (npm run build), served by the API when present (app/web.py).
+    # Empty: the default, frontend/dist next to the backend. "none": don't serve it.
+    web_app_dist: str = ""
 
     # --- Voice (Phase 5; needs `uv sync --extra voice`) ---
     # faster-whisper model for speech-to-text, e.g. "base.en" or "small.en". Empty = off.

@@ -36,6 +36,7 @@ class IsolatedSettings(Settings):
 def make_settings(**overrides: Any) -> Settings:
     # Tests never start real WhatsApp bridge (Node.js) processes.
     overrides.setdefault("run_whatsapp_bridges", False)
+    overrides.setdefault("web_app_dist", "none")  # tests opt in (test_web.py)
     return IsolatedSettings(**overrides)
 
 

@@ -172,6 +172,8 @@ On startup the API logs its diagnostics:
 .\scripts\test.ps1                 # everything
 .\scripts\test.ps1 -BackendOnly
 .\scripts\reset-db.ps1 -Target test -Yes   # drop and recreate jarvis_test
+.\scripts\serve.ps1                         # run for real (the API also serves the built app)
+.\scripts\install-startup.ps1               # start Jarvis when you sign in to Windows
 
 # Browser tests (real Chromium), run while .\scripts\dev.ps1 is running.
 # One-off setup: cd frontend; npx playwright install chromium
