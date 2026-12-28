@@ -260,10 +260,10 @@ function Facts() {
   );
 }
 
-export default function MemoryPage() {
+/** Knowledge > Memory: memories and household facts. */
+export default function MemorySection() {
   return (
     <div className="space-y-6">
-      <h1 className="text-2xl font-semibold">Memory</h1>
       <Memories />
       <Facts />
     </div>

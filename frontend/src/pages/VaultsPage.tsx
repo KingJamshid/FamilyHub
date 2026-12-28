@@ -93,7 +93,8 @@ function VaultContents({ vault }: { vault: Vault }) {
   );
 }
 
-export default function VaultsPage() {
+/** Knowledge > Vaults: the family's files. */
+export default function VaultsSection() {
   const { activeMembership } = useAuth();
   const vaults = useQuery({
     queryKey: ["vaults", activeMembership?.tenant_id],

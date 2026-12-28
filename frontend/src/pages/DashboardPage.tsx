@@ -103,7 +103,10 @@ function AdultDashboard() {
               </li>
             ))}
           </ul>
-          <Link className="mt-3 inline-block text-sm text-indigo-600 hover:underline" to="/vaults">
+          <Link
+            className="mt-3 inline-block text-sm text-indigo-600 hover:underline"
+            to="/knowledge?section=vaults"
+          >
             Open vaults
           </Link>
         </Card>

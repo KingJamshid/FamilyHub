@@ -45,7 +45,7 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
 - **Chat with Jarvis** using a local AI model (Ollama). Replies stream in, can be stopped,
   and show which memories or documents were used.
 - **Memory:** say "Remember that..." (or "Remember for the family that...") in chat, or use
-  the Memory page. Memories are private, child-with-guardians, or family-wide. Exact
+  **Knowledge > Memory**. Memories are private, child-with-guardians, or family-wide. Exact
   household facts (renewal dates, registrations) are stored separately so they're never
   paraphrased. Jarvis only ever sees what the person asking is allowed to see.
 - **Jarvis can use tools** in chat, each shown under the reply:

@@ -8,12 +8,11 @@ import ChatPage from "./pages/ChatPage";
 import DashboardPage from "./pages/DashboardPage";
 import InboxPage from "./pages/InboxPage";
 import { JoinPage, PairPage } from "./pages/JoinPages";
-import MemoryPage from "./pages/MemoryPage";
+import KnowledgePage from "./pages/KnowledgePage";
 import SelectTenantPage from "./pages/SelectTenantPage";
 import SettingsPage from "./pages/SettingsPage";
 import TasksPage from "./pages/TasksPage";
 import WeekPage from "./pages/WeekPage";
-import VaultsPage from "./pages/VaultsPage";
 
 const tenantPage = (page: ReactNode) => <RequireTenant>{page}</RequireTenant>;
 
@@ -67,10 +66,11 @@ export default function App() {
         <Route path="/tasks" element={tenantPage(<TasksPage />)} />
         <Route path="/week" element={tenantPage(<WeekPage />)} />
         <Route path="/inbox" element={tenantPage(<InboxPage />)} />
-        <Route path="/memory" element={tenantPage(<MemoryPage />)} />
+        <Route path="/knowledge" element={tenantPage(<KnowledgePage />)} />
+        <Route path="/memory" element={<Navigate to="/knowledge?section=memory" replace />} />
         <Route path="/children" element={<Navigate to="/tasks" replace />} />
         <Route path="/family" element={<ToSettings section="family" />} />
-        <Route path="/vaults" element={tenantPage(<VaultsPage />)} />
+        <Route path="/vaults" element={<Navigate to="/knowledge?section=vaults" replace />} />
         <Route path="/integrations" element={<ToSettings section="connections" />} />
         <Route path="/settings" element={tenantPage(<SettingsPage />)} />
       </Route>

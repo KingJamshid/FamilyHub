@@ -25,7 +25,7 @@ test("remember something in chat and see it on the memory page", async ({ page }
   ).toBeVisible();
 
   // Add a family memory on the Memory page.
-  await page.getByRole("link", { name: "Memory" }).click();
+  await page.getByRole("link", { name: "Knowledge" }).click(); // Memory is the first section
   await page.getByLabel("New memory").fill("Our holiday is 18-25 July");
   await page.getByLabel("Who can see it").selectOption("family");
   await page.getByRole("button", { name: "Remember" }).click();
@@ -50,7 +50,7 @@ test("remember something in chat and see it on the memory page", async ({ page }
   await expect(answer).toContainText(/July|No local AI model|couldn't reach/);
 
   // Both memories are listed.
-  await page.getByRole("link", { name: "Memory" }).click();
+  await page.getByRole("link", { name: "Knowledge" }).click();
   await expect(
     page.getByTestId("memory-item").filter({ hasText: "The bins go out on Tuesday." }),
   ).toBeVisible();

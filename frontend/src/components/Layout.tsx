@@ -52,8 +52,7 @@ export default function Layout() {
     { to: "/tasks", label: "Tasks" },
     { to: "/week", label: "This week" },
     ...(canReview ? [{ to: "/inbox", label: "Inbox" }] : []),
-    { to: "/memory", label: "Memory" },
-    { to: "/vaults", label: "Vaults" },
+    { to: "/knowledge", label: "Knowledge" },
     ...(isChild ? [] : [{ to: "/settings", label: "Settings" }]),
   ];
 
