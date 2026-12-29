@@ -472,3 +472,53 @@ async def test_adding_a_year_of_term_dates_in_one_go(
     assert "DTEND;VALUE=DATE:20271030" in half_term  # the day after the last day
     assert "Mon 18 Oct 2027 to Fri 29 Oct 2027 (all day, 12 days)" in listing
     assert "Tue 05 Jan 2027 (all day): Back to School [School]" in listing
+
+
+async def test_a_weekly_club_for_a_term_is_one_repeating_event(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM
+) -> None:
+    """Weekly until the end of term, skipping half-term: one event, not one per week."""
+    async with world.client() as client:
+        assert (await _connect(client, world, world.alice)).status_code == 201
+        fake_llm.tool_script = _calls(
+            [
+                ToolCall(
+                    "calendar_create",
+                    {
+                        "calendar": "School",
+                        "title": "Rosa Rowing: Boat Club (pick-up)",
+                        "start": "2027-01-11T15:35",
+                        "duration_minutes": 145,
+                        "repeat": "weekly",
+                        "repeat_until": "2027-03-22",
+                        "skip_days": ["2027-02-15"],
+                    },
+                )
+            ]
+        )
+        asked = await _chat(client, world.alice, "Add Rosa's Monday rowing for the term")
+        pending = (
+            await client.get(
+                "/api/v1/confirmations",
+                params={"conversation_id": asked["conversation_id"]},
+                headers=world.alice.headers,
+            )
+        ).json()
+        done = await _confirm(client, world.alice, asked)
+        fake_llm.tool_script = _calls(
+            [ToolCall("calendar_list", {"start_date": "2027-02-08", "days": 15})]
+        )
+        await _chat(client, world.alice, "What's on in February?")
+        listing = _tool_output(fake_llm)
+    assert "every Monday at 15:35" in pending[0]["summary"]
+    assert "until Mon 22 Mar 2027" in pending[0]["summary"]
+    assert done["status"] == "success"
+    [ics] = [ics for ics in icloud.events.values() if "Boat Club" in ics]
+    assert "RRULE:FREQ=WEEKLY;UNTIL=20270322T235959Z" in ics
+    assert "EXDATE" in ics and "20270215T153500" in ics
+    assert (
+        "Mon 08 Feb 2027 15:35-18:00: Rosa Rowing: Boat Club (pick-up) [School] (repeats)"
+        in listing
+    )
+    assert "Mon 22 Feb 2027 15:35-18:00" in listing
+    assert "Mon 15 Feb 2027" not in listing  # half-term

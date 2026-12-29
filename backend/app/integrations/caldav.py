@@ -208,6 +208,7 @@ async def events(
                         event.location,
                         event.calendar,
                         ref=f"caldav:{urljoin(calendar.href, href)}",
+                        repeats=event.repeats,
                     )
                 )
         except ical.FeedError:
@@ -221,8 +222,11 @@ def build_event(
     end: datetime | date,
     location: str | None,
     uid: str | None = None,
+    rrule: dict[str, Any] | None = None,
+    exdates: list[datetime] | list[date] | None = None,
 ) -> tuple[str, bytes]:
-    """An iCalendar event; dates (not datetimes) make it all-day, `end` exclusive."""
+    """An iCalendar event; dates (not datetimes) make it all-day, `end` exclusive. A
+    repeating one has `rrule` (e.g. {"freq": "weekly", "until": ...}) and `exdates`."""
     cal: Any = Calendar()  # icalendar is only partly typed
     cal.add("prodid", "-//Jarvis//Family assistant//EN")
     cal.add("version", "2.0")
@@ -235,6 +239,10 @@ def build_event(
     event.add("summary", title)
     if location:
         event.add("location", location)
+    if rrule:
+        event.add("rrule", rrule)
+    if exdates:
+        event.add("exdate", exdates)
     cal.add_component(event)
     return uid, cal.to_ical()
 
@@ -247,10 +255,17 @@ async def create(
     minutes: int,
     location: str | None,
     end: datetime | date | None = None,
+    rrule: dict[str, Any] | None = None,
+    exdates: list[datetime] | list[date] | None = None,
 ) -> str:
     """Add an event; `end` (exclusive, a date for an all-day event) overrides `minutes`."""
     uid, body = build_event(
-        title, start, end if end is not None else start + timedelta(minutes=minutes), location
+        title,
+        start,
+        end if end is not None else start + timedelta(minutes=minutes),
+        location,
+        rrule=rrule,
+        exdates=exdates,
     )
     href = urljoin(
         calendar.href if calendar.href.endswith("/") else calendar.href + "/", f"{uid}.ics"

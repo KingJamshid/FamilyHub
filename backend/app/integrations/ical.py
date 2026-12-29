@@ -51,6 +51,10 @@ class CalendarEvent:
     calendar: str
     # Provider id for editable events (Outlook); None for read-only feeds.
     ref: str | None = None
+    # One occurrence of a repeating series (deleting it by `ref` deletes the series).
+    repeats: bool = False
+    # One occurrence of a repeating series (deleting it by `ref` deletes the series).
+    repeats: bool = False
 
 
 async def download_feed(url: str) -> str:
@@ -179,6 +183,12 @@ def events_between(
     """Events in the window (recurrences expanded), filtered *before* the cap is applied
     (`limit=None`: no cap). CPU-heavy on big calendars: call it via asyncio.to_thread."""
     calendar = parse_feed(source) if isinstance(source, str) else source
+    # Expanded occurrences don't say they repeat: their source entries do.
+    series = {
+        str(c.get("UID"))
+        for c in cast(list[Any], cast(Any, calendar).walk("VEVENT"))
+        if c.get("RRULE") is not None or c.get("RDATE") is not None
+    }
     raw_events = cast(list[Any], recurring_ical_events.of(calendar).between(start, end))
     events: list[CalendarEvent] = []
     for component in raw_events:
@@ -197,6 +207,7 @@ def events_between(
                 all_day=all_day,
                 location=str(component.get("LOCATION", ""))[:200],
                 calendar=calendar_name,
+                repeats=str(component.get("UID")) in series,
             )
         )
     if query:

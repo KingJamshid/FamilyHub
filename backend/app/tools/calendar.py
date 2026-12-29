@@ -6,10 +6,11 @@ ones (RLS enforces the same). Microsoft calendars join this tool in Phase 4a.3.
 
 import asyncio
 import time
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, tzinfo
-from typing import Any, cast
+from datetime import time as clock
+from typing import Any, Literal, cast
 
 import structlog
 from pydantic import BaseModel, Field, model_validator
@@ -226,6 +227,7 @@ async def _google_events(
                     location=str(item.get("location") or "")[:200],
                     calendar=cal["name"],
                     ref=f"google:{cal['id']}:{item.get('id')}",
+                    repeats=bool(item.get("recurringEventId")),
                 )
             )
     return events
@@ -266,7 +268,7 @@ async def _outlook_events(
         params={
             "startDateTime": start.astimezone(UTC).isoformat(),
             "endDateTime": end.astimezone(UTC).isoformat(),
-            "$select": "id,subject,start,end,isAllDay,location",
+            "$select": "id,subject,start,end,isAllDay,location,type",
             "$top": 100,
         },
         headers={"Prefer": 'outlook.timezone="UTC"'},
@@ -282,6 +284,7 @@ async def _outlook_events(
                 location=str(microsoft.obj(item.get("location")).get("displayName", ""))[:200],
                 calendar="Outlook",
                 ref=str(item.get("id")),
+                repeats=item.get("type") in ("occurrence", "exception"),
             )
         )
     return events
@@ -301,7 +304,8 @@ def _format(event: ical.CalendarEvent, tz: tzinfo) -> str:
         when = f"{start:%a %d %b %Y %H:%M}-{end:%H:%M}"
     where = f" @ {event.location}" if event.location else ""
     ref = f" (id: {event.ref})" if event.ref else ""
-    return f"- {when}: {event.title}{where} [{event.calendar}]{ref}"
+    repeats = " (repeats)" if event.repeats else ""
+    return f"- {when}: {event.title}{where} [{event.calendar}]{repeats}{ref}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -525,6 +529,18 @@ class NewEvent(BaseModel):
         default=None, description="An all-day event's last day (inclusive), if more than one"
     )
     location: str | None = Field(default=None, max_length=200)
+    repeat: Literal["daily", "weekly"] | None = Field(
+        default=None,
+        description="Repeats daily or weekly (on the start's weekday), from the first date",
+    )
+    repeat_until: date | None = Field(
+        default=None, description="The last day it can happen on (needed with repeat)"
+    )
+    skip_days: list[date] = Field(
+        default_factory=list[date],
+        max_length=120,
+        description="Days it doesn't happen on (e.g. half-term week), YYYY-MM-DD",
+    )
 
     @model_validator(mode="after")
     def _when(self) -> "NewEvent":
@@ -532,6 +548,11 @@ class NewEvent(BaseModel):
             raise ValueError("Give start (a timed event) or day (an all-day event).")
         if self.end_day is not None and (self.day is None or self.end_day < self.day):
             raise ValueError("end_day is for all-day events, on or after day.")
+        first = self.day or (self.start.date() if self.start else None)
+        if self.repeat and (self.repeat_until is None or (first and self.repeat_until < first)):
+            raise ValueError("A repeating event needs repeat_until, on or after its first day.")
+        if (self.repeat_until or self.skip_days) and not self.repeat:
+            raise ValueError("repeat_until and skip_days are for repeating events.")
         return self
 
 
@@ -555,6 +576,21 @@ class CreateEventArgs(ToolArgs):
         description="An all-day event's last day (inclusive), e.g. a half-term week",
     )
     location: str | None = Field(default=None, max_length=200)
+    repeat: Literal["daily", "weekly"] | None = Field(
+        default=None,
+        description=(
+            "Repeats daily or weekly (on the start's weekday): one repeating event instead of"
+            " many, e.g. a weekly club for a school term"
+        ),
+    )
+    repeat_until: date | None = Field(
+        default=None, description="The last day it can happen on (needed with repeat)"
+    )
+    skip_days: list[date] = Field(
+        default_factory=list[date],
+        max_length=120,
+        description="Days a repeating event doesn't happen on (e.g. half-term), YYYY-MM-DD",
+    )
     events: list[NewEvent] = Field(
         default_factory=list[NewEvent],
         max_length=40,
@@ -584,6 +620,9 @@ class CreateEventArgs(ToolArgs):
             "day": self.day,
             "end_day": self.end_day,
             "location": self.location,
+            "repeat": self.repeat,
+            "repeat_until": self.repeat_until,
+            "skip_days": self.skip_days,
         }
 
     def items(self) -> list[NewEvent]:
@@ -592,6 +631,18 @@ class CreateEventArgs(ToolArgs):
 
 
 def _when_text(event: NewEvent, tz: tzinfo) -> str:
+    if event.repeat:
+        first = event.day or (event.start.date() if event.start else None)
+        assert first is not None  # noqa: S101 - NewEvent requires start or day
+        every = "every day" if event.repeat == "daily" else f"every {first:%A}"
+        at = f" at {_local(event.start, tz):%H:%M}" if event.start else " (all day)"
+        until = f" until {event.repeat_until:%a %d %b %Y}" if event.repeat_until else ""
+        skips = (
+            f", not on {', '.join(f'{d:%d %b}' for d in sorted(event.skip_days))}"
+            if event.skip_days
+            else ""
+        )
+        return f"{every}{at} from {first:%a %d %b %Y}{until}{skips}"
     if event.day is not None:
         last = event.end_day or event.day
         if last == event.day:
@@ -599,6 +650,57 @@ def _when_text(event: NewEvent, tz: tzinfo) -> str:
         return f"{event.day:%a %d %b %Y} to {last:%a %d %b %Y} (all day)"
     assert event.start is not None  # noqa: S101 - NewEvent requires start or day
     return f"{_local(event.start, tz):%a %d %b %Y %H:%M}"
+
+
+def _ical_rrule(event: NewEvent, tz: tzinfo) -> dict[str, Any] | None:
+    """iCalendar's repeat rule: UNTIL is a date for all-day events, else the end of the
+    last day in UTC."""
+    if not event.repeat or event.repeat_until is None:
+        return None
+    until: date | datetime = event.repeat_until
+    if event.start is not None:
+        until = datetime.combine(event.repeat_until, clock(23, 59, 59), tzinfo=tz).astimezone(UTC)
+    return {"freq": event.repeat, "until": until}
+
+
+def _skipped(event: NewEvent, tz: tzinfo) -> list[datetime] | list[date]:
+    """The skipped occurrences: whole days, or the start time on each skipped day."""
+    if event.start is None:
+        return sorted(event.skip_days)
+    start = _local(event.start, tz)
+    return [datetime.combine(d, start.timetz()) for d in sorted(event.skip_days)]
+
+
+def _rrule_text(event: NewEvent, tz: tzinfo, tz_name: str) -> list[str]:
+    """The same as RRULE/EXDATE lines (Google)."""
+    rule = _ical_rrule(event, tz)
+    if rule is None:
+        return []
+    until = rule["until"]
+    stamp = until.strftime("%Y%m%dT%H%M%SZ") if isinstance(until, datetime) else f"{until:%Y%m%d}"
+    lines = [f"RRULE:FREQ={str(rule['freq']).upper()};UNTIL={stamp}"]
+    skipped = _skipped(event, tz)
+    if skipped and event.start is not None:
+        lines.append(f"EXDATE;TZID={tz_name}:" + ",".join(f"{d:%Y%m%dT%H%M%S}" for d in skipped))
+    elif skipped:
+        lines.append("EXDATE;VALUE=DATE:" + ",".join(f"{d:%Y%m%d}" for d in skipped))
+    return lines
+
+
+def _outlook_recurrence(event: NewEvent, first: date) -> dict[str, Any] | None:
+    if not event.repeat or event.repeat_until is None:
+        return None
+    pattern: dict[str, Any] = {"type": event.repeat, "interval": 1}
+    if event.repeat == "weekly":
+        pattern["daysOfWeek"] = [f"{first:%A}".lower()]
+    return {
+        "pattern": pattern,
+        "range": {
+            "type": "endDate",
+            "startDate": first.isoformat(),
+            "endDate": event.repeat_until.isoformat(),
+        },
+    }
 
 
 async def _tenant_zone(tool_ctx: ToolContext) -> tuple[tzinfo, str]:
@@ -758,8 +860,13 @@ async def _create_one(
                     tz_name,
                 )
             )
+            day_one = first or (start.date() if start else datetime.now(tz).date())
+            if recurrence := _outlook_recurrence(event, day_one):
+                body["recurrence"] = recurrence
             created = await graph.request("POST", "/me/events", body=body)
             ref = str(microsoft.obj(created).get("id"))
+            if recurrence and event.skip_days:
+                await _outlook_skip(graph, ref, event, tz)
         elif kind == "google":
             account = await _google_account(tool_ctx)
             if account is None:
@@ -785,6 +892,7 @@ async def _create_one(
                     "summary": event.title,
                     **span,
                     **({"location": event.location} if event.location else {}),
+                    **({"recurrence": _rrule_text(event, tz, tz_name)} if event.repeat else {}),
                 },
             )
             ref = f"google:{target}:{google.obj(created).get('id')}"
@@ -799,6 +907,8 @@ async def _create_one(
                     0,
                     event.location,
                     end=last + timedelta(days=1),
+                    rrule=_ical_rrule(event, tz),
+                    exdates=_skipped(event, tz),
                 )
             else:
                 ref = await caldav.create(
@@ -808,6 +918,8 @@ async def _create_one(
                     start or datetime.now(tz),
                     event.duration_minutes,
                     event.location,
+                    rrule=_ical_rrule(event, tz),
+                    exdates=_skipped(event, tz),
                 )
     except (caldav.CalDavError, google.GoogleError, microsoft.MicrosoftError) as exc:
         return ToolResult.error(exc.code, exc.message)
@@ -816,6 +928,45 @@ async def _create_one(
         f"Added “{event.title}” on {when} to {name} (id: {ref}).",
         done=f"Added “{event.title}” on {when} to {name}",
     )
+
+
+async def _outlook_skip(graph: Any, series_id: str, event: NewEvent, tz: tzinfo) -> None:
+    """Outlook can't be told skipped days up front: delete those occurrences."""
+    first, last = min(event.skip_days), max(event.skip_days)
+    data = await graph.request(
+        "GET",
+        f"/me/events/{series_id}/instances",
+        params={
+            "startDateTime": datetime.combine(first, clock(0), tzinfo=tz)
+            .astimezone(UTC)
+            .isoformat(),
+            "endDateTime": datetime.combine(last + timedelta(days=1), clock(0), tzinfo=tz)
+            .astimezone(UTC)
+            .isoformat(),
+            "$select": "id,start",
+        },
+        headers={"Prefer": 'outlook.timezone="UTC"'},
+    )
+    skip = set(event.skip_days)
+    for item in microsoft.objects(microsoft.obj(data).get("value")):
+        when = _graph_time(microsoft.obj(item.get("start"))).astimezone(tz).date()
+        if when in skip:
+            await graph.request("DELETE", f"/me/events/{item.get('id')}")
+
+
+def _changes_calendar[A: ToolArgs](
+    handler: Callable[[ToolContext, A], Awaitable[ToolResult]],
+) -> Callable[[ToolContext, A], Awaitable[ToolResult]]:
+    """After adding, changing or deleting events, forget the family's cached calendar,
+    or the next listing shows it as it was."""
+
+    async def run(tool_ctx: ToolContext, args: A) -> ToolResult:
+        try:
+            return await handler(tool_ctx, args)
+        finally:
+            event_cache.forget_tenant(tool_ctx.ctx.tenant_id)
+
+    return run
 
 
 async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResult:
@@ -854,6 +1005,9 @@ async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResu
 def _summarise_create(args: CreateEventArgs) -> str:
     items = args.items()
     where = args.calendar or "your default calendar"
+    if len(items) == 1 and items[0].repeat:
+        event = items[0]
+        return f"Add “{event.title}” {_when_text(event, UTC)} to {where}"
     if len(items) == 1:
         event = items[0]
         when = (
@@ -881,12 +1035,15 @@ CALENDAR_CREATE = ToolDefinition(
     description=(
         "Add events to one of the person's own calendars (iPhone/iCloud, Google or Outlook)."
         " Holidays, term dates and other whole days are all-day: give `day` (and `end_day`"
-        " for several days), not a start time. To add several (e.g. a year of term dates),"
-        " pass them all in `events` in ONE call; the person confirms them together."
+        " for several days), not a start time. Something that happens every week or day"
+        " (a club, lessons, a lift) is ONE repeating event: `repeat` 'weekly' with"
+        " `repeat_until` and any `skip_days` (holidays), not many separate events. To add"
+        " several (e.g. a year of term dates, or a week of clubs), pass them all in `events`"
+        " in ONE call; the person confirms them together."
         " Afterwards say only what the result says was added."
     ),
     input_model=CreateEventArgs,
-    handler=create_event,
+    handler=_changes_calendar(create_event),
     permissions=(P.CALENDAR_WRITE,),
     risk=Risk.MEDIUM,
     # The family chose to confirm every new event (spec §22 allows either).
@@ -998,7 +1155,7 @@ CALENDAR_UPDATE = ToolDefinition(
         " id from calendar_list. The person confirms first."
     ),
     input_model=UpdateEventArgs,
-    handler=update_event,
+    handler=_changes_calendar(update_event),
     permissions=(P.CALENDAR_WRITE,),
     risk=Risk.HIGH,
     requires_confirmation=True,
@@ -1193,10 +1350,11 @@ CALENDAR_DELETE = ToolDefinition(
         " showed it, or, if you no longer have the id (e.g. it was listed in an earlier"
         " message), its title and the day it starts (`day`): never make an id up. To delete"
         " several, pass them all in `events` in one call; the person confirms them together."
-        " Afterwards say only what the result says was deleted."
+        " An event marked (repeats) is one of a series: deleting it deletes the whole series"
+        " (say so first). Afterwards say only what the result says was deleted."
     ),
     input_model=DeleteEventArgs,
-    handler=delete_event,
+    handler=_changes_calendar(delete_event),
     permissions=(P.CALENDAR_DELETE,),
     risk=Risk.HIGH,
     requires_confirmation=True,
