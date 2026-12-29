@@ -187,6 +187,11 @@ export default function ChatPage() {
     },
   });
 
+  /** Delete a chat, after a check: on a touch screen a stray tap is easy. */
+  function deleteChat(id: string, title: string) {
+    if (window.confirm(`Delete “${title}”? This can't be undone.`)) remove.mutate(id);
+  }
+
   useEffect(() => {
     const handle = (event: ChatEvent) => {
       switch (event.type) {
@@ -315,10 +320,12 @@ export default function ChatPage() {
             >
               {c.title}
             </button>
+            {/* With a mouse it shows on hover; a touch screen (the kitchen iPad) can't
+                hover, so there it's always shown, big enough to tap. */}
             <button
               aria-label={`Delete ${c.title}`}
-              className="hidden px-1 text-slate-400 hover:text-red-600 group-hover:block"
-              onClick={() => remove.mutate(c.id)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-lg text-slate-400 hover:text-red-600 [@media(hover:hover)]:hidden [@media(hover:hover)]:h-auto [@media(hover:hover)]:w-auto [@media(hover:hover)]:px-1 [@media(hover:hover)]:group-hover:flex"
+              onClick={() => deleteChat(c.id, c.title)}
             >
               ×
             </button>
@@ -393,21 +400,42 @@ export default function ChatPage() {
                 <p className="text-sm text-slate-500">No chats yet.</p>
               )}
               {conversations.data?.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`block w-full truncate rounded-lg px-3 py-3 text-left text-base ${
-                    c.id === conversationId
-                      ? "bg-indigo-50 font-medium text-indigo-700"
-                      : "text-slate-800"
-                  }`}
-                  onClick={() => {
-                    setConversationId(c.id);
-                    setShowHistory(false);
-                  }}
-                >
-                  {c.title}
-                </button>
+                <div key={c.id} className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    className={`min-w-0 flex-1 truncate rounded-lg px-3 py-3 text-left text-base ${
+                      c.id === conversationId
+                        ? "bg-indigo-50 font-medium text-indigo-700"
+                        : "text-slate-800"
+                    }`}
+                    onClick={() => {
+                      setConversationId(c.id);
+                      setShowHistory(false);
+                    }}
+                  >
+                    {c.title}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={`Delete ${c.title}`}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-slate-400 hover:text-red-600"
+                    onClick={() => deleteChat(c.id, c.title)}
+                  >
+                    <svg
+                      width="20"
+                      height="20"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />
+                    </svg>
+                  </button>
+                </div>
               ))}
             </div>
           </div>
