@@ -1,7 +1,8 @@
-"""Local speech: faster-whisper (speech-to-text) and Piper (text-to-speech).
+"""Local speech: faster-whisper (speech-to-text), and Piper and Kokoro (text-to-speech).
 
-Both are optional (`uv sync --extra voice`) and run on this machine: audio never leaves it.
-Without them, voice features say they aren't set up.
+All are optional (`uv sync --extra voice`) and run on this machine: audio never leaves it.
+Without them, voice features say they aren't set up. Piper voices are small and quick;
+Kokoro's sound more natural (its model and voices files go in the voices folder too).
 """
 
 import asyncio
@@ -73,6 +74,17 @@ VOICE_LABELS = {
     "en_GB-northern_english_male-medium": "Northern English man",
     "en_US-lessac-medium": "Lessac (American woman)",
     "en_US-ryan-medium": "Ryan (American man)",
+}
+
+
+# Kokoro's British men (the voices file holds others; these are the ones offered).
+KOKORO_MODEL, KOKORO_VOICES = "kokoro-v1.0.onnx", "voices-v1.0.bin"
+KOKORO_PREFIX = "kokoro-"
+KOKORO_LABELS = {
+    "bm_george": "George (British man, natural)",
+    "bm_fable": "Fable (British man, natural)",
+    "bm_lewis": "Lewis (British man, natural)",
+    "bm_daniel": "Daniel (British man, natural)",
 }
 
 
@@ -192,6 +204,73 @@ class PiperSynthesizer:
         return await asyncio.to_thread(self._run, text, voice_id, speed)
 
 
+class KokoroSynthesizer:
+    """Kokoro (82M) through ONNX Runtime on the CPU. The model (~310 MB) loads on first
+    use, once; every voice shares it."""
+
+    MAX_CHARS = 1500
+
+    def __init__(self, folder: str) -> None:
+        self._model = Path(folder) / KOKORO_MODEL
+        self._voices = Path(folder) / KOKORO_VOICES
+        self._kokoro: Any = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def installed(folder: str) -> bool:
+        return (
+            _installed("kokoro_onnx")
+            and (Path(folder) / KOKORO_MODEL).is_file()
+            and (Path(folder) / KOKORO_VOICES).is_file()
+        )
+
+    def voices(self) -> list[VoiceOption]:
+        return [VoiceOption(KOKORO_PREFIX + v, label) for v, label in KOKORO_LABELS.items()]
+
+    def _run(self, text: str, voice: str, speed: float) -> bytes:
+        np = _module("numpy")
+        with self._lock:
+            if self._kokoro is None:
+                self._kokoro = _module("kokoro_onnx").Kokoro(str(self._model), str(self._voices))
+            samples, rate = self._kokoro.create(
+                speakable(text)[: self.MAX_CHARS],
+                voice=voice,
+                speed=min(max(speed, MIN_SPEED), MAX_SPEED),
+                lang="en-gb",
+            )
+        pcm = (np.clip(samples, -1.0, 1.0) * 32767).astype(np.int16)
+        buffer = io.BytesIO()
+        with wave.open(buffer, "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(int(rate))
+            wav.writeframes(pcm.tobytes())
+        return buffer.getvalue()
+
+    async def speak(self, text: str, *, voice: str | None = None, speed: float = 1.0) -> bytes:
+        name = (voice or "").removeprefix(KOKORO_PREFIX)
+        if name not in KOKORO_LABELS:
+            name = next(iter(KOKORO_LABELS))
+        return await asyncio.to_thread(self._run, text, name, speed)
+
+
+class CombinedSynthesizer:
+    """Several engines as one list of voices. A voice is spoken by the engine that has
+    it; an unknown one by the first engine's default."""
+
+    def __init__(self, engines: Sequence[Synthesizer]) -> None:
+        self._engines = list(engines)
+
+    def voices(self) -> list[VoiceOption]:
+        return [v for e in self._engines for v in e.voices()]
+
+    async def speak(self, text: str, *, voice: str | None = None, speed: float = 1.0) -> bytes:
+        for engine in self._engines:
+            if voice in {v.id for v in engine.voices()}:
+                return await engine.speak(text, voice=voice, speed=speed)
+        return await self._engines[0].speak(text, voice=None, speed=speed)
+
+
 @dataclass(frozen=True, slots=True)
 class VoiceServices:
     transcriber: Transcriber | None = None
@@ -209,11 +288,18 @@ def build_voice(settings: Settings) -> VoiceServices:
         transcriber = WhisperTranscriber(
             settings.voice_stt_model, settings.voice_models_dir, settings.voice_max_seconds
         )
+    engines: list[Synthesizer] = []
     if settings.voice_tts_model:
         if _installed("piper_tts") and Path(settings.voice_tts_model).is_file():
-            synthesizer = PiperSynthesizer(settings.voice_tts_model, settings.voice_voices_dir)
+            engines.append(PiperSynthesizer(settings.voice_tts_model, settings.voice_voices_dir))
         else:
             logger.warning("voice_tts_unavailable", model=settings.voice_tts_model)
+    if settings.voice_voices_dir and KokoroSynthesizer.installed(settings.voice_voices_dir):
+        engines.append(KokoroSynthesizer(settings.voice_voices_dir))
+    if len(engines) == 1:
+        synthesizer = engines[0]
+    elif engines:
+        synthesizer = CombinedSynthesizer(engines)
     return VoiceServices(transcriber, synthesizer)
 
 

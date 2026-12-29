@@ -541,7 +541,14 @@ audio formats (PyAV bundles its own decoders), so **FFmpeg isn't required**.
    (about 60 MB each; `cori-high` is about 110 MB):
    `uv run python -m piper_tts.download_voices --download-dir var/voices en_GB-jenny_dioco-medium en_GB-cori-high en_GB-alan-medium en_GB-northern_english_male-medium en_US-lessac-medium en_US-ryan-medium`.
    Any Piper voice in `VOICE_VOICES_DIR` (default `./var/voices`) is offered.
-5. Restart the API.
+5. Optionally, for more natural British men's voices (George, Fable, Lewis and Daniel),
+   add Kokoro: download `kokoro-v1.0.onnx` (about 310 MB) and `voices-v1.0.bin` (about
+   28 MB) from the kokoro-onnx project's `model-files-v1.0` release
+   (https://github.com/thewh1teagle/kokoro-onnx/releases) into the same voices folder.
+   They're offered alongside the Piper voices. Kokoro is much slower than Piper on a CPU:
+   making a reply takes about as long as saying it (a few seconds for a short one), plus
+   a few seconds to load the first time.
+6. Restart the API.
 
 Then:
 

@@ -39,6 +39,7 @@ dependencies = [
 [project.optional-dependencies]
 voice = [
     "faster-whisper>=1.2.1",
+    "kokoro-onnx>=0.4.9",
     "piper-tts>=1.9.2",
 ]
 

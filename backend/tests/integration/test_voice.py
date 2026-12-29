@@ -20,7 +20,14 @@ from app.config.settings import Settings
 from app.messaging import bridges, inbound, whatsapp
 from app.messaging.bridges import BridgeChannel, BridgeRow, Channels
 from app.models.services import AIServices
-from app.voice import PiperSynthesizer, VoiceOption, VoiceServices, WhisperTranscriber
+from app.voice import (
+    CombinedSynthesizer,
+    KokoroSynthesizer,
+    PiperSynthesizer,
+    VoiceOption,
+    VoiceServices,
+    WhisperTranscriber,
+)
 from tests.integration.world import ALICE_WHATSAPP, World
 
 WAV = b"RIFF\x24\x00\x00\x00WAVEfmt fake"
@@ -287,3 +294,51 @@ async def test_the_family_chooses_the_voice_and_speed(
     assert mouth.how[-1] == ("en_GB-cori-high", 1.25)
     assert frank["voice"] == "en_GB-alba-medium"  # another family keeps its own setting
     assert any(e["event_type"] == "voice.settings_changed" for e in audit)
+
+
+class _Engine:
+    def __init__(self, name: str, ids: list[str]) -> None:
+        self.name, self.ids = name, ids
+        self.spoken: list[str | None] = []
+
+    def voices(self) -> list[VoiceOption]:
+        return [VoiceOption(i, i) for i in self.ids]
+
+    async def speak(self, text: str, *, voice: str | None = None, speed: float = 1.0) -> bytes:
+        self.spoken.append(voice)
+        return self.name.encode()
+
+
+async def test_several_engines_offer_one_list_of_voices() -> None:
+    piper = _Engine("piper", ["en_GB-alba-medium"])
+    kokoro = _Engine("kokoro", ["kokoro-bm_george", "kokoro-bm_fable"])
+    voices = CombinedSynthesizer([piper, kokoro])
+    assert [v.id for v in voices.voices()] == [
+        "en_GB-alba-medium",
+        "kokoro-bm_george",
+        "kokoro-bm_fable",
+    ]
+    assert await voices.speak("Hello", voice="kokoro-bm_fable") == b"kokoro"
+    assert await voices.speak("Hello", voice="en_GB-alba-medium") == b"piper"
+    # A voice that was removed: the first engine's default.
+    assert await voices.speak("Hello", voice="gone") == b"piper"
+    assert piper.spoken == ["en_GB-alba-medium", None]
+
+
+VOICES_DIR = VOICE_MODEL.parent
+
+
+@pytest.mark.skipif(
+    importlib.util.find_spec("faster_whisper") is None
+    or not KokoroSynthesizer.installed(str(VOICES_DIR)),
+    reason="voice extra or Kokoro model not installed",
+)
+async def test_real_kokoro_speech() -> None:
+    kokoro = KokoroSynthesizer(str(VOICES_DIR))
+    assert {v.id for v in kokoro.voices()} >= {"kokoro-bm_george", "kokoro-bm_fable"}
+    wav = await kokoro.speak("Pick up Dan from football at five.", voice="kokoro-bm_george")
+    assert wav[:4] == b"RIFF"
+    text = await WhisperTranscriber("base.en", str(VOICES_DIR.parent / "whisper"), 60).transcribe(
+        wav, ["Dan", "Sam"]
+    )
+    assert "football" in text.lower(), text
