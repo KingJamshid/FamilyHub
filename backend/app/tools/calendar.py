@@ -846,12 +846,18 @@ CALENDAR_UPDATE = ToolDefinition(
 
 
 class EventToDelete(BaseModel):
-    event_id: str = Field(
-        min_length=10,
+    event_id: str | None = Field(
+        default=None,
         max_length=600,
-        description="The event's id exactly as calendar_list showed it after “id:”",
+        description=(
+            "The event's id exactly as calendar_list showed it after “id:”. If you no longer"
+            " have it, leave it out and give the title and date: never make one up."
+        ),
     )
     title: str = Field(min_length=1, max_length=200, description="The event's title")
+    day: date | None = Field(
+        default=None, description="The day the event starts (YYYY-MM-DD), to find it by title"
+    )
 
 
 class DeleteEventArgs(ToolArgs):
@@ -859,12 +865,14 @@ class DeleteEventArgs(ToolArgs):
 
     event_id: str | None = Field(
         default=None,
-        min_length=10,
         max_length=600,
         description="Id from calendar_list (exactly as shown after “id:”; never make one up)",
     )
     title: str | None = Field(
         default=None, min_length=1, max_length=200, description="The event's title"
+    )
+    day: date | None = Field(
+        default=None, description="The day it starts (YYYY-MM-DD), to find it by title"
     )
     events: list[EventToDelete] = Field(
         default_factory=list[EventToDelete],
@@ -880,8 +888,8 @@ class DeleteEventArgs(ToolArgs):
 
     def targets(self) -> list[EventToDelete]:
         single = (
-            [EventToDelete(event_id=self.event_id, title=self.title or "event")]
-            if self.event_id
+            [EventToDelete(event_id=self.event_id, title=self.title or "event", day=self.day)]
+            if self.event_id or self.title
             else []
         )
         return single + list(self.events)
@@ -924,9 +932,72 @@ async def _delete_one(tool_ctx: ToolContext, event_id: str, title: str) -> ToolR
     return ToolResult(True, f"Deleted “{title}” from Outlook.")
 
 
+def _known_id(event_id: str | None) -> bool:
+    """An id a calendar gave: ours carry a prefix; Outlook's start AAMk/AQMk."""
+    return bool(event_id) and str(event_id).startswith(("caldav:", "google:", "AAMk", "AQMk"))
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in ical.words(text) if len(w) > 2}
+
+
+async def _find_by_title(tool_ctx: ToolContext, target: EventToDelete) -> str | ToolResult:
+    """The id of the one event matching the title (and the start day, if given): what the
+    model can still name after its tool results have gone from the chat."""
+    tz = await calendar_zone(tool_ctx)
+    today = datetime.now(tz).date()
+    first = target.day or today - timedelta(days=31)
+    days = 1 if target.day else MAX_SEARCH_DAYS + 31
+    start, end = ical.day_window(first, days, tz)
+    events = (await gather_events(tool_ctx, start, end, tz, limit=None)).events
+    asked = _words(target.title)
+    # Every word of the event's title is in what was asked ("School holidays" for "School
+    # holidays: 31 May to 4 June").
+    matches = [
+        e
+        for e in events
+        if e.ref
+        and (not target.day or ical.span_days(e, tz)[0] == target.day)
+        and (title := _words(e.title))
+        and title <= asked
+    ]
+    if len(matches) > 1:
+        # A day written into the title ("School ends: Fri 9 Jul 2027") settles a tie.
+        said = target.title.lower()
+        dated = [
+            e
+            for e in matches
+            if (d := ical.span_days(e, tz)[0]) and f"{d.day} {d:%b}".lower() in said
+        ]
+        matches = dated or matches
+    if len(matches) == 1 and matches[0].ref:
+        return matches[0].ref
+    if not matches:
+        return ToolResult.error(
+            "UNKNOWN_EVENT",
+            f"No event called “{target.title}”"
+            + (f" on {target.day:%a %d %b %Y}" if target.day else "")
+            + " was found. Use calendar_list to find it.",
+        )
+    listed = "; ".join(_format(e, tz).removeprefix("- ") for e in matches[:5])
+    return ToolResult.error(
+        "AMBIGUOUS_EVENT",
+        f"More than one event matches “{target.title}”: {listed}. Give its day, or its id.",
+    )
+
+
 async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResult:
     targets = args.targets()
-    results = [(t, await _delete_one(tool_ctx, t.event_id, t.title)) for t in targets]
+    results: list[tuple[EventToDelete, ToolResult]] = []
+    for t in targets:
+        event_id = t.event_id if _known_id(t.event_id) else None
+        if event_id is None:
+            found = await _find_by_title(tool_ctx, t)
+            if isinstance(found, ToolResult):
+                results.append((t, found))
+                continue
+            event_id = found
+        results.append((t, await _delete_one(tool_ctx, event_id, t.title)))
     if len(results) == 1:
         return results[0][1]
     done = [t.title for t, r in results if r.ok]
@@ -948,12 +1019,13 @@ def _summarise_delete(args: DeleteEventArgs) -> str:
 
 CALENDAR_DELETE = ToolDefinition(
     name="calendar.delete",
-    version=3,
+    version=4,
     description=(
-        "Delete events from the person's calendars, by the ids calendar_list showed (never"
-        " make an id up: search first). To delete several, pass them all in `events` in"
-        " one call; the person confirms them together. Afterwards say only what the result"
-        " says was deleted."
+        "Delete events from the person's calendars. Give each event's id as calendar_list"
+        " showed it, or, if you no longer have the id (e.g. it was listed in an earlier"
+        " message), its title and the day it starts (`day`): never make an id up. To delete"
+        " several, pass them all in `events` in one call; the person confirms them together."
+        " Afterwards say only what the result says was deleted."
     ),
     input_model=DeleteEventArgs,
     handler=delete_event,

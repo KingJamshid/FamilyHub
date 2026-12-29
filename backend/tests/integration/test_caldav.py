@@ -376,8 +376,9 @@ END:VCALENDAR
 async def test_cleaning_up_a_calendar_months_ahead(
     world: World, icloud: FakeICloud, fake_llm: FakeLLM
 ) -> None:
-    """One calendar listed two years ahead, and several events deleted with one confirmation;
-    a made-up id deletes nothing."""
+    """One calendar listed two years ahead, and several events deleted with one confirmation:
+    by id, or by title and day when the id has gone from the chat. A made-up id that
+    matches no event deletes nothing."""
     icloud.events[f"{SCHOOL}half-term.ics"] = HALF_TERM
     async with world.client() as client:
         assert (await _connect(client, world, world.alice)).status_code == 201
@@ -391,10 +392,8 @@ async def test_cleaning_up_a_calendar_months_ahead(
                     "calendar_delete",
                     {
                         "events": [
-                            {
-                                "event_id": f"caldav:{SCHOOL}half-term.ics",
-                                "title": "School holidays",
-                            },
+                            # Its id no longer in the chat: found by title and day.
+                            {"title": "School holidays: 31 May to 4 June", "day": "2027-05-31"},
                             {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Rosa rowing"},
                             {"event_id": "school-holiday-christmas-2026", "title": "Made up"},
                         ]
