@@ -14,6 +14,7 @@ from app.api.schemas import (
     MembershipOut,
     MeResponse,
     RegisterRequest,
+    SetAppearanceRequest,
     SwitchTenantRequest,
     TokenResponse,
     UserOut,
@@ -115,11 +116,30 @@ async def me(session: DbSession, user: CurrentUser) -> MeResponse:
     memberships = await tenancy_service.list_my_memberships(session, user)
     active = user.active_tenant_id
     return MeResponse(
-        user=UserOut.model_validate(account),
+        user=_user_out(account),
         memberships=[MembershipOut.model_validate(m) for m in memberships],
         # Only report an active tenant the user still belongs to.
         active_tenant_id=active if any(m.tenant_id == active for m in memberships) else None,
     )
+
+
+def _user_out(account: User) -> UserOut:
+    choice = (account.settings or {}).get("appearance")
+    out = UserOut.model_validate(account)
+    if choice in ("system", "light", "dark"):
+        out = out.model_copy(update={"appearance": choice})
+    return out
+
+
+@router.put("/me/appearance")
+async def set_appearance(
+    body: SetAppearanceRequest, session: DbSession, user: CurrentUser
+) -> UserOut:
+    """Light, dark or follow the device: the person's own choice, on every device."""
+    account = (await session.execute(select(User).where(User.id == user.user_id))).scalar_one()
+    account.settings = {**(account.settings or {}), "appearance": body.appearance}
+    await session.flush()
+    return _user_out(account)
 
 
 @router.post("/switch-tenant", status_code=status.HTTP_204_NO_CONTENT)

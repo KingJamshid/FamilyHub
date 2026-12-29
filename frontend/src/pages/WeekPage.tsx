@@ -133,28 +133,124 @@ function WeekGrid({ week }: { week: WeekPlan }) {
   );
 }
 
-/** A card per day (phones). */
+interface Moment {
+  key: string;
+  at: string; // HH:MM for ordering; all-day first
+  time: string;
+  title: string;
+  place: string;
+  note: string;
+  tone: "plain" | "lift" | "warn";
+}
+
+/** Everything on one day, in time order, for the phone's timeline. */
+function moments(week: WeekPlan, day: string): Moment[] {
+  const found: Moment[] = [];
+  const lifts = week.lifts.filter((l) => l.day === day);
+  for (const cell of week.cells.filter((c) => c.day === day)) {
+    cell.events.forEach((e, n) => {
+      const named =
+        cell.person !== EVERYONE && !e.title.toLowerCase().includes(cell.person.toLowerCase());
+      found.push({
+        key: `e-${cell.person}-${n}`,
+        at: e.all_day ? "00:00" : time(e.start),
+        time: e.all_day ? "All day" : time(e.start),
+        title: named ? `${cell.person} · ${e.title}` : e.title,
+        place: e.location ? placeName(e.location) : "",
+        note: "",
+        tone: "plain",
+      });
+    });
+  }
+  lifts.forEach((lift, n) => {
+    found.push({
+      key: `l-${n}`,
+      at: lift.time || "12:00",
+      time: lift.time || "",
+      title: `${lift.person} · ${lift.kind === "drop-off" ? "drop-off" : "pick-up"}`,
+      place: lift.place ? placeName(lift.place) : "",
+      note: lift.driver ? `${lift.driver} driving` : "No driver yet",
+      tone: lift.driver ? "lift" : "warn",
+    });
+  });
+  return found.sort((a, b) => a.at.localeCompare(b.at));
+}
+
+/** A strip of days and the chosen day's timeline (phones). */
 function WeekDays({ week }: { week: WeekPlan }) {
+  const today = iso(new Date());
+  const [chosen, setChosen] = useState<string | null>(null);
+  const day =
+    chosen && week.days.includes(chosen)
+      ? chosen
+      : week.days.includes(today)
+        ? today
+        : week.days[0];
+  if (!day) return null;
+  const items = moments(week, day);
+  const meal = week.meals.find((m) => m.day === day);
   return (
     <div className="space-y-3 md:hidden">
-      {week.days.map((d) => {
-        const people = week.people
-          .map((p) => ({ person: p, items: entries(week, p, d) }))
-          .filter((p) => p.items.length > 0);
-        return (
-          <div key={d} className="rounded-lg border border-slate-200 p-3">
-            <p className="mb-2 font-semibold text-slate-800">{dayLabel(d, true)}</p>
-            {people.length === 0 && <p className="text-sm text-slate-400">Nothing planned.</p>}
-            {people.map(({ person, items }) => (
-              <div key={person} className="mb-2">
-                <p className="text-xs font-semibold uppercase text-indigo-700">{person}</p>
-                <EntryList items={items} />
-              </div>
-            ))}
-            <Dinner week={week} day={d} />
-          </div>
-        );
-      })}
+      <div role="tablist" aria-label="Days" className="grid grid-cols-7 gap-1">
+        {week.days.map((d) => {
+          const date = new Date(`${d}T12:00:00`);
+          const active = d === day;
+          return (
+            <button
+              key={d}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              aria-label={dayLabel(d, true)}
+              onClick={() => setChosen(d)}
+              className={`flex h-14 flex-col items-center justify-center rounded-xl ${
+                active
+                  ? "bg-indigo-600 text-white"
+                  : d === today
+                    ? "text-indigo-600"
+                    : "text-slate-600"
+              }`}
+            >
+              <span className="text-[11px] font-semibold uppercase">
+                {date.toLocaleDateString(undefined, { weekday: "short" }).slice(0, 3)}
+              </span>
+              <span className="text-lg font-semibold">{date.getDate()}</span>
+            </button>
+          );
+        })}
+      </div>
+      <p className="pt-1 text-base font-semibold text-slate-900">
+        {new Date(`${day}T12:00:00`).toLocaleDateString(undefined, {
+          weekday: "long",
+          day: "numeric",
+          month: "long",
+        })}
+      </p>
+      {items.length === 0 && <p className="text-[15px] text-slate-500">Nothing planned.</p>}
+      <ul className="space-y-0">
+        {items.map((m) => (
+          <li key={m.key} className="flex gap-3 border-b border-slate-100 py-2.5 last:border-0">
+            <span className="w-14 shrink-0 text-sm font-semibold text-slate-900">{m.time}</span>
+            <div className="min-w-0 flex-1">
+              <p className="text-[15px] text-slate-800">{m.title}</p>
+              {m.place && <p className="truncate text-sm text-slate-500">{m.place}</p>}
+              {m.note && (
+                <p
+                  className={`text-sm font-medium ${m.tone === "warn" ? "text-red-600" : "text-amber-700"}`}
+                >
+                  {m.note}
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <div className="rounded-xl bg-green-50 px-3 py-2.5">
+        <p className="text-xs font-semibold tracking-wide text-green-700 uppercase">Dinner</p>
+        <p className="text-[15px] text-green-800">
+          {meal ? `${meal.dinner}${meal.cook ? ` · ${meal.cook} cooking` : ""}` : "Not planned yet"}
+        </p>
+      </div>
     </div>
   );
 }
@@ -192,25 +288,27 @@ export default function WeekPage() {
   }
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 md:space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h1 className="text-2xl font-semibold text-slate-900">
+        <h1 className="text-[26px] font-bold tracking-tight text-slate-900 md:text-2xl md:font-semibold">
           {start ? `Week of ${dayLabel(start, true)}` : "This week"}
         </h1>
         <div className="flex gap-2">
           <Button
             variant="secondary"
             disabled={!start}
+            aria-label="Previous week"
             onClick={() => start && setWeekOf(addDays(start, -7))}
           >
-            ← Previous
+            ←<span className="hidden md:inline"> Previous</span>
           </Button>
           <Button
             variant="secondary"
             disabled={!start}
+            aria-label="Next week"
             onClick={() => start && setWeekOf(addDays(start, 7))}
           >
-            Next →
+            <span className="hidden md:inline">Next </span>→
           </Button>
         </div>
       </div>

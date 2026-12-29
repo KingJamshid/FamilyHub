@@ -281,6 +281,8 @@ export const deleteFact = (id: string) =>
 
 // --- Integrations and tool confirmations ---------------------------------------------
 
+export const setAppearance = (appearance: User["appearance"]) =>
+  apiRequest<User>("/api/v1/auth/me/appearance", { method: "PUT", body: { appearance } });
 export const listConnections = () => apiRequest<Connection[]>("/api/v1/integrations");
 export const integrationAvailability = () =>
   apiRequest<IntegrationAvailability>("/api/v1/integrations/available");

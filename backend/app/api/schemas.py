@@ -6,7 +6,7 @@ server derives itself) supplied by a client is rejected with 422.
 
 import uuid
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
 
@@ -39,6 +39,9 @@ class SwitchTenantRequest(RequestModel):
     membership_id: uuid.UUID
 
 
+Appearance = Literal["system", "light", "dark"]
+
+
 class UserOut(ResponseModel):
     id: uuid.UUID
     email: str | None
@@ -46,6 +49,12 @@ class UserOut(ResponseModel):
     display_name: str
     timezone: str
     locale: str
+    # Light or dark, each person's own ("system": follow the phone or computer).
+    appearance: Appearance = "system"
+
+
+class SetAppearanceRequest(RequestModel):
+    appearance: Appearance
 
 
 class TokenResponse(BaseModel):

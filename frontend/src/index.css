@@ -1,1 +1,105 @@
 @import "tailwindcss";
+
+/*
+ * Light and dark. Each person picks Light, Dark or Match device (More > Appearance); the
+ * app sets data-theme on <html> (src/services/theme.ts). Tailwind's colours are CSS
+ * variables, so dark is the same pages with a re-tuned palette: greys flip (text gets
+ * lighter, surfaces darker) and tints become deep tints with light text.
+ */
+
+:root {
+  --surface: #ffffff;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --surface: #121830;
+
+  /* Greys flip: 50 is the page, 100-300 lines and fills, 500+ text. */
+  --color-slate-50: #0b1020;
+  --color-slate-100: #1a2142;
+  --color-slate-200: #262f55;
+  --color-slate-300: #34406b;
+  --color-slate-400: #7c88aa;
+  --color-slate-500: #9aa6bf;
+  --color-slate-600: #b4bfd2;
+  --color-slate-700: #cfd8e6;
+  --color-slate-800: #e2e8f0;
+  --color-slate-900: #f1f5f9;
+
+  /* Indigo: deep tints behind, the button colour kept, light text. */
+  --color-indigo-50: #1e2452;
+  --color-indigo-100: #262c66;
+  --color-indigo-200: #3b4290;
+  --color-indigo-300: #4c55b5;
+  --color-indigo-500: #818cf8;
+  --color-indigo-600: #5b5ef0;
+  --color-indigo-700: #a5b4fc;
+  --color-indigo-800: #c7d2fe;
+
+  --color-amber-50: #2a2210;
+  --color-amber-100: #3a2d10;
+  --color-amber-200: #5a4416;
+  --color-amber-300: #7a5a1a;
+  --color-amber-700: #fbbf24;
+  --color-amber-800: #fcd34d;
+  --color-amber-900: #fde68a;
+
+  --color-green-50: #0f2a1a;
+  --color-green-600: #16a34a;
+  --color-green-700: #4ade80;
+  --color-green-800: #86efac;
+
+  --color-emerald-50: #0f2a20;
+  --color-emerald-100: #123a2a;
+  --color-emerald-700: #34d399;
+  --color-emerald-800: #6ee7b7;
+
+  --color-red-50: #2e1416;
+  --color-red-100: #3f1a1d;
+  --color-red-600: #f87171;
+  --color-red-700: #fca5a5;
+}
+
+/*
+ * White and the darkest grey are used both as surfaces and as text on coloured
+ * buttons, so they're handled by role rather than by flipping the variable.
+ */
+:root[data-theme="dark"] .bg-white {
+  background-color: var(--surface);
+}
+:root[data-theme="dark"] .bg-slate-900.text-white {
+  color: #0b1020;
+}
+:root[data-theme="dark"] .text-indigo-600 {
+  color: #a5b4fc;
+}
+/* Home's summary links: lighter shades that read on the dark background. */
+:root[data-theme="dark"] .text-violet-600 {
+  color: #c4b5fd;
+}
+:root[data-theme="dark"] .text-pink-600 {
+  color: #f9a8d4;
+}
+:root[data-theme="dark"] .text-teal-600 {
+  color: #5eead4;
+}
+:root[data-theme="dark"] .bg-indigo-700,
+:root[data-theme="dark"] .hover\:bg-indigo-700:hover {
+  background-color: #4f46e5;
+}
+:root[data-theme="dark"] .bg-green-700,
+:root[data-theme="dark"] .hover\:bg-green-700:hover {
+  background-color: #15803d;
+}
+:root[data-theme="dark"] .bg-red-600 {
+  background-color: #dc2626;
+}
+
+/* The phone layout: room for the iPhone's home bar under the tab bar. */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+.pt-safe {
+  padding-top: env(safe-area-inset-top);
+}

@@ -9,8 +9,8 @@ import { ApiError } from "../services/api";
 
 export function Card({ title, children }: { title?: string; children: ReactNode }) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-      {title && <h2 className="mb-4 text-lg font-semibold text-slate-900">{title}</h2>}
+    <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm md:rounded-xl md:p-6">
+      {title && <h2 className="mb-3 text-lg font-semibold text-slate-900 md:mb-4">{title}</h2>}
       {children}
     </section>
   );

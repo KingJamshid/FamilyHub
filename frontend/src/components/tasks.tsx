@@ -315,3 +315,231 @@ export function NewTaskForm({
     </form>
   );
 }
+
+function initials(name: string): string {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0]?.toUpperCase() ?? "")
+    .join("");
+}
+
+/** Today 18:00, tomorrow 18:00, or Saturday 10:00, as a datetime-local value. */
+function whenValue(choice: "today" | "tomorrow" | "weekend"): string {
+  const day = new Date();
+  if (choice === "tomorrow") day.setDate(day.getDate() + 1);
+  if (choice === "weekend") day.setDate(day.getDate() + ((6 - day.getDay() + 7) % 7 || 7));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const hour = choice === "weekend" ? "10:00" : "18:00";
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}T${hour}`;
+}
+
+const WHENS = [
+  { key: "today", label: "Today" },
+  { key: "tomorrow", label: "Tomorrow" },
+  { key: "weekend", label: "At the weekend" },
+] as const;
+
+/**
+ * The phone's "New task" sheet: what, who it's for (faces, not a dropdown) and when
+ * (one tap, or pick a date). `listFor` says where a task for that person goes.
+ */
+export function AddTaskSheet({
+  members,
+  canAssign,
+  defaultAssignee,
+  listFor,
+  onClose,
+}: {
+  members: Member[];
+  canAssign: boolean;
+  defaultAssignee?: string;
+  listFor: (assignee: string) => TaskList | undefined;
+  onClose: () => void;
+}) {
+  const invalidate = useTaskInvalidation();
+  const [title, setTitle] = useState("");
+  const [assignee, setAssignee] = useState(defaultAssignee ?? "");
+  const [when, setWhen] = useState<string>("");
+  const [due, setDue] = useState("");
+  const [repeat, setRepeat] = useState("");
+  const people = members.filter((m) => m.status === "active");
+  const forName = people.find((m) => m.membership_id === assignee);
+  const create = useMutation({
+    mutationFn: () =>
+      jarvis.createTask({
+        list_id: listFor(assignee)?.id,
+        title: title.trim(),
+        assignee_membership_id: assignee || undefined,
+        due_at: due ? new Date(due).toISOString() : undefined,
+        recurrence_rule: (due && repeat) || undefined,
+      }),
+    onSuccess: () => {
+      void invalidate();
+      onClose();
+    },
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    if (title.trim()) create.mutate();
+  }
+
+  const chip = (active: boolean) =>
+    `h-9 shrink-0 rounded-full px-3.5 text-sm ${
+      active
+        ? "bg-indigo-600 font-semibold text-white"
+        : "border border-slate-300 bg-white text-slate-700"
+    }`;
+
+  return (
+    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-black/40" onClick={onClose}>
+      <form
+        role="dialog"
+        aria-label="New task"
+        onSubmit={onSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="pb-safe max-h-[90dvh] space-y-4 overflow-y-auto rounded-t-3xl bg-white px-4 pt-3"
+      >
+        <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-300" aria-hidden="true" />
+        <div className="flex items-center justify-between">
+          <button type="button" className="text-base text-indigo-600" onClick={onClose}>
+            Cancel
+          </button>
+          <h2 className="text-base font-semibold text-slate-900">New task</h2>
+          <span className="w-12" />
+        </div>
+        <input
+          aria-label="What needs doing?"
+          className="h-12 w-full rounded-xl border border-slate-300 bg-white px-3 text-[17px] text-slate-900"
+          placeholder="What needs doing?"
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          autoFocus
+          enterKeyHint="done"
+        />
+        {canAssign && (
+          <div className="space-y-2">
+            <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">For</p>
+            <div
+              role="radiogroup"
+              aria-label="For"
+              className="-mx-4 flex gap-3 overflow-x-auto px-4"
+            >
+              {[...people.filter((m) => m.is_me), ...people.filter((m) => !m.is_me)].map((m) => (
+                <button
+                  key={m.membership_id}
+                  type="button"
+                  role="radio"
+                  aria-checked={assignee === m.membership_id}
+                  onClick={() => setAssignee(m.membership_id)}
+                  className="flex w-14 shrink-0 flex-col items-center gap-1"
+                >
+                  <span
+                    className={`flex h-12 w-12 items-center justify-center rounded-full text-sm font-semibold ${
+                      assignee === m.membership_id
+                        ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
+                        : "bg-slate-100 text-slate-700"
+                    }`}
+                  >
+                    {initials(m.display_name)}
+                  </span>
+                  <span className="w-full truncate text-xs text-slate-700">
+                    {m.is_me ? "Me" : m.display_name.split(" ")[0]}
+                  </span>
+                </button>
+              ))}
+              <button
+                type="button"
+                role="radio"
+                aria-checked={assignee === ""}
+                onClick={() => setAssignee("")}
+                className="flex w-14 shrink-0 flex-col items-center gap-1"
+              >
+                <span
+                  className={`flex h-12 w-12 items-center justify-center rounded-full text-lg ${
+                    assignee === "" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-500"
+                  }`}
+                >
+                  ?
+                </span>
+                <span className="text-xs text-slate-700">Anyone</span>
+              </button>
+            </div>
+          </div>
+        )}
+        <div className="space-y-2">
+          <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">When</p>
+          <div className="flex flex-wrap gap-2">
+            {WHENS.map((w) => (
+              <button
+                key={w.key}
+                type="button"
+                aria-pressed={when === w.key}
+                className={chip(when === w.key)}
+                onClick={() => {
+                  if (when === w.key) {
+                    setWhen("");
+                    setDue("");
+                  } else {
+                    setWhen(w.key);
+                    setDue(whenValue(w.key));
+                  }
+                }}
+              >
+                {w.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              aria-pressed={when === "pick"}
+              className={chip(when === "pick")}
+              onClick={() => setWhen(when === "pick" ? "" : "pick")}
+            >
+              Pick a date
+            </button>
+          </div>
+          {when === "pick" && (
+            <input
+              aria-label="Due"
+              type="datetime-local"
+              className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3 text-base"
+              value={due}
+              onChange={(e) => setDue(e.target.value)}
+            />
+          )}
+        </div>
+        {due && (
+          <label className="flex h-12 items-center justify-between rounded-xl bg-slate-50 px-3 text-base text-slate-900">
+            Repeat
+            <select
+              aria-label="Repeat"
+              className="bg-transparent text-right text-base text-slate-600"
+              value={repeat}
+              onChange={(e) => setRepeat(e.target.value)}
+            >
+              {REPEATS.map((r) => (
+                <option key={r.label} value={r.rule}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <ErrorText error={create.error} />
+        <button
+          type="submit"
+          disabled={create.isPending || !title.trim()}
+          className="mb-3 h-12 w-full rounded-xl bg-indigo-600 text-base font-semibold text-white disabled:bg-indigo-300"
+        >
+          {create.isPending
+            ? "Adding…"
+            : forName && !forName.is_me
+              ? `Add for ${forName.display_name.split(" ")[0]}`
+              : "Add task"}
+        </button>
+      </form>
+    </div>
+  );
+}

@@ -11,6 +11,8 @@ export interface User {
   display_name: string;
   timezone: string;
   locale: string;
+  /** Light or dark: the person's own choice ("system" follows the device). */
+  appearance: "system" | "light" | "dark";
 }
 
 export interface Membership {

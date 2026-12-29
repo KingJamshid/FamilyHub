@@ -76,6 +76,7 @@ SELF_SCOPED = {
     ("POST", "/api/v1/webhooks/whatsapp-bridge/{bridge_id}"),
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
+    ("PUT", "/api/v1/auth/me/appearance"),  # the caller's own light/dark choice
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {

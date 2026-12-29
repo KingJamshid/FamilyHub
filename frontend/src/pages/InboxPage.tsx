@@ -91,8 +91,8 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
           Restore
         </Button>
       ) : (
-        <div className="flex flex-wrap items-end gap-2">
-          <div className="w-44">
+        <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-end">
+          <div className="col-span-2 md:w-44">
             <Select
               id={`assignee-${item.id}`}
               label="Task for"
@@ -107,13 +107,19 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
               ))}
             </Select>
           </div>
-          <Button type="button" disabled={busy} onClick={() => accept.mutate("task")}>
+          <Button
+            type="button"
+            className="h-11 md:h-auto"
+            disabled={busy}
+            onClick={() => accept.mutate("task")}
+          >
             Add as task
           </Button>
           {timed && (
             <Button
               type="button"
               variant="secondary"
+              className="h-11 md:h-auto"
               disabled={busy}
               onClick={() => accept.mutate("event")}
             >
@@ -123,6 +129,7 @@ function Suggestion({ item, adults }: { item: InboxItem; adults: Member[] }) {
           <Button
             type="button"
             variant="secondary"
+            className="h-11 md:h-auto"
             disabled={busy}
             onClick={() => dismiss.mutate()}
           >
@@ -246,6 +253,105 @@ function Sources() {
   );
 }
 
+/**
+ * The phone's summary of where suggestions come from, with one button to read the
+ * family email now (it's otherwise read every 20 minutes). Details and switches are
+ * further down the page.
+ */
+function PhoneSources() {
+  const queryClient = useQueryClient();
+  const sources = useQuery({ queryKey: ["inbox", "sources"], queryFn: jarvis.inboxSources });
+  const whatsapp = useQuery({ queryKey: ["whatsapp", "setup"], queryFn: jarvis.whatsappSetup });
+  const enabled = (sources.data ?? []).filter((s) => s.enabled);
+  const scan = useMutation({
+    mutationFn: async () => {
+      let read = 0;
+      let suggested = 0;
+      for (const s of enabled) {
+        const result = await jarvis.scanInbox(s.connection_id);
+        read += result.read;
+        suggested += result.suggested;
+      }
+      return { read, suggested };
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["inbox"] }),
+  });
+  const last = enabled
+    .map((s) => s.scanned_at)
+    .filter((t): t is string => Boolean(t))
+    .sort()
+    .at(-1);
+  const checked = last
+    ? new Date(last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+    : null;
+  const live = whatsapp.data?.state === "connected";
+
+  return (
+    <section
+      aria-label="Where suggestions come from"
+      className="divide-y divide-slate-100 rounded-2xl bg-white shadow-sm md:hidden"
+    >
+      <div className="flex min-h-12 items-center gap-3 px-4 py-1.5">
+        <span className="min-w-0 flex-1 text-[15px] text-slate-800">
+          Family email
+          <span className="text-slate-500">
+            {enabled.length === 0
+              ? " · not scanned"
+              : scan.isPending
+                ? " · reading…"
+                : checked
+                  ? ` · checked ${checked}`
+                  : ""}
+          </span>
+        </span>
+        {enabled.length > 0 && (
+          <button
+            type="button"
+            aria-label="Check email now"
+            disabled={scan.isPending}
+            onClick={() => scan.mutate()}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-indigo-50 text-indigo-600 disabled:opacity-50"
+          >
+            <svg
+              width="20"
+              height="20"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+              className={scan.isPending ? "animate-spin" : ""}
+            >
+              <path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
+            </svg>
+          </button>
+        )}
+      </div>
+      <div className="flex min-h-12 items-center gap-3 px-4">
+        <span className="flex-1 text-[15px] text-slate-800">WhatsApp</span>
+        <span
+          className={`flex items-center gap-1.5 text-sm font-medium ${live ? "text-green-700" : "text-slate-500"}`}
+        >
+          <span
+            className={`h-2 w-2 rounded-full ${live ? "bg-green-500" : "bg-slate-400"}`}
+            aria-hidden="true"
+          />
+          {whatsapp.data?.number ? (live ? "Live" : "Not connected") : "Not set up"}
+        </span>
+      </div>
+      {scan.data && (
+        <p className="px-4 py-2 text-sm text-slate-600" role="status">
+          Read {scan.data.read} new email{scan.data.read === 1 ? "" : "s"}; {scan.data.suggested}{" "}
+          new suggestion{scan.data.suggested === 1 ? "" : "s"}.
+        </p>
+      )}
+      <ErrorText error={scan.error} />
+    </section>
+  );
+}
+
 type View = "suggested" | "dismissed";
 
 export default function InboxPage() {
@@ -259,10 +365,16 @@ export default function InboxPage() {
   const list = items.data ?? [];
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-semibold text-slate-900">Inbox</h1>
-      <Sources />
-      <WhatsAppSource />
+    // On phones the suggestions come first; the mailbox details move down the page.
+    <div className="flex flex-col gap-4 md:gap-6">
+      <h1 className="text-[26px] font-bold tracking-tight text-slate-900 md:text-2xl md:font-semibold">
+        Inbox
+      </h1>
+      <PhoneSources />
+      <div className="order-last space-y-4 md:order-none md:space-y-6">
+        <Sources />
+        <WhatsAppSource />
+      </div>
       <Card>
         <div className="mb-4 flex gap-2" role="tablist">
           {(["suggested", "dismissed"] as const).map((v) => (
@@ -304,8 +416,10 @@ export default function InboxPage() {
         )}
         <ErrorText error={items.error} />
       </Card>
-      <FamilyProfileCard />
-      <LinkDomainsCard />
+      <div className="order-last space-y-4 md:order-none md:space-y-6">
+        <FamilyProfileCard />
+        <LinkDomainsCard />
+      </div>
     </div>
   );
 }

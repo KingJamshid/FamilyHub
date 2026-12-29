@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.auth.tokens import ALGORITHM, AUDIENCE, ISSUER
 from tests.integration.conftest import TEST_JWT_SECRET
-from tests.integration.world import PASSWORD, register
+from tests.integration.world import PASSWORD, World, register
 
 
 async def _login(client: httpx.AsyncClient, email: str, password: str = PASSWORD) -> httpx.Response:
@@ -187,3 +187,21 @@ async def test_secrets_never_reach_logs(
     assert "a wrong password value" not in combined
     assert login.json()["access_token"] not in combined
     assert login.cookies["jarvis_refresh"] not in combined
+
+
+async def test_appearance_is_each_persons_own(world: World) -> None:
+    async with world.client() as client:
+        before = (await client.get("/api/v1/auth/me", headers=world.alice.headers)).json()
+        dark = await client.put(
+            "/api/v1/auth/me/appearance", json={"appearance": "dark"}, headers=world.alice.headers
+        )
+        bad = await client.put(
+            "/api/v1/auth/me/appearance", json={"appearance": "neon"}, headers=world.alice.headers
+        )
+        alices = (await client.get("/api/v1/auth/me", headers=world.alice.headers)).json()
+        bobs = (await client.get("/api/v1/auth/me", headers=world.bob.headers)).json()
+    assert before["user"]["appearance"] == "system"
+    assert dark.status_code == 200 and dark.json()["appearance"] == "dark"
+    assert bad.status_code == 422
+    assert alices["user"]["appearance"] == "dark"
+    assert bobs["user"]["appearance"] == "system"  # nobody else's changes

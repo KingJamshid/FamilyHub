@@ -6,6 +6,10 @@ import { BrowserRouter } from "react-router";
 import App from "./App";
 import AppProviders from "./AppProviders";
 import "./index.css";
+import { applyAppearance, savedAppearance } from "./services/theme";
+
+// The last theme this browser used, until the account says (no white flash in dark).
+applyAppearance(savedAppearance());
 
 const queryClient = new QueryClient();
 

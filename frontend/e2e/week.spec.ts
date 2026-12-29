@@ -30,7 +30,7 @@ test("this week page starts a planning chat", async ({ page }) => {
   await expect(page.getByText(/add Jarvis's number to your family WhatsApp group/)).toBeVisible();
 
   const heading = (await page.getByRole("heading", { name: /^Week of / }).textContent()) ?? "";
-  await page.getByRole("button", { name: "Next →" }).click();
+  await page.getByRole("button", { name: "Next week" }).click();
   await expect(page.getByRole("heading", { name: /^Week of / })).not.toHaveText(heading);
 
   await page.getByRole("button", { name: "Plan this week with Jarvis" }).click();

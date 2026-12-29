@@ -87,7 +87,7 @@ function Bubble({ message }: { message: ChatMessageRecord }) {
     <div className={`flex ${mine ? "justify-end" : "justify-start"}`}>
       <div
         data-testid={mine ? "user-message" : "assistant-message"}
-        className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-sm ${
+        className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-base md:max-w-[80%] md:text-sm ${
           mine
             ? "bg-indigo-600 text-white"
             : message.status === "error"
@@ -152,6 +152,9 @@ export default function ChatPage() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   // A link can open a new chat with a message ready to send ("Plan this week").
   const [draft, setDraft] = useState(() => params.get("draft") ?? "");
+  // Asked on Home (/chat?draft=…&send=1): send it as soon as the chat is open.
+  const sendOnOpen = useRef(params.get("send") === "1" ? (params.get("draft") ?? "") : "");
+  const [showHistory, setShowHistory] = useState(false);
   useEffect(() => {
     if (params.has("draft")) setParams({}, { replace: true });
   }, [params, setParams]);
@@ -245,9 +248,7 @@ export default function ChatPage() {
 
   const busy = pending !== null;
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    const content = draft.trim();
+  async function sendText(content: string) {
     if (!content || busy) return;
     setDraft("");
     setError(null);
@@ -262,6 +263,24 @@ export default function ChatPage() {
       setReply(null);
     }
   }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    await sendText(draft.trim());
+  }
+
+  useEffect(() => {
+    const asked = sendOnOpen.current.trim();
+    if (!asked) return;
+    // After the socket effect above has run (effects run in order). Taken only when sent,
+    // so an effect run that's cleaned up straight away (React's dev check) doesn't lose it.
+    const timer = window.setTimeout(() => {
+      sendOnOpen.current = "";
+      void sendText(asked);
+    }, 0);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, on open
+  }, []);
 
   const statusText = reply?.activity
     ? reply.activity
@@ -307,8 +326,93 @@ export default function ChatPage() {
         ))}
       </aside>
 
-      <section className="flex min-h-0 flex-col rounded-xl border border-slate-200 bg-slate-50">
-        <div ref={list} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+      <section className="-mx-4 -mt-4 flex min-h-0 flex-col bg-slate-50 md:m-0 md:rounded-xl md:border md:border-slate-200">
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200 bg-white px-1 md:hidden">
+          <button
+            type="button"
+            aria-label="Earlier chats"
+            className="flex h-11 w-11 items-center justify-center text-slate-700"
+            onClick={() => setShowHistory(true)}
+          >
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M4 6h16M4 12h16M4 18h10" />
+            </svg>
+          </button>
+          <h1 className="truncate px-2 text-[17px] font-semibold text-slate-900">
+            {conversations.data?.find((c) => c.id === conversationId)?.title ?? "Jarvis"}
+          </h1>
+          <button
+            type="button"
+            aria-label="New chat"
+            className="flex h-11 w-11 items-center justify-center text-slate-700"
+            onClick={() => {
+              setConversationId(null);
+              setReply(null);
+            }}
+          >
+            <svg
+              width="22"
+              height="22"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" />
+            </svg>
+          </button>
+        </header>
+        {showHistory && (
+          <div
+            className="fixed inset-0 z-40 flex flex-col md:hidden"
+            role="dialog"
+            aria-label="Earlier chats"
+          >
+            <button
+              type="button"
+              aria-label="Close"
+              className="absolute inset-0 bg-slate-900/40"
+              onClick={() => setShowHistory(false)}
+            />
+            <div className="pt-safe relative mt-auto max-h-[75dvh] overflow-y-auto rounded-t-2xl bg-white p-4 pb-8">
+              <p className="mb-2 text-sm font-semibold text-slate-500">Earlier chats</p>
+              {conversations.data?.length === 0 && (
+                <p className="text-sm text-slate-500">No chats yet.</p>
+              )}
+              {conversations.data?.map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  className={`block w-full truncate rounded-lg px-3 py-3 text-left text-base ${
+                    c.id === conversationId
+                      ? "bg-indigo-50 font-medium text-indigo-700"
+                      : "text-slate-800"
+                  }`}
+                  onClick={() => {
+                    setConversationId(c.id);
+                    setShowHistory(false);
+                  }}
+                >
+                  {c.title}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div ref={list} className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 md:p-4">
           {!conversationId && !pending && (
             <div className="mt-16 text-center text-slate-500">
               <p className="text-lg font-medium text-slate-700">
@@ -351,7 +455,7 @@ export default function ChatPage() {
               <div className="flex justify-start">
                 <div
                   data-testid="assistant-message"
-                  className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-sm ${
+                  className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 text-base md:max-w-[80%] md:text-sm ${
                     reply?.error ? "bg-amber-50 text-amber-900" : "bg-white shadow-sm"
                   }`}
                 >
@@ -365,12 +469,12 @@ export default function ChatPage() {
           )}
         </div>
         <form
-          className="flex gap-2 border-t border-slate-200 bg-white p-3"
+          className="flex items-center gap-2 bg-slate-50 px-3 py-2 md:border-t md:border-slate-200 md:bg-white md:p-3"
           onSubmit={(e) => void onSubmit(e)}
         >
           <input
             aria-label="Message Jarvis"
-            className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+            className="h-11 min-w-0 flex-1 rounded-full border border-slate-300 bg-white px-4 text-base md:h-auto md:rounded-lg md:px-3 md:py-2 md:text-sm"
             placeholder="Message Jarvis…"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}

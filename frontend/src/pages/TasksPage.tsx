@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { NewTaskForm, TaskListView } from "../components/tasks";
+import { AddTaskSheet, NewTaskForm, TaskListView } from "../components/tasks";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
@@ -60,8 +60,11 @@ function ListButton({
 }) {
   return (
     <button
-      className={`block w-full rounded-md px-3 py-1.5 text-left text-sm ${
-        active ? "bg-indigo-50 font-medium text-indigo-700" : "hover:bg-slate-100"
+      aria-pressed={active}
+      className={`h-9 shrink-0 rounded-full px-3.5 text-sm md:block md:h-auto md:w-full md:rounded-md md:px-3 md:py-1.5 md:text-left ${
+        active
+          ? "bg-slate-900 font-semibold text-white md:bg-indigo-50 md:font-medium md:text-indigo-700"
+          : "border border-slate-300 bg-white md:border-0 md:bg-transparent md:hover:bg-slate-100"
       }`}
       onClick={onSelect}
     >
@@ -75,6 +78,7 @@ export default function TasksPage() {
   const tenantId = activeMembership?.tenant_id;
   const queryClient = useQueryClient();
   const [selected, setSelected] = useState<string>(ASSIGNED);
+  const [adding, setAdding] = useState(false);
 
   // Create the personal and family lists on first visit (idempotent on the server).
   const defaults = useMutation({
@@ -112,11 +116,26 @@ export default function TasksPage() {
     : [];
   const familyList = groups.shared.find((l) => l.can_write);
   const showList = selected === ASSIGNED || Boolean(personId);
+  // Wait for the default lists, so the sheet always has somewhere to put a task.
+  const listsReady = defaults.isSuccess && Boolean(lists.data) && !lists.isFetching;
+  const canAdd = listsReady && (!selectedList || selectedList.can_write);
+
+  /** Where the phone sheet puts a task: the open list, else as the desktop forms do. */
+  function listFor(assignee: string) {
+    if (selectedList) return selectedList;
+    const who = members.data?.find((m) => m.membership_id === assignee);
+    if (who?.is_child) return undefined; // a child's tasks go in the child's own list
+    if (!who || who.is_me) return groups.mine[0] ?? familyList;
+    return familyList;
+  }
 
   return (
-    <div className="grid gap-6 md:grid-cols-[220px_1fr]">
-      <nav aria-label="Task lists" className="space-y-4">
-        <div>
+    <div className="grid gap-4 md:grid-cols-[220px_1fr] md:gap-6">
+      <nav
+        aria-label="Task lists"
+        className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:block md:space-y-4 md:px-0"
+      >
+        <div className="contents md:block">
           <ListButton
             label="Assigned to me"
             active={selected === ASSIGNED}
@@ -124,8 +143,10 @@ export default function TasksPage() {
           />
         </div>
         {people.length > 0 && (
-          <div>
-            <p className="px-3 text-xs font-semibold uppercase text-slate-400">People</p>
+          <div className="contents md:block">
+            <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
+              People
+            </p>
             {people.map((m) => (
               <ListButton
                 key={m.membership_id}
@@ -137,8 +158,10 @@ export default function TasksPage() {
           </div>
         )}
         {groups.mine.length > 0 && (
-          <div>
-            <p className="px-3 text-xs font-semibold uppercase text-slate-400">Mine</p>
+          <div className="contents md:block">
+            <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
+              Mine
+            </p>
             {groups.mine.map((l) => (
               <ListButton
                 key={l.id}
@@ -150,8 +173,10 @@ export default function TasksPage() {
           </div>
         )}
         {groups.shared.length > 0 && (
-          <div>
-            <p className="px-3 text-xs font-semibold uppercase text-slate-400">Shared</p>
+          <div className="contents md:block">
+            <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
+              Shared
+            </p>
             {groups.shared.map((l) => (
               <ListButton
                 key={l.id}
@@ -163,8 +188,10 @@ export default function TasksPage() {
           </div>
         )}
         {groups.children.length > 0 && (
-          <div>
-            <p className="px-3 text-xs font-semibold uppercase text-slate-400">Children</p>
+          <div className="contents md:block">
+            <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
+              Children
+            </p>
             {groups.children.map((l) => (
               <ListButton
                 key={l.id}
@@ -187,28 +214,30 @@ export default function TasksPage() {
         }
       >
         <div className="space-y-4">
-          {person && (
-            <NewTaskForm
-              key={`person-form:${person.membership_id}`}
-              list={person.is_child ? undefined : familyList}
-              members={members.data ?? []}
-              canAssign={canAssign}
-              defaultAssignee={person.membership_id}
-            />
-          )}
-          {selectedList?.can_write && (
-            <NewTaskForm
-              key={`list-form:${selectedList.id}`}
-              list={selectedList}
-              members={members.data ?? []}
-              canAssign={canAssign}
-              defaultAssignee={
-                selectedList.visibility === "guardians"
-                  ? (selectedList.owner_membership_id ?? undefined)
-                  : undefined
-              }
-            />
-          )}
+          <div className="hidden space-y-4 empty:hidden md:block">
+            {person && (
+              <NewTaskForm
+                key={`person-form:${person.membership_id}`}
+                list={person.is_child ? undefined : familyList}
+                members={members.data ?? []}
+                canAssign={canAssign}
+                defaultAssignee={person.membership_id}
+              />
+            )}
+            {selectedList?.can_write && (
+              <NewTaskForm
+                key={`list-form:${selectedList.id}`}
+                list={selectedList}
+                members={members.data ?? []}
+                canAssign={canAssign}
+                defaultAssignee={
+                  selectedList.visibility === "guardians"
+                    ? (selectedList.owner_membership_id ?? undefined)
+                    : undefined
+                }
+              />
+            )}
+          </div>
           {selectedList && !selectedList.can_write && (
             <p className="text-sm text-slate-500">You can view this list but not add to it.</p>
           )}
@@ -228,6 +257,44 @@ export default function TasksPage() {
           <DoneSection key={`done:${selected}`} tasks={done} showList={showList} />
         </div>
       </Card>
+
+      {canAdd && (
+        <button
+          type="button"
+          aria-label="Add a task"
+          onClick={() => setAdding(true)}
+          className="fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-30 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg md:hidden"
+        >
+          <svg
+            width="26"
+            height="26"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            aria-hidden="true"
+          >
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+        </button>
+      )}
+      {adding && (
+        <AddTaskSheet
+          members={members.data ?? []}
+          canAssign={canAssign}
+          defaultAssignee={
+            person?.membership_id ??
+            (selectedList?.visibility === "guardians"
+              ? (selectedList.owner_membership_id ?? undefined)
+              : selected === ASSIGNED && canAssign
+                ? membership?.membership_id
+                : undefined)
+          }
+          listFor={listFor}
+          onClose={() => setAdding(false)}
+        />
+      )}
     </div>
   );
 }

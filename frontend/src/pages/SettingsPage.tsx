@@ -3,6 +3,7 @@ import { useSearchParams } from "react-router";
 
 import AccessTokensCard from "../components/AccessTokens";
 import AiSettingsCard from "../components/AiSettings";
+import AppearanceChoice from "../components/Appearance";
 import McpServersCard from "../components/McpServers";
 import MessagingSettings from "../components/MessagingSettings";
 import VoiceSettingsCard from "../components/VoiceSettings";
@@ -44,6 +45,9 @@ function FamilySection() {
             <Row label="Email" value={me?.user.email} />
             <Row label="Time zone" value={me?.user.timezone} />
           </dl>
+          <div className="mt-4 border-t border-slate-100 pt-4">
+            <AppearanceChoice />
+          </div>
         </Card>
         <Card title="This family / organisation">
           {tenant.isPending && <Spinner />}

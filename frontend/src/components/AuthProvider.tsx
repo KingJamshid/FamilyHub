@@ -3,6 +3,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react
 
 import { refreshAccessToken, setSessionExpiredHandler } from "../services/api";
 import * as jarvis from "../services/jarvis";
+import { applyAppearance } from "../services/theme";
 import { AuthContext, type AuthState, type AuthStatus } from "../stores/auth";
 import type { Me, MyMembership, TenantType } from "../types/api";
 
@@ -14,6 +15,7 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
 
   const reload = useCallback(async () => {
     const next = await jarvis.getMe();
+    applyAppearance(next.user.appearance);
     setMembership(next.active_tenant_id ? await jarvis.getMyMembership() : null);
     setMe(next);
     setStatus("authenticated");
