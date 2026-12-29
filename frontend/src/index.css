@@ -68,6 +68,12 @@
 :root[data-theme="dark"] .bg-white {
   background-color: var(--surface);
 }
+/* The same on wider screens only (e.g. Chat's message bar). */
+@media (width >= 48rem) {
+  :root[data-theme="dark"] .md\:bg-white {
+    background-color: var(--surface);
+  }
+}
 :root[data-theme="dark"] .bg-slate-900.text-white {
   color: #0b1020;
 }
