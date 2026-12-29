@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy import text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from alembic import command
@@ -112,8 +113,18 @@ async def app_engine(db_urls: tuple[str, str], migrated: None) -> AsyncIterator[
 
 async def truncate_all(owner_engine: AsyncEngine) -> None:
     tables = [t.name for t in Base.metadata.sorted_tables if t.name not in CATALOGUE_TABLES]
-    async with owner_engine.begin() as conn:
-        await conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+    # Background work a previous test started (indexing, drafting a card) can still be
+    # writing; TRUNCATE's locks can then deadlock with it. Postgres cancels one side, so
+    # wait a moment and try again.
+    for attempt in range(5):
+        try:
+            async with owner_engine.begin() as conn:
+                await conn.execute(text(f"TRUNCATE {', '.join(tables)} RESTART IDENTITY CASCADE"))
+            return
+        except DBAPIError as exc:
+            if "deadlock" not in str(exc).lower() or attempt == 4:
+                raise
+            await asyncio.sleep(0.5 * (attempt + 1))
 
 
 @pytest.fixture(scope="session")
