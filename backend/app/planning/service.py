@@ -266,7 +266,13 @@ async def family_timezone(session: AsyncSession, ctx: TenantContext) -> tzinfo:
 
 
 def _words(text: str) -> set[str]:
-    return {w.casefold() for w in re.findall(r"[A-Za-z][A-Za-z'-]*", text)}
+    """Words, a possessive as the name: "Mia's football" (straight or curly apostrophe)
+    is Mia's, as is "Mia: football"."""
+    apostrophes = "'" + chr(0x2019)  # straight and curly (typed on phones)
+    return {
+        re.sub(f"[{apostrophes}]s$", "", w.casefold())
+        for w in re.findall(f"[A-Za-z][A-Za-z{apostrophes}-]*", text)
+    }
 
 
 def _owners(event: ical.CalendarEvent, people: list[str], known: set[str]) -> list[str]:
