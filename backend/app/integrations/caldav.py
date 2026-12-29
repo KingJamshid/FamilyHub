@@ -9,7 +9,7 @@ parsed with defusedxml; calendar data is untrusted.
 
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from xml.etree.ElementTree import Element
@@ -216,8 +216,13 @@ async def events(
 
 
 def build_event(
-    title: str, start: datetime, end: datetime, location: str | None, uid: str | None = None
+    title: str,
+    start: datetime | date,
+    end: datetime | date,
+    location: str | None,
+    uid: str | None = None,
 ) -> tuple[str, bytes]:
+    """An iCalendar event; dates (not datetimes) make it all-day, `end` exclusive."""
     cal: Any = Calendar()  # icalendar is only partly typed
     cal.add("prodid", "-//Jarvis//Family assistant//EN")
     cal.add("version", "2.0")
@@ -238,11 +243,15 @@ async def create(
     account: Account,
     calendar: RemoteCalendar,
     title: str,
-    start: datetime,
+    start: datetime | date,
     minutes: int,
     location: str | None,
+    end: datetime | date | None = None,
 ) -> str:
-    uid, body = build_event(title, start, start + timedelta(minutes=minutes), location)
+    """Add an event; `end` (exclusive, a date for an all-day event) overrides `minutes`."""
+    uid, body = build_event(
+        title, start, end if end is not None else start + timedelta(minutes=minutes), location
+    )
     href = urljoin(
         calendar.href if calendar.href.endswith("/") else calendar.href + "/", f"{uid}.ics"
     )

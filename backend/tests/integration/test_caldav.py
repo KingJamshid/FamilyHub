@@ -253,7 +253,7 @@ async def test_list_create_change_and_delete_events(
         "Tue 29 Dec 2026 17:00-18:00: Rosa rowing @ Boat club [Home]"
         f" (id: caldav:{HOME}lesson-1.ics)" in listing
     )
-    assert created == "Done: Added “Dentist” on Thu 31 Dec 16:00 to Home"
+    assert created == "Done: Added “Dentist” on Thu 31 Dec 2026 16:00 to Home"
     assert changed["status"] == deleted["status"] == "success"
     assert icloud.titles() == ["Dentist"]
 
@@ -357,7 +357,7 @@ async def test_choosing_where_new_events_go(
         ("Home", False),
     ]
     assert "Calendars you can add events to: School (default), Home." in context
-    assert done["message"] == "Done: Added “Parents evening” on Thu 07 Jan 18:00 to School"
+    assert done["message"] == "Done: Added “Parents evening” on Thu 07 Jan 2027 18:00 to School"
     assert any(url.startswith(SCHOOL) for url in icloud.events)
 
 
@@ -419,3 +419,56 @@ async def test_cleaning_up_a_calendar_months_ahead(
     assert len(pending) == 1 and "Delete 3 events" in pending[0]["summary"]
     assert result["status"] == "success"
     assert icloud.titles() == []
+
+
+async def test_adding_a_year_of_term_dates_in_one_go(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM
+) -> None:
+    """Several events in one call and one confirmation; holidays are all-day spans."""
+    async with world.client() as client:
+        assert (await _connect(client, world, world.alice)).status_code == 201
+        fake_llm.tool_script = _calls(
+            [
+                ToolCall(
+                    "calendar_create",
+                    {
+                        "calendar": "School",
+                        "events": [
+                            {"title": "Back to School", "day": "2027-01-05"},
+                            {
+                                "title": "School Holidays: Autumn Half Term",
+                                "day": "2027-10-18",
+                                "end_day": "2027-10-29",
+                            },
+                            {"title": "Assembly", "start": "2027-01-06T09:00"},
+                        ],
+                    },
+                )
+            ]
+        )
+        asked = await _chat(client, world.alice, "Add the term dates")
+        pending = (
+            await client.get(
+                "/api/v1/confirmations",
+                params={"conversation_id": asked["conversation_id"]},
+                headers=world.alice.headers,
+            )
+        ).json()
+        assert sorted(icloud.titles()) == ["Rosa rowing"]  # nothing before confirming
+        done = await _confirm(client, world.alice, asked)
+        fake_llm.tool_script = _calls([ToolCall("calendar_list", {"calendar": "school"})])
+        await _chat(client, world.alice, "What's in the School calendar?")
+        listing = _tool_output(fake_llm)
+    assert len(pending) == 1 and pending[0]["summary"].startswith("Add 3 events to School")
+    assert done["status"] == "success"
+    assert sorted(icloud.titles()) == [
+        "Assembly",
+        "Back to School",
+        "Rosa rowing",
+        "School Holidays: Autumn Half Term",
+    ]
+    half_term = next(ics for ics in icloud.events.values() if "Half Term" in ics)
+    assert "DTSTART;VALUE=DATE:20271018" in half_term
+    assert "DTEND;VALUE=DATE:20271030" in half_term  # the day after the last day
+    assert "Mon 18 Oct 2027 to Fri 29 Oct 2027 (all day, 12 days)" in listing
+    assert "Tue 05 Jan 2027 (all day): Back to School [School]" in listing

@@ -182,4 +182,4 @@ async def test_the_calendar_tool_finds_a_misspelt_entry(
     output = next(m.content for m in fake_llm.prompts[-1] if m.role == "tool")
     assert "No entry mentions “wight”" in output
     # All four days of the trip, not just the first (the calendar's end is 3 Jan, exclusive).
-    assert "Wed 30 Dec to Sat 02 Jan (all day, 4 days): Isle of white [Family]" in output
+    assert "Wed 30 Dec 2026 to Sat 02 Jan 2027 (all day, 4 days): Isle of white [Family]" in output

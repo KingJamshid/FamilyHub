@@ -57,7 +57,8 @@ from app.tools.registry import specs
 
 logger = structlog.get_logger(__name__)
 
-HISTORY_MESSAGES = 12
+# Enough for a planning chat (a list agreed a few turns ago, then "add those").
+HISTORY_MESSAGES = 30
 # Tool rounds per turn, and calls per round (a small model can loop).
 MAX_TOOL_ROUNDS = 3
 # A question this short is a follow-up to the one before (app: search_query).

@@ -421,10 +421,15 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
     first = args.start_date or datetime.now(tz).date()
     query = (args.query or "").strip() or None
     only = (args.calendar or "").strip().lower() or None
+    if only and args.start_date is None:
+        # Reviewing a calendar: last year's entries too, then two years ahead.
+        first = first - timedelta(days=366)
     # Searching or one calendar looks well ahead; a full listing is kept to a month.
     days = (
         (args.days or DEFAULT_SEARCH_DAYS) if query or only else min(args.days or 1, MAX_LIST_DAYS)
     )
+    if only and args.start_date is None and args.days is None:
+        days += 366
     window_start, window_end = ical.day_window(first, days, tz)
     today = datetime.now(tz).date()
     cached = None
@@ -506,11 +511,55 @@ CALENDAR_LIST = ToolDefinition(
 # --- Changing calendars (Outlook and CalDAV/iCloud) --------------------------------
 
 
-class CreateEventArgs(ToolArgs):
+class NewEvent(BaseModel):
     title: str = Field(min_length=1, max_length=200)
-    start: datetime = Field(description="Start, local time, e.g. 2026-12-31T16:00")
+    start: datetime | None = Field(
+        default=None, description="Start, local time, e.g. 2026-12-31T16:00 (timed events)"
+    )
     duration_minutes: int = Field(default=60, ge=5, le=60 * 24)
+    day: date | None = Field(
+        default=None,
+        description="An all-day event: its first day (YYYY-MM-DD), instead of start",
+    )
+    end_day: date | None = Field(
+        default=None, description="An all-day event's last day (inclusive), if more than one"
+    )
     location: str | None = Field(default=None, max_length=200)
+
+    @model_validator(mode="after")
+    def _when(self) -> "NewEvent":
+        if (self.start is None) == (self.day is None):
+            raise ValueError("Give start (a timed event) or day (an all-day event).")
+        if self.end_day is not None and (self.day is None or self.end_day < self.day):
+            raise ValueError("end_day is for all-day events, on or after day.")
+        return self
+
+
+class CreateEventArgs(ToolArgs):
+    """One event (its fields here) or several (`events`): one confirmation for all."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    start: datetime | None = Field(
+        default=None, description="Start, local time, e.g. 2026-12-31T16:00 (timed events)"
+    )
+    duration_minutes: int = Field(default=60, ge=5, le=60 * 24)
+    day: date | None = Field(
+        default=None,
+        description=(
+            "An all-day event (holidays, term dates, birthdays): its first day (YYYY-MM-DD),"
+            " instead of start"
+        ),
+    )
+    end_day: date | None = Field(
+        default=None,
+        description="An all-day event's last day (inclusive), e.g. a half-term week",
+    )
+    location: str | None = Field(default=None, max_length=200)
+    events: list[NewEvent] = Field(
+        default_factory=list[NewEvent],
+        max_length=40,
+        description="Several events to add at once (up to 40), e.g. a year of term dates",
+    )
     calendar: str | None = Field(
         default=None,
         max_length=80,
@@ -518,6 +567,38 @@ class CreateEventArgs(ToolArgs):
             "Which calendar, by name (e.g. 'Home', 'Outlook'). Leave out for their main one."
         ),
     )
+
+    @model_validator(mode="after")
+    def _some(self) -> "CreateEventArgs":
+        if self.title is not None:
+            NewEvent.model_validate(self._single())  # the same rules for one event
+        elif not self.events:
+            raise ValueError("Give one event (title and start or day), or events.")
+        return self
+
+    def _single(self) -> dict[str, Any]:
+        return {
+            "title": self.title,
+            "start": self.start,
+            "duration_minutes": self.duration_minutes,
+            "day": self.day,
+            "end_day": self.end_day,
+            "location": self.location,
+        }
+
+    def items(self) -> list[NewEvent]:
+        single = [NewEvent.model_validate(self._single())] if self.title is not None else []
+        return single + list(self.events)
+
+
+def _when_text(event: NewEvent, tz: tzinfo) -> str:
+    if event.day is not None:
+        last = event.end_day or event.day
+        if last == event.day:
+            return f"{event.day:%a %d %b %Y} (all day)"
+        return f"{event.day:%a %d %b %Y} to {last:%a %d %b %Y} (all day)"
+    assert event.start is not None  # noqa: S101 - NewEvent requires start or day
+    return f"{_local(event.start, tz):%a %d %b %Y %H:%M}"
 
 
 async def _tenant_zone(tool_ctx: ToolContext) -> tuple[tzinfo, str]:
@@ -544,26 +625,20 @@ def _event_body(
     return body
 
 
-async def _create_in_outlook(
-    tool_ctx: ToolContext, args: CreateEventArgs, start: datetime, tz_name: str
-) -> ToolResult:
-    graph = await graph_client(tool_ctx)
-    if graph is None:
-        return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
-    try:
-        created = await graph.request(
-            "POST",
-            "/me/events",
-            body=_event_body(args.title, start, args.duration_minutes, args.location, tz_name),
-        )
-    except microsoft.MicrosoftError as exc:
-        return ToolResult.error(exc.code, exc.message)
-    return ToolResult(
-        True,
-        f"Added “{args.title}” on {start:%a %d %b %H:%M} to Outlook"
-        f" (id: {microsoft.obj(created).get('id')}).",
-        done=f"Added “{args.title}” on {start:%a %d %b %H:%M} to Outlook",
-    )
+def _all_day_body(
+    title: str, first: date, last: date, location: str | None, tz_name: str
+) -> dict[str, Any]:
+    """Outlook's all-day event: midnight to midnight, the end exclusive."""
+    after = last + timedelta(days=1)
+    body: dict[str, Any] = {
+        "subject": title,
+        "isAllDay": True,
+        "start": {"dateTime": f"{first.isoformat()}T00:00:00", "timeZone": tz_name},
+        "end": {"dateTime": f"{after.isoformat()}T00:00:00", "timeZone": tz_name},
+    }
+    if location:
+        body["location"] = {"displayName": location}
+    return body
 
 
 def _local(moment: datetime, tz: tzinfo) -> datetime:
@@ -659,9 +734,92 @@ def writable_summary(calendars: Sequence[WritableCalendar]) -> str | None:
     )
 
 
+async def _create_one(
+    tool_ctx: ToolContext, chosen: WritableCalendar, event: NewEvent, tz: tzinfo, tz_name: str
+) -> ToolResult:
+    name, (kind, target) = chosen.name, chosen.target
+    when = _when_text(event, tz)
+    first = event.day
+    last = event.end_day or event.day
+    start = _local(event.start, tz) if event.start is not None else None
+    try:
+        if kind == "outlook":
+            graph = await graph_client(tool_ctx)
+            if graph is None:
+                return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
+            body = (
+                _all_day_body(event.title, first, last, event.location, tz_name)
+                if first is not None and last is not None
+                else _event_body(
+                    event.title,
+                    start or datetime.now(tz),
+                    event.duration_minutes,
+                    event.location,
+                    tz_name,
+                )
+            )
+            created = await graph.request("POST", "/me/events", body=body)
+            ref = str(microsoft.obj(created).get("id"))
+        elif kind == "google":
+            account = await _google_account(tool_ctx)
+            if account is None:
+                return ToolResult.error("NOT_CONNECTED", "No Google calendar is connected.")
+            if first is not None and last is not None:
+                span = {
+                    "start": {"date": first.isoformat()},
+                    "end": {"date": (last + timedelta(days=1)).isoformat()},
+                }
+            else:
+                timed = _event_body(
+                    event.title,
+                    start or datetime.now(tz),
+                    event.duration_minutes,
+                    event.location,
+                    tz_name,
+                )
+                span = {"start": timed["start"], "end": timed["end"]}
+            created = await account.client.request(
+                "POST",
+                google.calendar_path(str(target), "events"),
+                body={
+                    "summary": event.title,
+                    **span,
+                    **({"location": event.location} if event.location else {}),
+                },
+            )
+            ref = f"google:{target}:{google.obj(created).get('id')}"
+        else:
+            dav, remote = target
+            if first is not None and last is not None:
+                ref = await caldav.create(
+                    dav.account,
+                    remote,
+                    event.title,
+                    first,
+                    0,
+                    event.location,
+                    end=last + timedelta(days=1),
+                )
+            else:
+                ref = await caldav.create(
+                    dav.account,
+                    remote,
+                    event.title,
+                    start or datetime.now(tz),
+                    event.duration_minutes,
+                    event.location,
+                )
+    except (caldav.CalDavError, google.GoogleError, microsoft.MicrosoftError) as exc:
+        return ToolResult.error(exc.code, exc.message)
+    return ToolResult(
+        True,
+        f"Added “{event.title}” on {when} to {name} (id: {ref}).",
+        done=f"Added “{event.title}” on {when} to {name}",
+    )
+
+
 async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResult:
     tz, tz_name = await _tenant_zone(tool_ctx)
-    start = _local(args.start, tz)
     calendars = await writable_calendars(tool_ctx)
     if not calendars:
         return ToolResult.error("NOT_CONNECTED", "No calendar Jarvis can add to is connected.")
@@ -676,44 +834,56 @@ async def create_event(tool_ctx: ToolContext, args: CreateEventArgs) -> ToolResu
                 f"There's no calendar called “{args.calendar}”. Choose from: {names}.",
             )
         chosen = matched[0]
-    name, (kind, target) = chosen.name, chosen.target
-    google_account = await _google_account(tool_ctx) if kind == "google" else None
-    if kind == "outlook":
-        return await _create_in_outlook(tool_ctx, args, start, tz_name)
-    try:
-        if kind == "google" and google_account is not None:
-            body = _event_body(args.title, start, args.duration_minutes, args.location, tz_name)
-            created = await google_account.client.request(
-                "POST",
-                google.calendar_path(str(target), "events"),
-                body={
-                    "summary": body["subject"],
-                    "start": body["start"],
-                    "end": body["end"],
-                    **({"location": args.location} if args.location else {}),
-                },
-            )
-            ref = f"google:{target}:{google.obj(created).get('id')}"
-        else:
-            dav, remote = target
-            ref = await caldav.create(
-                dav.account, remote, args.title, start, args.duration_minutes, args.location
-            )
-    except (caldav.CalDavError, google.GoogleError) as exc:
-        return ToolResult.error(exc.code, exc.message)
-    when = f"{start:%a %d %b %H:%M}"
+    items = args.items()
+    results = [(e, await _create_one(tool_ctx, chosen, e, tz, tz_name)) for e in items]
+    if len(results) == 1:
+        return results[0][1]
+    added = [r for _, r in results if r.ok]
+    failed = [f"“{e.title}” ({r.content})" for e, r in results if not r.ok]
+    lines = [f"Added {len(added)} of {len(results)} events to {chosen.name}:"]
+    lines += [f"- {r.content}" for r in added]
+    if failed:
+        lines.append("Not added: " + "; ".join(failed))
     return ToolResult(
-        True,
-        f"Added “{args.title}” on {when} to {name} (id: {ref}).",
-        done=f"Added “{args.title}” on {when} to {name}",
+        bool(added),
+        "\n".join(lines),
+        done=f"Added {len(added)} of {len(results)} events to {chosen.name}",
     )
+
+
+def _summarise_create(args: CreateEventArgs) -> str:
+    items = args.items()
+    where = args.calendar or "your default calendar"
+    if len(items) == 1:
+        event = items[0]
+        when = (
+            f"{event.day:%a %d %b %Y}"
+            + (
+                f" to {event.end_day:%a %d %b %Y}"
+                if event.end_day and event.end_day != event.day
+                else ""
+            )
+            + " (all day)"
+            if event.day
+            else f"{event.start:%a %d %b %H:%M}"
+            if event.start
+            else ""
+        )
+        return f"Add “{event.title}” on {when} to {where}"
+    shown = ", ".join(f"“{e.title}”" for e in items[:4])
+    more = f" and {len(items) - 4} more" if len(items) > 4 else ""
+    return f"Add {len(items)} events to {where}: {shown}{more}"
 
 
 CALENDAR_CREATE = ToolDefinition(
     name="calendar.create",
-    version=2,
+    version=3,
     description=(
-        "Add an event to one of the person's own calendars (iPhone/iCloud, Google or Outlook)."
+        "Add events to one of the person's own calendars (iPhone/iCloud, Google or Outlook)."
+        " Holidays, term dates and other whole days are all-day: give `day` (and `end_day`"
+        " for several days), not a start time. To add several (e.g. a year of term dates),"
+        " pass them all in `events` in ONE call; the person confirms them together."
+        " Afterwards say only what the result says was added."
     ),
     input_model=CreateEventArgs,
     handler=create_event,
@@ -723,9 +893,7 @@ CALENDAR_CREATE = ToolDefinition(
     requires_confirmation=True,
     data_scopes=("calendar",),
     available=_has_writable,
-    summarise=lambda a: (
-        f"Add “{a.title}” at {a.start:%a %d %b %H:%M} to {a.calendar or 'your default calendar'}"
-    ),
+    summarise=_summarise_create,
 )
 
 
