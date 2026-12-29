@@ -1,10 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 
 import ChildRequestsCard from "./ChildRequests";
 import RemindersCard from "./Reminders";
-import { TaskListView } from "./tasks";
+import { TaskListView, TaskSheet } from "./tasks";
 import { Card, ErrorText, Spinner } from "./ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
@@ -14,8 +14,8 @@ import type { Member, ReminderItem, Task, WeekPlan } from "../types/api";
  * Home: Jarvis's summary of your day (each part a link to its page), a box to ask Jarvis,
  * and the rest of today and tomorrow. Built from the week plan (calendar, lifts, dinners),
  * your tasks and your reminders: no model call, so it's instant. What needs a parent
- * (children's requests, tasks to check) comes next. Computers add a second column: your
- * tasks, reminders and the week at a glance.
+ * (children's requests, tasks to check) comes next. Computers add a second column: what
+ * needs you, your tasks, the week at a glance and reminders.
  */
 
 const EVERYONE = "Everyone";
@@ -184,7 +184,17 @@ function plural(n: number, one: string, many: string): string {
 function WeekGlance({ week, adults, me }: { week: WeekPlan; adults: Set<string>; me: string }) {
   const today = iso(new Date());
   return (
-    <Card title="This week">
+    <section
+      aria-labelledby="week-glance"
+      className="rounded-2xl border border-slate-200 bg-white p-5"
+    >
+      <Link
+        id="week-glance"
+        to="/week"
+        className="mb-2 block text-[15px] font-semibold text-slate-900 hover:underline"
+      >
+        This week
+      </Link>
       <ul className="-mx-2">
         {week.days.map((day) => {
           const items = dayItems(week, day, me, adults, [], []);
@@ -220,7 +230,196 @@ function WeekGlance({ week, adults, me }: { week: WeekPlan; adults: Set<string>;
           );
         })}
       </ul>
-    </Card>
+    </section>
+  );
+}
+
+function shortDue(due: string | null, today: string): { text: string; urgent: boolean } | null {
+  if (!due) return null;
+  const day = new Date(due);
+  const key = iso(day);
+  if (key < today) return { text: "overdue", urgent: true };
+  if (key === today) return { text: "today", urgent: true };
+  const days =
+    (new Date(`${key}T12:00:00`).getTime() - new Date(`${today}T12:00:00`).getTime()) / 86_400_000;
+  return {
+    text:
+      days < 7
+        ? day.toLocaleDateString("en-GB", { weekday: "short" })
+        : day.toLocaleDateString("en-GB", { day: "numeric", month: "short" }),
+    urgent: false,
+  };
+}
+
+/** A parent's to-check list: Inbox suggestions, document cards and finished jobs. */
+function NeedsYou({ inbox, reviewable }: { inbox: number; reviewable: Task[] }) {
+  const queryClient = useQueryClient();
+  const cards = useQuery({ queryKey: ["documents", "cards"], queryFn: jarvis.documentCards });
+  const toConfirm = (cards.data?.cards ?? []).filter((c) => c.status === "suggested").length;
+  const approve = useMutation({
+    mutationFn: (taskId: string) => jarvis.reviewTask(taskId, true),
+    onSuccess: () => queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === "tasks" }),
+  });
+  if (inbox === 0 && toConfirm === 0 && reviewable.length === 0) return null;
+  return (
+    <section
+      aria-labelledby="needs-you"
+      className="space-y-2.5 rounded-2xl border border-amber-200 bg-amber-50 p-5"
+    >
+      <h2 id="needs-you" className="text-[15px] font-semibold text-slate-900">
+        Needs you
+      </h2>
+      {inbox > 0 && (
+        <div className="flex items-center justify-between gap-3 text-sm text-slate-800">
+          <span>{plural(inbox, "suggestion", "suggestions")} from the family email</span>
+          <Link to="/inbox" className="font-medium text-indigo-700 hover:underline">
+            Review
+          </Link>
+        </div>
+      )}
+      {reviewable.map((task) => (
+        <div
+          key={task.id}
+          className="flex items-center justify-between gap-3 text-sm text-slate-800"
+        >
+          <span className="min-w-0">
+            {firstName(task.assignees[0]?.name ?? task.assignee_name ?? "Someone")} finished “
+            {task.title}”
+          </span>
+          <button
+            type="button"
+            disabled={approve.isPending}
+            onClick={() => approve.mutate(task.id)}
+            className="shrink-0 font-medium text-indigo-700 hover:underline disabled:opacity-50"
+          >
+            Approve
+          </button>
+        </div>
+      ))}
+      {toConfirm > 0 && (
+        <div className="flex items-center justify-between gap-3 text-sm text-slate-800">
+          <span>{plural(toConfirm, "document card", "document cards")} to confirm</span>
+          <Link
+            to="/knowledge?section=documents"
+            className="font-medium text-indigo-700 hover:underline"
+          >
+            Open
+          </Link>
+        </div>
+      )}
+      <ErrorText error={approve.error} />
+    </section>
+  );
+}
+
+/** Your open tasks, ticked off in place; the full list is on Tasks. */
+function YourTasks({ tasks, isChild, today }: { tasks: Task[]; isChild: boolean; today: string }) {
+  const queryClient = useQueryClient();
+  const [adding, setAdding] = useState(false);
+  const done = useMutation({
+    mutationFn: (taskId: string) => jarvis.setTaskStatus(taskId, "completed"),
+    onSuccess: () => queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === "tasks" }),
+  });
+  const { membership } = useAuth();
+  const shown = tasks.slice(0, 6);
+  // The family's lists exist once someone has opened Tasks; make sure of them first.
+  const lists = useQuery({
+    queryKey: ["tasks", "lists", "home", membership?.tenant_id],
+    queryFn: async () => {
+      await jarvis.ensureDefaultLists();
+      return jarvis.listTaskLists();
+    },
+    enabled: adding,
+  });
+  const members = useQuery({ queryKey: ["members"], queryFn: jarvis.listMembers, enabled: adding });
+
+  /** As on the Tasks page: a lone child's own list, my list for me alone, else the family's. */
+  function listFor(chosen: string[]) {
+    const all = lists.data ?? [];
+    const mine = all.find((l) => l.owner_membership_id === membership?.membership_id);
+    const family = all.find((l) => l.visibility === "family_shared" && l.can_write);
+    const who = (members.data ?? []).filter((m) => chosen.includes(m.membership_id));
+    if (who.length === 1 && who[0]?.is_child) return undefined;
+    if (who.every((m) => m.is_me)) return mine ?? family;
+    return family;
+  }
+  return (
+    <section
+      aria-labelledby="your-tasks"
+      className="rounded-2xl border border-slate-200 bg-white p-5"
+    >
+      <div className="mb-2 flex items-center justify-between">
+        <h2 id="your-tasks" className="text-[15px] font-semibold text-slate-900">
+          {isChild ? "Your jobs" : "Your tasks"}
+        </h2>
+        <button
+          type="button"
+          onClick={() => setAdding(true)}
+          className="text-sm font-medium text-indigo-700 hover:underline"
+        >
+          + Add
+        </button>
+      </div>
+      {tasks.length === 0 && (
+        <p className="text-sm text-slate-500">
+          {isChild ? "Nothing to do right now. Nice work!" : "Nothing for you right now."}
+        </p>
+      )}
+      <ul>
+        {shown.map((task) => {
+          const due = shortDue(task.due_at, today);
+          const others = task.assignees.filter(
+            (p) => p.membership_id !== membership?.membership_id,
+          );
+          const waiting = task.status === "needs_review";
+          return (
+            <li key={task.id} className="flex items-center gap-2.5 py-1.5 text-sm">
+              <button
+                type="button"
+                aria-label={`Mark “${task.title}” done`}
+                disabled={!task.can_change_status || waiting || done.isPending}
+                onClick={() => done.mutate(task.id)}
+                className="h-[18px] w-[18px] shrink-0 rounded-[5px] border-2 border-slate-300 hover:border-indigo-500 disabled:opacity-40"
+              />
+              <Link to="/tasks" className="min-w-0 flex-1 truncate text-slate-800 hover:underline">
+                {task.title}
+                {others.length > 0 && (
+                  <span className="text-slate-500">
+                    {" "}
+                    · with {others.map((p) => firstName(p.name)).join(", ")}
+                  </span>
+                )}
+              </Link>
+              {waiting ? (
+                <span className="shrink-0 text-xs text-amber-700">waiting for a check</span>
+              ) : (
+                due && (
+                  <span
+                    className={`shrink-0 text-xs ${due.urgent ? "text-red-600" : "text-slate-500"}`}
+                  >
+                    {due.text}
+                  </span>
+                )
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {tasks.length > shown.length && (
+        <Link className="mt-2 inline-block text-sm text-indigo-700 hover:underline" to="/tasks">
+          All {tasks.length} {isChild ? "jobs" : "tasks"}
+        </Link>
+      )}
+      <ErrorText error={done.error} />
+      {adding && (
+        <TaskSheet
+          onClose={() => setAdding(false)}
+          defaultPeople={membership ? [membership.membership_id] : []}
+          listFor={listFor}
+          ready={Boolean(lists.data && members.data)}
+        />
+      )}
+    </section>
   );
 }
 
@@ -318,10 +517,11 @@ export default function Home() {
   ].filter(Boolean);
 
   return (
-    <div className="md:grid md:grid-cols-[minmax(0,1fr)_340px] md:items-start md:gap-8">
+    <div className="md:grid md:grid-cols-[minmax(0,1fr)_380px] md:items-start md:gap-8">
       <div className="space-y-4 pb-2 md:space-y-5">
         <p className="hidden text-sm font-medium text-slate-500 md:block">
-          {now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })}
+          {now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" })} ·{" "}
+          {hhmm(now.toISOString())}
         </p>
 
         <section aria-label="Your day" className="space-y-2.5">
@@ -456,53 +656,54 @@ export default function Home() {
           ))}
         </div>
 
-        <section
-          aria-label="The rest of today and tomorrow"
-          className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
-        >
-          <h2 className="px-4 pt-3 pb-1 text-xs font-semibold tracking-wider text-slate-500 uppercase">
-            Rest of today
-          </h2>
-          {todays.length === 0 && (
-            <p className="px-4 pb-3 text-[15px] text-slate-500">Nothing else today.</p>
-          )}
-          {todays.map((item) => (
-            <ItemRow key={item.key} item={item} />
-          ))}
-          <h2 className="border-t border-slate-100 px-4 pt-3.5 pb-1 text-xs font-semibold tracking-wider text-slate-500 uppercase">
-            Tomorrow · {tomorrowDate.toLocaleDateString("en-GB", { weekday: "long" })}
-          </h2>
-          {tomorrows.length === 0 && (
-            <p className="px-4 pb-3 text-[15px] text-slate-500">Nothing planned yet.</p>
-          )}
-          {tomorrows.map((item) => (
-            <ItemRow key={item.key} item={item} />
-          ))}
-        </section>
+        <div className="space-y-3 md:grid md:grid-cols-2 md:items-start md:gap-4 md:space-y-0">
+          <section
+            aria-label="The rest of today"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
+          >
+            <h2 className="px-4 pt-3 pb-1 text-xs font-semibold tracking-wider text-slate-500 uppercase">
+              Rest of today
+            </h2>
+            {todays.length === 0 && (
+              <p className="px-4 pb-3 text-[15px] text-slate-500">Nothing else today.</p>
+            )}
+            {todays.map((item) => (
+              <ItemRow key={item.key} item={item} />
+            ))}
+          </section>
+          <section
+            aria-label="Tomorrow"
+            className="overflow-hidden rounded-2xl border border-slate-200 bg-white"
+          >
+            <h2 className="px-4 pt-3 pb-1 text-xs font-semibold tracking-wider text-slate-500 uppercase">
+              Tomorrow · {tomorrowDate.toLocaleDateString("en-GB", { weekday: "long" })}
+            </h2>
+            {tomorrows.length === 0 && (
+              <p className="px-4 pb-3 text-[15px] text-slate-500">Nothing planned yet.</p>
+            )}
+            {tomorrows.map((item) => (
+              <ItemRow key={item.key} item={item} />
+            ))}
+          </section>
+        </div>
 
         <ChildRequestsCard />
+        {/* Phones; computers check these in "Needs you". */}
         {reviewable.length > 0 && (
-          <Card title="Waiting for you to check">
-            <TaskListView tasks={reviewable} showList empty="" />
-          </Card>
+          <div className="md:hidden">
+            <Card title="Waiting for you to check">
+              <TaskListView tasks={reviewable} showList empty="" />
+            </Card>
+          </div>
         )}
       </div>
 
-      <aside aria-label="More for today" className="hidden space-y-6 md:block">
-        <Card title={isChild ? "My jobs" : "Assigned to me"}>
-          {tasks.isPending && <Spinner />}
-          <ErrorText error={tasks.error} />
-          <TaskListView
-            tasks={tasks.data && open.slice(0, 6)}
-            showList
-            empty={isChild ? "Nothing to do right now. Nice work!" : "Nothing assigned to you."}
-          />
-          <Link className="mt-3 inline-block text-sm text-indigo-600 hover:underline" to="/tasks">
-            {open.length > 6 ? `All ${open.length} tasks` : "All tasks"}
-          </Link>
-        </Card>
-        <RemindersCard />
+      <aside aria-label="More for today" className="hidden space-y-5 md:block">
+        {canReview && <NeedsYou inbox={waiting} reviewable={reviewable} />}
+        {tasks.isPending ? <Spinner /> : <YourTasks tasks={open} isChild={isChild} today={today} />}
+        <ErrorText error={tasks.error} />
         {thisWeek.data && <WeekGlance week={thisWeek.data} adults={adults} me={myName} />}
+        <RemindersCard />
       </aside>
     </div>
   );

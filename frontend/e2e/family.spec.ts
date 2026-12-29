@@ -59,15 +59,16 @@ test("parent and child complete a chore together", async ({ browser }) => {
   await child.getByRole("button", { name: "Join" }).click();
   await expect(child.getByRole("heading", { name: /Kiddo!/ })).toBeVisible();
   await expect(child.getByText("Tidy your room")).toBeVisible();
-  await child.getByRole("button", { name: "Done", exact: true }).click();
-  await expect(child.getByText("Waiting for a parent to check")).toBeVisible();
+  await child.getByRole("button", { name: "Mark “Tidy your room” done" }).click();
+  await expect(child.getByText("waiting for a check")).toBeVisible();
   await expectNoCrash(child);
 
   // The parent approves it.
   await parent.getByRole("link", { name: "Dashboard" }).click();
-  await expect(parent.getByRole("heading", { name: "Waiting for you to check" })).toBeVisible();
-  await parent.getByRole("button", { name: "Approve" }).click();
-  await expect(parent.getByRole("heading", { name: "Waiting for you to check" })).toHaveCount(0);
+  const needsYou = parent.getByRole("region", { name: "Needs you" });
+  await expect(needsYou).toContainText("Kiddo finished “Tidy your room”");
+  await needsYou.getByRole("button", { name: "Approve" }).click();
+  await expect(parent.getByText("Kiddo finished “Tidy your room”")).toHaveCount(0);
 
   // The child sees it done.
   await child.reload();
