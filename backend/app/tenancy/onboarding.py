@@ -446,6 +446,25 @@ async def create_child(
             created_by_user_id=ctx.user_id,
         )
     )
+    # The family's screens (the kitchen) can check and approve the new child's jobs too.
+    screens = (
+        await session.execute(
+            select(TenantMembership.id).where(
+                TenantMembership.tenant_id == ctx.tenant_id,
+                TenantMembership.is_screen.is_(True),
+                TenantMembership.status == "active",
+            )
+        )
+    ).scalars()
+    for screen_membership in screens:
+        session.add(
+            GuardianRelationship(
+                tenant_id=ctx.tenant_id,
+                guardian_membership_id=screen_membership,
+                child_membership_id=membership.id,
+                created_by_user_id=ctx.user_id,
+            )
+        )
     await session.flush()
     await record(
         session,

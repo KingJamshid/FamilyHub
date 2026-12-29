@@ -64,13 +64,13 @@ function Pairing({ onReady }: { onReady: () => void }) {
 export default function ScreenPage() {
   const { status } = useAuth();
   const navigate = useNavigate();
-  if (status === "authenticated") return <Navigate to="/board" replace />;
+  if (status === "authenticated") return <Navigate to="/dashboard" replace />;
   return (
     <div style={{ fontSize: "clamp(11px, 1.05vw, 26px)" }} className="font-sans">
       <Pairing
         onReady={() => {
           screen.markScreen();
-          navigate("/board", { replace: true });
+          navigate("/dashboard", { replace: true });
         }}
       />
     </div>

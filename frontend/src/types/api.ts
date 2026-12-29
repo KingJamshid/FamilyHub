@@ -92,6 +92,8 @@ export interface MyMembership {
   role_key: string;
   is_owner: boolean;
   is_child: boolean;
+  /** A screen in the house ("Kitchen"): opens on the board, and has no tasks of its own. */
+  is_screen: boolean;
   permissions: string[];
   guardian_of: string[];
 }

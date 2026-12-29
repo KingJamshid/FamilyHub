@@ -88,7 +88,11 @@ async def find_member(session: AsyncSession, ctx: TenantContext, name: str) -> u
         await session.execute(
             select(TenantMembership.id, User.display_name)
             .join(User, User.id == TenantMembership.user_id)
-            .where(TenantMembership.tenant_id == ctx.tenant_id, TenantMembership.status == "active")
+            .where(
+                TenantMembership.tenant_id == ctx.tenant_id,
+                TenantMembership.status == "active",
+                TenantMembership.is_screen.is_(False),
+            )
         )
     ).all()
     wanted = name.strip().lower()

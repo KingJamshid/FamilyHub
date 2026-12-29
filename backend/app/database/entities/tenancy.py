@@ -146,6 +146,9 @@ class TenantMembership(Base):
     )
     role_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
     status: Mapped[str] = mapped_column(String(20), nullable=False, server_default="active")
+    # A screen in the house ("Kitchen"): a member for sign-in and permissions, but not one
+    # of the family's people (no week row, not assignable, not on the board).
+    is_screen: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="false")
     created_at: Mapped[datetime] = created_at_column()
     updated_at: Mapped[datetime] = updated_at_column()
 

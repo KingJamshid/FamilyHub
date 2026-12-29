@@ -3,12 +3,14 @@
 No one types a password on the screen:
 
 1. The screen asks for a code (`start_pairing`) and shows it; it keeps a secret.
-2. A grown-up types the code on their phone and names the screen (`approve`).
-3. The screen, polling with its secret, collects a session once (`claim`).
+2. A grown-up types the code on their phone and names the screen (`approve`). That adds
+   the screen as its own hidden member ("Kitchen"): its own user (no password), a
+   parent's role, and guardian of the children (to check their jobs). Its chats and
+   memories are its own; it isn't one of the family's people (`is_screen`).
+3. The screen, polling with its secret, collects a session as that member (`claim`),
+   with a longer limit than a person's device.
 
-The session is the grown-up's own (the whole app works on the screen, as them), with a
-longer limit than a person's device and named after the screen. Removing the screen
-ends it at once, as does that person leaving the family.
+Removing the screen ends its sessions and removes its member.
 """
 
 import secrets
@@ -25,9 +27,18 @@ from app.audit.service import record
 from app.auth import tokens
 from app.auth.service import IssuedTokens, issue_session
 from app.config.settings import Settings
-from app.database.entities import AuthSession, Screen, ScreenPairing, TenantMembership, User
+from app.database.entities import (
+    AuthSession,
+    GuardianRelationship,
+    Role,
+    Screen,
+    ScreenPairing,
+    TenantMembership,
+    User,
+)
 from app.database.session import set_rls_context
 from app.tenancy.context import TenantContext
+from app.tenancy.service import create_personal_vault
 
 PAIRING_TTL = timedelta(minutes=10)
 # A wall screen stays signed in far longer than a phone; it is refreshed all day.
@@ -88,6 +99,66 @@ async def start_pairing(session: AsyncSession, settings: Settings) -> StartedPai
     raise AppError("Couldn't make a code. Try again.")
 
 
+# A screen is "like a parent", but never an owner (it can't remove the family).
+SCREEN_ROLES = ("parent_guardian", "adult_member", "business_admin", "employee")
+
+
+async def _screen_member(session: AsyncSession, ctx: TenantContext, name: str) -> TenantMembership:
+    """The screen's own hidden member: a user with no password, a parent's role, and
+    guardian of every child in the family."""
+    roles = {
+        r.key: r
+        for r in (
+            await session.execute(
+                select(Role).where(Role.tenant_id == ctx.tenant_id, Role.key.in_(SCREEN_ROLES))
+            )
+        ).scalars()
+    }
+    role = next((roles[k] for k in SCREEN_ROLES if k in roles), None)
+    if role is None:
+        raise AppError("This family has no role a screen can have.")
+    user_id = uuid.uuid4()
+    await set_rls_context(
+        session, user_id=user_id, tenant_id=ctx.tenant_id, membership_id=ctx.membership_id
+    )
+    try:
+        # A username only so the row is valid: with no password, no one can sign in with it.
+        session.add(User(id=user_id, username=f"screen-{user_id.hex[:16]}", display_name=name))
+        await session.flush()
+    finally:
+        await set_rls_context(
+            session, user_id=ctx.user_id, tenant_id=ctx.tenant_id, membership_id=ctx.membership_id
+        )
+    member = TenantMembership(
+        tenant_id=ctx.tenant_id, user_id=user_id, role_id=role.id, is_screen=True
+    )
+    session.add(member)
+    await session.flush()
+    await create_personal_vault(session, ctx.tenant_id, member.id, ctx.user_id, is_child=False)
+    children = (
+        await session.execute(
+            select(TenantMembership.id)
+            .join(Role, Role.id == TenantMembership.role_id)
+            .where(
+                TenantMembership.tenant_id == ctx.tenant_id,
+                TenantMembership.status == "active",
+                Role.is_child.is_(True),
+            )
+        )
+    ).scalars()
+    for child in children:
+        session.add(
+            GuardianRelationship(
+                tenant_id=ctx.tenant_id,
+                guardian_membership_id=member.id,
+                child_membership_id=child,
+                created_by_user_id=ctx.user_id,
+            )
+        )
+    await session.flush()
+    return member
+
+
 def require_parent(ctx: TenantContext) -> None:
     """Any grown-up in the family (a screen is the family's, like the fridge)."""
     if ctx.is_child:
@@ -112,8 +183,12 @@ async def approve(
     ).scalar_one_or_none()
     if pairing is None:
         raise InvalidScreenCodeError
+    member = await _screen_member(session, ctx, name.strip())
     screen = Screen(
-        tenant_id=ctx.tenant_id, name=name.strip(), created_by_membership_id=ctx.membership_id
+        tenant_id=ctx.tenant_id,
+        name=name.strip(),
+        created_by_membership_id=ctx.membership_id,
+        membership_id=member.id,
     )
     session.add(screen)
     await session.flush()
@@ -154,11 +229,11 @@ async def claim(session: AsyncSession, settings: Settings, secret: str) -> Claim
     row = (
         await session.execute(
             select(Screen, TenantMembership.user_id)
-            .join(TenantMembership, TenantMembership.id == Screen.created_by_membership_id)
+            .join(TenantMembership, TenantMembership.id == Screen.membership_id)
             .where(Screen.id == pairing.screen_id, TenantMembership.status == "active")
         )
     ).one_or_none()
-    if row is None:  # removed, or its grown-up left, before it was collected
+    if row is None:  # removed before it was collected
         raise NotFoundError
     screen, user_id = row
     await set_rls_context(session, user_id=user_id, tenant_id=pairing.tenant_id)
@@ -203,20 +278,19 @@ async def remove(session: AsyncSession, ctx: TenantContext, screen_id: uuid.UUID
     ).scalar_one_or_none()
     if screen is None:
         raise NotFoundError
-    if screen.session_id is not None:
-        owner = (
+    if screen.membership_id is not None:
+        member = (
             await session.execute(
-                select(TenantMembership.user_id).where(
-                    TenantMembership.id == screen.created_by_membership_id
-                )
+                select(TenantMembership).where(TenantMembership.id == screen.membership_id)
             )
         ).scalar_one()
-        # Sessions are their owner's own rows: take the owner's identity to end it.
-        await set_rls_context(session, user_id=owner, tenant_id=ctx.tenant_id)
+        member.status = "removed"
+        # Sessions are their user's own rows: take the screen's identity to end them.
+        await set_rls_context(session, user_id=member.user_id, tenant_id=ctx.tenant_id)
         try:
             await session.execute(
                 update(AuthSession)
-                .where(AuthSession.id == screen.session_id, AuthSession.revoked_at.is_(None))
+                .where(AuthSession.user_id == member.user_id, AuthSession.revoked_at.is_(None))
                 .values(revoked_at=_now())
             )
         finally:

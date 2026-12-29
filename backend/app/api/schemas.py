@@ -304,6 +304,8 @@ class MyMembershipOut(BaseModel):
     role_key: str
     is_owner: bool
     is_child: bool
+    # A screen in the house: the app opens on the kitchen board and has no "Mine".
+    is_screen: bool = False
     permissions: list[str]
     guardian_of: list[uuid.UUID]
 

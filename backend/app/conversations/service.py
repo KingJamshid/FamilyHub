@@ -222,6 +222,7 @@ async def _member_names(session: AsyncSession, ctx: TenantContext) -> list[str]:
             .where(
                 TenantMembership.tenant_id == ctx.tenant_id,
                 TenantMembership.status == "active",
+                TenantMembership.is_screen.is_(False),
             )
         )
     ).scalars()

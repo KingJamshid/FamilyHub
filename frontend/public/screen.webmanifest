@@ -2,7 +2,7 @@
   "name": "Jarvis screen",
   "short_name": "Jarvis",
   "description": "The family's day, on a screen in the house",
-  "start_url": "/board",
+  "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
   "background_color": "#0e1326",

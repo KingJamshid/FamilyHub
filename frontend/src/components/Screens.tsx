@@ -5,9 +5,9 @@ import * as jarvis from "../services/jarvis";
 import { Button, Card, ErrorText, Field } from "./ui";
 
 /**
- * Screens in the house: a tablet or TV on the wall, signed in as the grown-up who adds it
- * (no password typed on it) and opening on the kitchen board: open /screen on it, then
- * type the code it shows here.
+ * Screens in the house: a tablet or TV on the wall that becomes its own hidden member
+ * (no password typed on it) and opens on the kitchen board: open /screen on it, then type
+ * the code it shows here.
  */
 export default function ScreensCard() {
   const queryClient = useQueryClient();
@@ -33,9 +33,9 @@ export default function ScreensCard() {
   return (
     <Card title="Screens">
       <p className="mb-4 text-sm text-slate-600">
-        A tablet or TV in the house (the kitchen iPad) that opens on the kitchen board: what's next,
-        dinner, everyone's day, the family jobs and what's coming up, with the rest of Jarvis a tap
-        away in the menu. It's signed in as you, so anyone at it can do what you can. On the screen,
+        A tablet or TV in the house (the kitchen iPad). It becomes its own member, named as you call
+        it below, with a parent's rights: it opens on the kitchen board, its chats are its own, and
+        Tasks shows everyone's tasks. It isn't shown as one of the family's people. On the screen,
         open <span className="font-medium text-slate-900">{address}</span>, then type the code it
         shows here. Removing a screen signs it out at once.
       </p>

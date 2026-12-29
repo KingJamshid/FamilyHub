@@ -56,6 +56,8 @@ class TenantContext:
     # Child memberships this member is an explicit, stored guardian of.
     guardian_of: frozenset[uuid.UUID] = field(default_factory=frozenset[uuid.UUID])
     request_id: str | None = None
+    # A screen in the house (its own hidden member), not one of the family's people.
+    is_screen: bool = False
 
     def has(self, permission: str) -> bool:
         return permission in self.permissions
@@ -127,4 +129,5 @@ async def resolve_tenant_context(
         permissions=permissions,
         guardian_of=guardian_of,
         request_id=user.request_id,
+        is_screen=membership.is_screen,
     )

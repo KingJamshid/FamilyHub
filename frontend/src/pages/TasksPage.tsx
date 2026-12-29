@@ -8,6 +8,7 @@ import { useAuth } from "../stores/auth";
 import type { Task, TaskList } from "../types/api";
 
 const MINE = "__mine";
+const EVERYONE = "__everyone"; // a screen in the house: every family task it can see
 const PERSON = "person:"; // a family member's tasks, across every list
 const CLOSED: Task["status"][] = ["completed", "cancelled", "archived"];
 
@@ -85,8 +86,10 @@ export default function TasksPage() {
   const { activeMembership, membership, can } = useAuth();
   const tenantId = activeMembership?.tenant_id;
   const me = membership?.membership_id;
+  // The Kitchen has no tasks of its own: it shows everyone's.
+  const isScreen = Boolean(membership?.is_screen);
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<string>(MINE);
+  const [selected, setSelected] = useState<string>(isScreen ? EVERYONE : MINE);
   const [adding, setAdding] = useState(false);
 
   // Create the personal and family lists on first visit (idempotent on the server).
@@ -109,16 +112,18 @@ export default function TasksPage() {
   const tasks = useQuery({
     queryKey: ["tasks", "items", tenantId, selected, myLists.join(",")],
     queryFn: async () =>
-      selected === MINE
-        ? merged(
-            await Promise.all([
-              jarvis.listTasks({ assigneeId: me, includeClosed: true }),
-              ...myLists.map((id) => jarvis.listTasks({ listId: id, includeClosed: true })),
-            ]),
-          )
-        : personId
-          ? jarvis.listTasks({ assigneeId: personId, includeClosed: true })
-          : jarvis.listTasks({ listId: selected, includeClosed: true }),
+      selected === EVERYONE
+        ? jarvis.listTasks({ includeClosed: true })
+        : selected === MINE
+          ? merged(
+              await Promise.all([
+                jarvis.listTasks({ assigneeId: me, includeClosed: true }),
+                ...myLists.map((id) => jarvis.listTasks({ listId: id, includeClosed: true })),
+              ]),
+            )
+          : personId
+            ? jarvis.listTasks({ assigneeId: personId, includeClosed: true })
+            : jarvis.listTasks({ listId: selected, includeClosed: true }),
     enabled: Boolean(membership),
   });
 
@@ -130,7 +135,7 @@ export default function TasksPage() {
     ? (members.data ?? []).filter((m) => !m.is_me && m.status === "active")
     : [];
   const familyList = groups.shared.find((l) => l.can_write);
-  const showList = selected === MINE || Boolean(personId);
+  const showList = selected === MINE || selected === EVERYONE || Boolean(personId);
   // The sheet waits for the default lists before adding, so a task always has a list.
   const listsReady = defaults.isSuccess && Boolean(lists.data) && !lists.isFetching;
   const canAdd = !selectedList || selectedList.can_write;
@@ -141,6 +146,7 @@ export default function TasksPage() {
     if (selectedList) return selectedList;
     const who = (members.data ?? []).filter((m) => chosen.includes(m.membership_id));
     if (who.length === 1 && who[0]?.is_child) return undefined;
+    if (isScreen) return familyList; // the Kitchen keeps nothing of its own
     if (who.every((m) => m.is_me)) return groups.mine[0] ?? familyList;
     return familyList;
   }
@@ -149,7 +155,9 @@ export default function TasksPage() {
     ? selectedList.name
     : person
       ? `${person.display_name}'s tasks`
-      : "Mine";
+      : selected === EVERYONE
+        ? "Everyone"
+        : "Mine";
 
   return (
     <div className="grid gap-4 md:grid-cols-[220px_1fr] md:gap-6">
@@ -158,7 +166,19 @@ export default function TasksPage() {
         className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:block md:space-y-4 md:px-0"
       >
         <div className="contents md:block">
-          <ListButton label="Mine" active={selected === MINE} onSelect={() => setSelected(MINE)} />
+          {isScreen ? (
+            <ListButton
+              label="Everyone"
+              active={selected === EVERYONE}
+              onSelect={() => setSelected(EVERYONE)}
+            />
+          ) : (
+            <ListButton
+              label="Mine"
+              active={selected === MINE}
+              onSelect={() => setSelected(MINE)}
+            />
+          )}
         </div>
         {people.length > 0 && (
           <div className="contents md:block">
@@ -229,9 +249,11 @@ export default function TasksPage() {
             empty={
               selected === MINE
                 ? "Nothing for you right now."
-                : person
-                  ? `${person.display_name} is all caught up.`
-                  : "No tasks yet."
+                : selected === EVERYONE
+                  ? "Nobody has anything to do right now."
+                  : person
+                    ? `${person.display_name} is all caught up.`
+                    : "No tasks yet."
             }
           />
           <DoneSection key={`done:${selected}`} tasks={done} showList={showList} />
@@ -241,7 +263,11 @@ export default function TasksPage() {
       {adding && (
         <TaskSheet
           defaultPeople={
-            person ? [person.membership_id] : selected === MINE && canAssign && me ? [me] : []
+            person
+              ? [person.membership_id]
+              : selected === MINE && canAssign && me && !isScreen
+                ? [me]
+                : []
           }
           listFor={listFor}
           ready={listsReady}

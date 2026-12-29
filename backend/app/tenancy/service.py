@@ -285,7 +285,11 @@ async def list_members(session: AsyncSession, ctx: TenantContext) -> list[Member
         select(TenantMembership, User, Role)
         .join(User, User.id == TenantMembership.user_id)
         .join(Role, Role.id == TenantMembership.role_id)
-        .where(TenantMembership.tenant_id == ctx.tenant_id, TenantMembership.status != "removed")
+        .where(
+            TenantMembership.tenant_id == ctx.tenant_id,
+            TenantMembership.status != "removed",
+            TenantMembership.is_screen.is_(False),  # screens are listed under Screens
+        )
         .order_by(Role.sort_order, User.display_name)
     )
     show_email = ctx.has(P.USERS_MANAGE)
@@ -585,7 +589,14 @@ async def update_current_tenant(
 
 async def list_guardians(session: AsyncSession, ctx: TenantContext) -> list[GuardianRelationship]:
     require(ctx, P.USERS_READ)
-    query = select(GuardianRelationship).where(GuardianRelationship.tenant_id == ctx.tenant_id)
+    screens = select(TenantMembership.id).where(
+        TenantMembership.tenant_id == ctx.tenant_id, TenantMembership.is_screen.is_(True)
+    )
+    query = select(GuardianRelationship).where(
+        GuardianRelationship.tenant_id == ctx.tenant_id,
+        # A screen looks after every child; it's listed under Screens, not as a guardian.
+        GuardianRelationship.guardian_membership_id.not_in(screens),
+    )
     if not ctx.has(P.GUARDIANS_MANAGE):
         # Members only see relationships they are part of.
         query = query.where(

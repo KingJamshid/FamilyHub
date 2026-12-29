@@ -734,11 +734,14 @@ every couple of minutes and keeps the screen awake.
    give the screen a name ("Kitchen"). The screen opens the board a few seconds later.
 3. On an iPad, on the board: Share → **Add to Home Screen**. The icon opens the board.
 
-- The screen is **signed in as the grown-up who added it** (no password typed on it), so
-  anyone at it can do what that person can. It stays signed in for up to a year.
-- Removing it under Settings → Screens signs it out at once (that person's other devices
-  stay signed in); so does that person leaving the family. A screen that's signed out
-  shows a new code rather than asking for a password.
+- The screen becomes **its own member** of the family, named as you called it ("Kitchen"),
+  with a parent's rights (it can check the children's jobs, see the Inbox, change the
+  week). No password is typed on it, and none exists. Its chats are its own; **Tasks**
+  shows **Everyone**'s tasks rather than its own. It isn't one of the family's people: no
+  row on the week, no column on the board, not someone you assign tasks to. It stays
+  signed in for up to a year.
+- Removing it under Settings → Screens signs it out at once and removes its member. A
+  screen that's signed out shows a new code rather than asking for a password.
 
 ### Use Jarvis from other AI apps (MCP)
 

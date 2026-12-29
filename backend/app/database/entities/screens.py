@@ -19,14 +19,19 @@ from app.database.base import Base, created_at_column, uuid_pk
 
 
 class Screen(Base):
-    """A screen a grown-up added (the kitchen iPad). It is signed in as that person, with a
-    long session of its own; removing it here ends that session at once."""
+    """A screen a grown-up added (the kitchen iPad). It is its own hidden member of the
+    family, signed in with a long session; removing it ends that and the member."""
 
     __tablename__ = "screens"
     __table_args__ = (
         UniqueConstraint("tenant_id", "id"),
         ForeignKeyConstraint(
             ["tenant_id", "created_by_membership_id"],
+            ["tenant_memberships.tenant_id", "tenant_memberships.id"],
+            ondelete="CASCADE",
+        ),
+        ForeignKeyConstraint(
+            ["tenant_id", "membership_id"],
             ["tenant_memberships.tenant_id", "tenant_memberships.id"],
             ondelete="CASCADE",
         ),
@@ -38,6 +43,8 @@ class Screen(Base):
     )
     name: Mapped[str] = mapped_column(String(60), nullable=False)
     created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    # The screen's own (hidden) member: who it is signed in as.
+    membership_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     # The signed-in session the screen collected (after a grown-up approved it).
     session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = created_at_column()

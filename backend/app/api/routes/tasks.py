@@ -37,6 +37,7 @@ async def my_membership(ctx: CurrentTenant) -> MyMembershipOut:
         role_key=ctx.role_key,
         is_owner=ctx.is_owner,
         is_child=ctx.is_child,
+        is_screen=ctx.is_screen,
         permissions=sorted(ctx.permissions),
         guardian_of=sorted(ctx.guardian_of),
     )

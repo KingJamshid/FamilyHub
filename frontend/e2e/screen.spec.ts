@@ -48,8 +48,8 @@ test("a kitchen screen is added with a code and shows the family's day", async (
   await parent.getByRole("button", { name: "Add screen" }).click();
   await expect(parent.getByText("Added “Kitchen”")).toBeVisible();
 
-  // The screen is signed in (as the grown-up) and opens the kitchen board, menu and all.
-  await expect(wall).toHaveURL(/\/board$/, { timeout: 15_000 });
+  // The screen is signed in as its own member and opens the kitchen board, menu and all.
+  await expect(wall).toHaveURL(/\/dashboard$/, { timeout: 15_000 });
   await expect(wall.getByRole("region", { name: "Next" })).toBeVisible();
   await expect(wall.getByRole("region", { name: "Dinner tonight" })).toBeVisible();
   const jobs = wall.getByRole("region", { name: "Family jobs" });
@@ -62,8 +62,13 @@ test("a kitchen screen is added with a code and shows the family's day", async (
 
   // The rest of the app is a tap away.
   await wall.getByRole("link", { name: "Tasks", exact: true }).first().click();
-  await expect(wall.getByRole("heading", { name: "Mine" })).toBeVisible();
-  await wall.getByRole("link", { name: "Kitchen" }).click();
+  // The Kitchen has no tasks of its own: everyone's, including the job it ticked.
+  await expect(wall.getByRole("heading", { name: "Everyone" })).toBeVisible();
+  await expect(wall.getByRole("button", { name: "Show done (1)" })).toBeVisible(); // Feed the cat
+  // No "Kitchen" item: its Dashboard is the board, and there's no "Mine".
+  await expect(wall.getByRole("link", { name: "Kitchen" })).toHaveCount(0);
+  await expect(wall.getByRole("button", { name: "Mine" })).toHaveCount(0);
+  await wall.getByRole("link", { name: "Dashboard" }).click();
   await expect(wall.getByRole("region", { name: "Family jobs" })).toBeVisible();
 
   // Removing it signs it out: back to a code, not a password.

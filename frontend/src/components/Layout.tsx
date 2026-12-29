@@ -121,8 +121,9 @@ export default function Layout() {
   const navigate = useNavigate();
   const isChild = Boolean(membership?.is_child);
   const path = useLocation().pathname;
-  // The kitchen board uses the whole window under the menu, edge to edge.
-  const board = path.startsWith("/board");
+  // A screen in the house (the Kitchen): its dashboard is the kitchen board, which uses
+  // the whole window under the menu, edge to edge.
+  const board = Boolean(membership?.is_screen) && path.startsWith("/dashboard");
   const fill = path.startsWith("/chat") || board;
   // Parents review what Jarvis found in the family mailbox (ADR 0010).
   const canReview = !isChild && Boolean(membership?.permissions.includes("tasks.assign"));
@@ -137,7 +138,6 @@ export default function Layout() {
     { to: "/chat", label: "Chat" },
     { to: "/tasks", label: "Tasks" },
     { to: "/week", label: "This week" },
-    { to: "/board", label: "Kitchen" },
     ...(canReview ? [{ to: "/inbox", label: "Inbox" }] : []),
     { to: "/knowledge", label: "Knowledge" },
     ...(isChild ? [] : [{ to: "/settings", label: "Settings" }]),

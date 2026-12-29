@@ -320,6 +320,7 @@ async def family_names(engine: Any, ctx: Any) -> list[str]:
                 .where(
                     TenantMembership.tenant_id == ctx.tenant_id,
                     TenantMembership.status == "active",
+                    TenantMembership.is_screen.is_(False),
                 )
             )
         ).scalars()
