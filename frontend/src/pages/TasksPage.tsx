@@ -116,9 +116,9 @@ export default function TasksPage() {
     : [];
   const familyList = groups.shared.find((l) => l.can_write);
   const showList = selected === ASSIGNED || Boolean(personId);
-  // Wait for the default lists, so the sheet always has somewhere to put a task.
+  // The sheet waits for the default lists before adding, so a task always has a list.
   const listsReady = defaults.isSuccess && Boolean(lists.data) && !lists.isFetching;
-  const canAdd = listsReady && (!selectedList || selectedList.can_write);
+  const canAdd = !selectedList || selectedList.can_write;
 
   /** Where the phone sheet puts a task: the open list, else as the desktop forms do. */
   function listFor(assignee: string) {
@@ -214,6 +214,28 @@ export default function TasksPage() {
         }
       >
         <div className="space-y-4">
+          {/* Phones: one clear button opens the "New task" sheet. */}
+          {canAdd && (
+            <button
+              type="button"
+              onClick={() => setAdding(true)}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-base font-semibold text-white md:hidden"
+            >
+              <svg
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2.5"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              {person ? `Add a task for ${person.display_name.split(" ")[0]}` : "Add a task"}
+            </button>
+          )}
           <div className="hidden space-y-4 empty:hidden md:block">
             {person && (
               <NewTaskForm
@@ -258,27 +280,6 @@ export default function TasksPage() {
         </div>
       </Card>
 
-      {canAdd && (
-        <button
-          type="button"
-          aria-label="Add a task"
-          onClick={() => setAdding(true)}
-          className="fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-30 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg md:hidden"
-        >
-          <svg
-            width="26"
-            height="26"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
-        </button>
-      )}
       {adding && (
         <AddTaskSheet
           members={members.data ?? []}
@@ -292,6 +293,7 @@ export default function TasksPage() {
                 : undefined)
           }
           listFor={listFor}
+          ready={listsReady}
           onClose={() => setAdding(false)}
         />
       )}

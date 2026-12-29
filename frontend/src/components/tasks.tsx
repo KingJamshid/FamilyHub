@@ -350,12 +350,15 @@ export function AddTaskSheet({
   canAssign,
   defaultAssignee,
   listFor,
+  ready = true,
   onClose,
 }: {
   members: Member[];
   canAssign: boolean;
   defaultAssignee?: string;
   listFor: (assignee: string) => TaskList | undefined;
+  /** False while the lists are still loading: adding waits for them. */
+  ready?: boolean;
   onClose: () => void;
 }) {
   const invalidate = useTaskInvalidation();
@@ -383,7 +386,7 @@ export function AddTaskSheet({
 
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (title.trim()) create.mutate();
+    if (title.trim() && ready) create.mutate();
   }
 
   const chip = (active: boolean) =>
@@ -530,7 +533,7 @@ export function AddTaskSheet({
         <ErrorText error={create.error} />
         <button
           type="submit"
-          disabled={create.isPending || !title.trim()}
+          disabled={create.isPending || !title.trim() || !ready}
           className="mb-3 h-12 w-full rounded-xl bg-indigo-600 text-base font-semibold text-white disabled:bg-indigo-300"
         >
           {create.isPending
