@@ -203,7 +203,10 @@ export function listTasks(query: TaskQuery = {}): Promise<Task[]> {
 export interface NewTask {
   list_id?: string;
   title: string;
+  description?: string;
   assignee_membership_id?: string;
+  /** Several people: one shared task any of them can mark done. */
+  assignee_membership_ids?: string[];
   due_at?: string;
   recurrence_rule?: string;
   requires_review?: boolean;
@@ -211,6 +214,18 @@ export interface NewTask {
 
 export const createTask = (task: NewTask) =>
   apiRequest<Task>("/api/v1/tasks", { method: "POST", body: task });
+
+/** Only the fields given change; null clears one (e.g. no due date). */
+export interface TaskChanges {
+  title?: string;
+  description?: string;
+  /** Replaces everyone it's for. */
+  assignee_membership_ids?: string[];
+  due_at?: string | null;
+  recurrence_rule?: string | null;
+}
+export const updateTask = (taskId: string, changes: TaskChanges) =>
+  apiRequest<Task>(`/api/v1/tasks/${enc(taskId)}`, { method: "PATCH", body: changes });
 export const setTaskStatus = (taskId: string, status: TaskStatus, note?: string) =>
   apiRequest<Task>(`/api/v1/tasks/${enc(taskId)}/status`, {
     method: "POST",

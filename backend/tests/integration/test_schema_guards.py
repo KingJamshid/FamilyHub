@@ -33,6 +33,7 @@ FORCED_RLS = {
     "task_list_members",
     "tasks",
     "task_events",
+    "task_assignees",
     "reminders",
     "approvals",
     "conversations",

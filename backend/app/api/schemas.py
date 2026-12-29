@@ -337,6 +337,8 @@ class CreateTaskRequest(RequestModel):
     title: str = Field(min_length=1, max_length=200)
     description: str = Field(default="", max_length=5000)
     assignee_membership_id: uuid.UUID | None = None
+    # Several people (one shared task); the single field above is the same as one.
+    assignee_membership_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
     priority: str = Field(default="normal", pattern=r"^(low|normal|high|urgent)$")
     due_at: datetime | None = None
     starts_at: datetime | None = None
@@ -350,6 +352,8 @@ class UpdateTaskRequest(RequestModel):
     title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = Field(default=None, max_length=5000)
     assignee_membership_id: uuid.UUID | None = None
+    # Replaces everyone it's for ([] for no one).
+    assignee_membership_ids: list[uuid.UUID] | None = Field(default=None, max_length=20)
     priority: str | None = Field(default=None, pattern=r"^(low|normal|high|urgent)$")
     due_at: datetime | None = None
     starts_at: datetime | None = None
@@ -373,6 +377,11 @@ class TaskNoteRequest(RequestModel):
     note: str = Field(min_length=1, max_length=2000)
 
 
+class TaskPersonOut(BaseModel):
+    membership_id: uuid.UUID
+    name: str
+
+
 class TaskOut(BaseModel):
     id: uuid.UUID
     task_list_id: uuid.UUID
@@ -384,6 +393,8 @@ class TaskOut(BaseModel):
     created_by_membership_id: uuid.UUID
     assignee_membership_id: uuid.UUID | None
     assignee_name: str | None
+    # Everyone it's for, main person first.
+    assignees: list["TaskPersonOut"] = []
     due_at: datetime | None
     starts_at: datetime | None
     completed_at: datetime | None

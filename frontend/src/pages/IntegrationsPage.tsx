@@ -246,23 +246,6 @@ function ConnectCalendar({ app, outlook }: { app: CardProps["app"]; outlook: boo
   );
 }
 
-function Upcoming() {
-  const events = useQuery({ queryKey: ["calendar"], queryFn: () => jarvis.calendarText(7) });
-  return (
-    <div className="mt-5 border-t border-slate-100 pt-4">
-      <h3 className="mb-2 text-sm font-medium text-slate-800">Next 7 days</h3>
-      {events.isPending ? (
-        <Spinner />
-      ) : (
-        <pre className="whitespace-pre-wrap font-sans text-sm text-slate-700">
-          {events.data?.text}
-        </pre>
-      )}
-      <ErrorText error={events.error} />
-    </div>
-  );
-}
-
 function CalendarCard({ family, connections, canConnect, app }: CardProps) {
   const [another, setAnother] = useState(false);
   const calendar = connections.find((c) => c.id === family.calendar?.id);
@@ -301,7 +284,6 @@ function CalendarCard({ family, connections, canConnect, app }: CardProps) {
           )}
           <FamilyCalendars family={family} />
           {family.can_manage && <DefaultCalendar />}
-          <Upcoming />
         </>
       ) : canConnect ? (
         <ConnectCalendar app={app} outlook={hasOutlook} />

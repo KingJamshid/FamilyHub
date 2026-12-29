@@ -226,3 +226,45 @@ async def test_guardian_creates_extra_list_for_child(world: World) -> None:
     assert list_id in eve_lists
     assert list_id not in dan_lists
     assert denied.status_code == 403
+
+
+async def test_a_task_for_several_people(world: World) -> None:
+    """One shared task: in each person's list, any of them can finish it, and only its
+    people (and a guardian of a child on it) see it outside the list's own readers."""
+    dan, bob = str(world.dan.membership_id), str(world.bob.membership_id)
+    async with world.client() as client:
+        created = await client.post(
+            "/api/v1/tasks",
+            # Alice's private list: Bob sees it only as its second person.
+            json={
+                "list_id": str(world.lists["alice"]),
+                "title": "Pack for the trip",
+                "assignee_membership_ids": [dan, bob],
+            },
+            headers=world.alice.headers,
+        )
+        assert created.status_code == 201, created.text
+        task = created.json()
+        assert [p["name"] for p in task["assignees"]] == ["Dan", "Bob"]
+        assert task["assignee_membership_id"] == dan  # the main person
+
+        for actor, member in ((world.bob, bob), (world.dan, dan)):
+            mine = await client.get(
+                "/api/v1/tasks", params={"assignee_id": member}, headers=actor.headers
+            )
+            assert task["id"] in {t["id"] for t in mine.json()}
+        # Eve isn't on it and it isn't in a list she can read.
+        assert (await _status(client, world.eve, task["id"], "in_progress")).status_code == 404
+
+        # Changing who it's for: Dan comes off it and can no longer see it.
+        edited = await client.patch(
+            f"/api/v1/tasks/{task['id']}",
+            json={"assignee_membership_ids": [bob], "recurrence_rule": None},
+            headers=world.alice.headers,
+        )
+        assert [p["name"] for p in edited.json()["assignees"]] == ["Bob"]
+        assert (await _status(client, world.dan, task["id"], "in_progress")).status_code == 404
+
+        done = await _status(client, world.bob, task["id"], "completed")
+    assert done.status_code == 200
+    assert done.json()["status"] in ("completed", "needs_review")

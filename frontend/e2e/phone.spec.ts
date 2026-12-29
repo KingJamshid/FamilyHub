@@ -38,7 +38,7 @@ test("the app works on a small phone", async ({ page }) => {
 
   // Tasks: a "+" opens the sheet; one tap for when.
   await tabs.getByRole("link", { name: "Tasks" }).click();
-  await expect(page.getByRole("button", { name: "Assigned to me" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mine" })).toBeVisible();
   await page.getByRole("button", { name: "Add a task" }).click();
   const sheet = page.getByRole("dialog", { name: "New task" });
   await sheet.getByLabel("What needs doing?").fill("Renew the car tax");

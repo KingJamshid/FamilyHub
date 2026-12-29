@@ -1,13 +1,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { AddTaskSheet, NewTaskForm, TaskListView } from "../components/tasks";
+import { TaskListView, TaskSheet } from "../components/tasks";
 import { Card, ErrorText, Spinner } from "../components/ui";
 import * as jarvis from "../services/jarvis";
 import { useAuth } from "../stores/auth";
 import type { Task, TaskList } from "../types/api";
 
-const ASSIGNED = "__assigned";
+const MINE = "__mine";
 const PERSON = "person:"; // a family member's tasks, across every list
 const CLOSED: Task["status"][] = ["completed", "cancelled", "archived"];
 
@@ -43,9 +43,6 @@ function groupLists(lists: TaskList[], myMembershipId: string | undefined) {
     shared: lists.filter(
       (l) => l.visibility === "family_shared" || l.visibility === "shared_with_users",
     ),
-    children: lists.filter(
-      (l) => l.visibility === "guardians" && l.owner_membership_id !== myMembershipId,
-    ),
   };
 }
 
@@ -73,11 +70,23 @@ function ListButton({
   );
 }
 
+/** Tasks in any of these views, once each. */
+function merged(groups: Task[][]): Task[] {
+  const seen = new Map<string, Task>();
+  for (const task of groups.flat()) seen.set(task.id, task);
+  return [...seen.values()].sort((a, b) => (a.due_at ?? "9999").localeCompare(b.due_at ?? "9999"));
+}
+
+/**
+ * Tasks: Mine (for me, or in my own lists), each family member's (parents), and the
+ * shared lists. One "Add a task" button opens the task sheet; each task can be edited.
+ */
 export default function TasksPage() {
   const { activeMembership, membership, can } = useAuth();
   const tenantId = activeMembership?.tenant_id;
+  const me = membership?.membership_id;
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState<string>(ASSIGNED);
+  const [selected, setSelected] = useState<string>(MINE);
   const [adding, setAdding] = useState(false);
 
   // Create the personal and family lists on first visit (idempotent on the server).
@@ -92,21 +101,27 @@ export default function TasksPage() {
 
   const lists = useQuery({ queryKey: ["tasks", "lists", tenantId], queryFn: jarvis.listTaskLists });
   const members = useQuery({ queryKey: ["members", tenantId], queryFn: jarvis.listMembers });
+  const groups = groupLists(lists.data ?? [], me);
+  const myLists = groups.mine.map((l) => l.id);
   const selectedList = lists.data?.find((l) => l.id === selected);
   const personId = selected.startsWith(PERSON) ? selected.slice(PERSON.length) : null;
   const person = members.data?.find((m) => m.membership_id === personId);
   const tasks = useQuery({
-    queryKey: ["tasks", "items", tenantId, selected],
-    queryFn: () =>
-      selected === ASSIGNED
-        ? jarvis.listTasks({ assigneeId: membership?.membership_id, includeClosed: true })
+    queryKey: ["tasks", "items", tenantId, selected, myLists.join(",")],
+    queryFn: async () =>
+      selected === MINE
+        ? merged(
+            await Promise.all([
+              jarvis.listTasks({ assigneeId: me, includeClosed: true }),
+              ...myLists.map((id) => jarvis.listTasks({ listId: id, includeClosed: true })),
+            ]),
+          )
         : personId
           ? jarvis.listTasks({ assigneeId: personId, includeClosed: true })
           : jarvis.listTasks({ listId: selected, includeClosed: true }),
     enabled: Boolean(membership),
   });
 
-  const groups = groupLists(lists.data ?? [], membership?.membership_id);
   const open = (tasks.data ?? []).filter((t) => !CLOSED.includes(t.status));
   const done = (tasks.data ?? []).filter((t) => CLOSED.includes(t.status));
   const canAssign = can("tasks.assign");
@@ -115,19 +130,26 @@ export default function TasksPage() {
     ? (members.data ?? []).filter((m) => !m.is_me && m.status === "active")
     : [];
   const familyList = groups.shared.find((l) => l.can_write);
-  const showList = selected === ASSIGNED || Boolean(personId);
+  const showList = selected === MINE || Boolean(personId);
   // The sheet waits for the default lists before adding, so a task always has a list.
   const listsReady = defaults.isSuccess && Boolean(lists.data) && !lists.isFetching;
   const canAdd = !selectedList || selectedList.can_write;
 
-  /** Where the phone sheet puts a task: the open list, else as the desktop forms do. */
-  function listFor(assignee: string) {
+  /** Where a new task goes: the open list; a lone child's own list; my own list for me
+   * alone (or no one); otherwise the family list everyone on it can see. */
+  function listFor(chosen: string[]) {
     if (selectedList) return selectedList;
-    const who = members.data?.find((m) => m.membership_id === assignee);
-    if (who?.is_child) return undefined; // a child's tasks go in the child's own list
-    if (!who || who.is_me) return groups.mine[0] ?? familyList;
+    const who = (members.data ?? []).filter((m) => chosen.includes(m.membership_id));
+    if (who.length === 1 && who[0]?.is_child) return undefined;
+    if (who.every((m) => m.is_me)) return groups.mine[0] ?? familyList;
     return familyList;
   }
+
+  const title = selectedList
+    ? selectedList.name
+    : person
+      ? `${person.display_name}'s tasks`
+      : "Mine";
 
   return (
     <div className="grid gap-4 md:grid-cols-[220px_1fr] md:gap-6">
@@ -136,11 +158,7 @@ export default function TasksPage() {
         className="-mx-4 flex gap-2 overflow-x-auto px-4 [scrollbar-width:none] md:mx-0 md:block md:space-y-4 md:px-0"
       >
         <div className="contents md:block">
-          <ListButton
-            label="Assigned to me"
-            active={selected === ASSIGNED}
-            onSelect={() => setSelected(ASSIGNED)}
-          />
+          <ListButton label="Mine" active={selected === MINE} onSelect={() => setSelected(MINE)} />
         </div>
         {people.length > 0 && (
           <div className="contents md:block">
@@ -150,24 +168,9 @@ export default function TasksPage() {
             {people.map((m) => (
               <ListButton
                 key={m.membership_id}
-                label={m.display_name}
+                label={m.display_name.split(" ")[0] ?? m.display_name}
                 active={selected === PERSON + m.membership_id}
                 onSelect={() => setSelected(PERSON + m.membership_id)}
-              />
-            ))}
-          </div>
-        )}
-        {groups.mine.length > 0 && (
-          <div className="contents md:block">
-            <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
-              Mine
-            </p>
-            {groups.mine.map((l) => (
-              <ListButton
-                key={l.id}
-                label={l.name}
-                active={selected === l.id}
-                onSelect={() => setSelected(l.id)}
               />
             ))}
           </div>
@@ -175,7 +178,7 @@ export default function TasksPage() {
         {groups.shared.length > 0 && (
           <div className="contents md:block">
             <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
-              Shared
+              Shared lists
             </p>
             {groups.shared.map((l) => (
               <ListButton
@@ -187,43 +190,20 @@ export default function TasksPage() {
             ))}
           </div>
         )}
-        {groups.children.length > 0 && (
-          <div className="contents md:block">
-            <p className="hidden px-3 text-xs font-semibold uppercase text-slate-400 md:block">
-              Children
-            </p>
-            {groups.children.map((l) => (
-              <ListButton
-                key={l.id}
-                label={`${l.owner_name ?? ""}: ${l.name}`}
-                active={selected === l.id}
-                onSelect={() => setSelected(l.id)}
-              />
-            ))}
-          </div>
-        )}
       </nav>
 
-      <Card
-        title={
-          selectedList
-            ? selectedList.name
-            : person
-              ? `${person.display_name}'s tasks`
-              : "Assigned to me"
-        }
-      >
+      <Card title={title}>
         <div className="space-y-4">
-          {/* Phones: one clear button opens the "New task" sheet. */}
           {canAdd && (
+            // Phones: a round + above the tab bar. Computers: a labelled button.
             <button
               type="button"
               onClick={() => setAdding(true)}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 text-base font-semibold text-white md:hidden"
+              className="fixed right-4 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-30 flex h-14 w-14 items-center justify-center gap-2 rounded-full bg-indigo-600 font-semibold text-white shadow-lg hover:bg-indigo-700 md:static md:h-10 md:w-auto md:rounded-xl md:px-4 md:text-sm md:shadow-none"
             >
               <svg
-                width="20"
-                height="20"
+                width="22"
+                height="22"
                 viewBox="0 0 24 24"
                 fill="none"
                 stroke="currentColor"
@@ -233,33 +213,11 @@ export default function TasksPage() {
               >
                 <path d="M12 5v14M5 12h14" />
               </svg>
-              {person ? `Add a task for ${person.display_name.split(" ")[0]}` : "Add a task"}
+              <span className="sr-only md:not-sr-only">
+                {person ? `Add a task for ${person.display_name.split(" ")[0]}` : "Add a task"}
+              </span>
             </button>
           )}
-          <div className="hidden space-y-4 empty:hidden md:block">
-            {person && (
-              <NewTaskForm
-                key={`person-form:${person.membership_id}`}
-                list={person.is_child ? undefined : familyList}
-                members={members.data ?? []}
-                canAssign={canAssign}
-                defaultAssignee={person.membership_id}
-              />
-            )}
-            {selectedList?.can_write && (
-              <NewTaskForm
-                key={`list-form:${selectedList.id}`}
-                list={selectedList}
-                members={members.data ?? []}
-                canAssign={canAssign}
-                defaultAssignee={
-                  selectedList.visibility === "guardians"
-                    ? (selectedList.owner_membership_id ?? undefined)
-                    : undefined
-                }
-              />
-            )}
-          </div>
           {selectedList && !selectedList.can_write && (
             <p className="text-sm text-slate-500">You can view this list but not add to it.</p>
           )}
@@ -269,8 +227,8 @@ export default function TasksPage() {
             tasks={tasks.data && open}
             showList={showList}
             empty={
-              selected === ASSIGNED
-                ? "Nothing assigned to you right now."
+              selected === MINE
+                ? "Nothing for you right now."
                 : person
                   ? `${person.display_name} is all caught up.`
                   : "No tasks yet."
@@ -281,16 +239,9 @@ export default function TasksPage() {
       </Card>
 
       {adding && (
-        <AddTaskSheet
-          members={members.data ?? []}
-          canAssign={canAssign}
-          defaultAssignee={
-            person?.membership_id ??
-            (selectedList?.visibility === "guardians"
-              ? (selectedList.owner_membership_id ?? undefined)
-              : selected === ASSIGNED && canAssign
-                ? membership?.membership_id
-                : undefined)
+        <TaskSheet
+          defaultPeople={
+            person ? [person.membership_id] : selected === MINE && canAssign && me ? [me] : []
           }
           listFor={listFor}
           ready={listsReady}

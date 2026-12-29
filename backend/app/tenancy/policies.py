@@ -14,6 +14,7 @@ from app.database.entities import (
     Fact,
     Memory,
     Task,
+    TaskAssignee,
     TaskList,
     TaskListMember,
     Vault,
@@ -141,12 +142,17 @@ def task_read_clause(ctx: TenantContext) -> ColumnElement[bool]:
         .where(TaskList.id == Task.task_list_id, task_list_read_clause(ctx))
         .correlate_except(TaskList)
     )
+    people = [ctx.membership_id, *ctx.guardian_of]
     rules: list[ColumnElement[bool]] = [
         visible_list,
-        Task.assignee_membership_id == ctx.membership_id,
+        Task.assignee_membership_id.in_(people),
+        # One of its several people (TaskAssignee).
+        exists(
+            select(TaskAssignee.task_id).where(
+                TaskAssignee.task_id == Task.id, TaskAssignee.membership_id.in_(people)
+            )
+        ),
     ]
-    if ctx.guardian_of:
-        rules.append(Task.assignee_membership_id.in_(ctx.guardian_of))
     return and_(Task.tenant_id == ctx.tenant_id, or_(*rules))
 
 

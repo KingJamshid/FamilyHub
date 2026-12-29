@@ -6,6 +6,7 @@ children's), and a child can't assign to others. Low risk: tasks stay inside Jar
 Times are local to the family's time zone.
 """
 
+import re
 import uuid
 from datetime import datetime
 
@@ -40,7 +41,9 @@ def _local(at: datetime, tz: str) -> datetime:
 def _line(view: tasks.TaskView, tz: str) -> str:
     t = view.task
     parts = [f"- [{STATUS_WORDS.get(t.status, t.status)}] {t.title}", f"list: {view.list_name}"]
-    if view.assignee_name:
+    if view.people:
+        parts.append("for " + " and ".join(name for _, name in view.people))
+    elif view.assignee_name:
         parts.append(f"for {view.assignee_name}")
     if t.due_at is not None:
         parts.append(f"due {t.due_at.astimezone(zone(tz)):%a %d %b %H:%M}")
@@ -93,13 +96,20 @@ TASKS_LIST = ToolDefinition(
 )
 
 
+def _names(text: str) -> list[str]:
+    """'Sam and Alex', 'Sam, Alex & Jo' -> each name."""
+    return [n.strip() for n in re.split(r",|&|\band\b", text) if n.strip()]
+
+
 class CreateArgs(ToolArgs):
     title: str = Field(min_length=1, max_length=200, description="What needs doing")
     due: datetime | None = Field(
         default=None, description="When it's due, in local time, e.g. 2027-01-08T09:00"
     )
     for_person: str | None = Field(
-        default=None, max_length=80, description="A family member's name, to assign it to them"
+        default=None,
+        max_length=200,
+        description="Who it's for: a family member's name, or several ('Sam and Alex')",
     )
     list_name: str | None = Field(
         default=None, max_length=120, description="A task list's name; default: the family list"
@@ -126,13 +136,14 @@ async def _choose_list(
 async def create(tool_ctx: ToolContext, args: CreateArgs) -> ToolResult:
     ctx = tool_ctx.ctx
     async with tenant_transaction(tool_ctx.engine, ctx) as session:
-        assignee: uuid.UUID | None = None
-        if args.for_person:
-            assignee = await find_member(session, ctx, args.for_person)
-            if assignee is None:
+        people: list[uuid.UUID] = []
+        for name in _names(args.for_person or ""):
+            person = await find_member(session, ctx, name)
+            if person is None:
                 return ToolResult.error(
-                    "UNKNOWN_PERSON", f"There's no one called “{args.for_person}” in the family."
+                    "UNKNOWN_PERSON", f"There's no one called “{name}” in the family."
                 )
+            people.append(person)
         list_id = await _choose_list(session, tool_ctx, args.list_name)
         if list_id is None:
             return ToolResult.error(
@@ -149,7 +160,7 @@ async def create(tool_ctx: ToolContext, args: CreateArgs) -> ToolResult:
                 list_id=list_id,
                 title=args.title,
                 description=args.notes,
-                assignee_membership_id=assignee,
+                assignee_membership_ids=people,
                 due_at=_local(args.due, tz) if args.due else None,
             )
         except AppError as exc:

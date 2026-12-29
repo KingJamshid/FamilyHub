@@ -22,7 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
 from app.config.settings import Settings
-from app.database.entities import Reminder, Task, Tenant, TenantMembership, User
+from app.database.entities import Reminder, Task, TaskAssignee, Tenant, TenantMembership, User
 from app.messaging.bridges import Channels
 from app.messaging.delivery import deliver
 from app.scheduler.jobs import enqueue
@@ -267,7 +267,14 @@ async def _tasks_due(
             select(Task.title, Task.due_at)
             .where(
                 Task.tenant_id == ctx.tenant_id,
-                Task.assignee_membership_id == ctx.membership_id,
+                or_(
+                    Task.assignee_membership_id == ctx.membership_id,
+                    Task.id.in_(
+                        select(TaskAssignee.task_id).where(
+                            TaskAssignee.membership_id == ctx.membership_id
+                        )
+                    ),
+                ),
                 Task.status.not_in(("completed", "cancelled", "archived")),
                 Task.due_at >= start,
                 Task.due_at < start + timedelta(days=1),

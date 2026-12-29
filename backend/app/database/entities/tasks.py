@@ -154,6 +154,28 @@ class Task(Base):
     updated_at: Mapped[datetime] = updated_at_column()
 
 
+class TaskAssignee(Base):
+    """Everyone a task is for. One shared task: it shows in each person's list and any of
+    them can mark it done. The first is also `Task.assignee_membership_id` (the main
+    person: reminders, a child's review)."""
+
+    __tablename__ = "task_assignees"
+    __table_args__ = (
+        PrimaryKeyConstraint("task_id", "membership_id"),
+        ForeignKeyConstraint(
+            ["tenant_id", "task_id"], ["tasks.tenant_id", "tasks.id"], ondelete="CASCADE"
+        ),
+        _membership_fk("membership_id"),
+        Index("ix_task_assignees_member", "tenant_id", "membership_id"),
+    )
+
+    tenant_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    task_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
+    position: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    created_at: Mapped[datetime] = created_at_column()
+
+
 class TaskEvent(Base):
     """Append-only task history: status changes, assignments, reviews and notes."""
 

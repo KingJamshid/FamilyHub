@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 
 import * as jarvis from "../services/jarvis";
-import type { Member, Task, TaskList } from "../types/api";
+import type { Task, TaskList } from "../types/api";
 import { useAuth } from "../stores/auth";
 import EmailPanel from "./InboxEmail";
 import { Button, ErrorText } from "./ui";
@@ -100,6 +100,7 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
   const invalidate = useTaskInvalidation();
   const { membership } = useAuth();
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState(false);
   const [showEmail, setShowEmail] = useState(false);
   // Parents can read the email a task came from (it's read from the mailbox when opened).
   const fromEmail = task.inbox_source === "email" && task.inbox_item_id && !membership?.is_child;
@@ -129,7 +130,11 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
           <p className="mt-0.5 text-xs text-slate-500">
             {[
               showList ? task.list_name : null,
-              task.assignee_name ? `for ${task.assignee_name}` : null,
+              task.assignees.length > 0
+                ? `for ${task.assignees.map((p) => p.name.split(" ")[0]).join(", ")}`
+                : task.assignee_name
+                  ? `for ${task.assignee_name}`
+                  : null,
               due ? `due ${due}` : null,
               repeat,
             ]
@@ -154,6 +159,15 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
           )}
         </div>
         <div className="flex shrink-0 flex-wrap justify-end gap-2">
+          {task.can_edit && (
+            <Button
+              variant="secondary"
+              aria-label={`Edit “${task.title}”`}
+              onClick={() => setEditing(true)}
+            >
+              Edit
+            </Button>
+          )}
           {task.status === "needs_review" && task.can_review && (
             <>
               <Button disabled={busy} onClick={() => review.mutate(true)}>
@@ -197,6 +211,7 @@ export function TaskItem({ task, showList = false }: { task: Task; showList?: bo
       )}
       <ErrorText error={status.error ?? review.error} />
       {open && <TaskHistory task={task} />}
+      {editing && <TaskSheet task={task} onClose={() => setEditing(false)} />}
     </li>
   );
 }
@@ -221,101 +236,6 @@ export function TaskListView({
   );
 }
 
-export function NewTaskForm({
-  list,
-  members,
-  canAssign,
-  defaultAssignee,
-}: {
-  list?: TaskList;
-  members: Member[];
-  canAssign: boolean;
-  defaultAssignee?: string;
-}) {
-  const invalidate = useTaskInvalidation();
-  const [title, setTitle] = useState("");
-  const [assignee, setAssignee] = useState(defaultAssignee ?? "");
-  const [due, setDue] = useState("");
-  const [repeat, setRepeat] = useState("");
-  const create = useMutation({
-    mutationFn: () =>
-      jarvis.createTask({
-        list_id: list?.id,
-        title,
-        assignee_membership_id: assignee || undefined,
-        due_at: due ? new Date(due).toISOString() : undefined,
-        recurrence_rule: repeat || undefined,
-      }),
-    onSuccess: () => {
-      setTitle("");
-      setDue("");
-      setRepeat("");
-      void invalidate();
-    },
-  });
-
-  function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (title.trim()) create.mutate();
-  }
-
-  return (
-    <form className="space-y-2 rounded-lg bg-slate-50 p-3" onSubmit={onSubmit}>
-      <div className="flex gap-2">
-        <input
-          aria-label="New task"
-          className="flex-1 rounded-lg border border-slate-300 px-3 py-2 text-sm"
-          placeholder={list ? `Add a task to ${list.name}…` : "Add a task…"}
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-        />
-        <Button type="submit" disabled={create.isPending || !title.trim()}>
-          Add
-        </Button>
-      </div>
-      <div className="flex flex-wrap gap-2 text-sm">
-        {canAssign && (
-          <select
-            aria-label="Assign to"
-            className="rounded-lg border border-slate-300 bg-white px-2 py-1"
-            value={assignee}
-            onChange={(e) => setAssignee(e.target.value)}
-          >
-            <option value="">Not assigned</option>
-            {members.map((m) => (
-              <option key={m.membership_id} value={m.membership_id}>
-                {m.is_me ? `${m.display_name} (me)` : m.display_name}
-              </option>
-            ))}
-          </select>
-        )}
-        <input
-          aria-label="Due"
-          type="datetime-local"
-          className="rounded-lg border border-slate-300 bg-white px-2 py-1"
-          value={due}
-          onChange={(e) => setDue(e.target.value)}
-        />
-        <select
-          aria-label="Repeat"
-          className="rounded-lg border border-slate-300 bg-white px-2 py-1"
-          value={repeat}
-          onChange={(e) => setRepeat(e.target.value)}
-          disabled={!due}
-          title={due ? undefined : "Set a due date to repeat"}
-        >
-          {REPEATS.map((r) => (
-            <option key={r.label} value={r.rule}>
-              {r.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <ErrorText error={create.error} />
-    </form>
-  );
-}
-
 function initials(name: string): string {
   return name
     .split(/\s+/)
@@ -325,14 +245,21 @@ function initials(name: string): string {
     .join("");
 }
 
+function pad(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+function localValue(day: Date): string {
+  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}T${pad(day.getHours())}:${pad(day.getMinutes())}`;
+}
+
 /** Today 18:00, tomorrow 18:00, or Saturday 10:00, as a datetime-local value. */
 function whenValue(choice: "today" | "tomorrow" | "weekend"): string {
   const day = new Date();
   if (choice === "tomorrow") day.setDate(day.getDate() + 1);
   if (choice === "weekend") day.setDate(day.getDate() + ((6 - day.getDay() + 7) % 7 || 7));
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const hour = choice === "weekend" ? "10:00" : "18:00";
-  return `${day.getFullYear()}-${pad(day.getMonth() + 1)}-${pad(day.getDate())}T${hour}`;
+  day.setHours(choice === "weekend" ? 10 : 18, 0, 0, 0);
+  return localValue(day);
 }
 
 const WHENS = [
@@ -341,52 +268,84 @@ const WHENS = [
   { key: "weekend", label: "At the weekend" },
 ] as const;
 
+function firstName(name: string): string {
+  return name.split(" ")[0] ?? name;
+}
+
 /**
- * The phone's "New task" sheet: what, who it's for (faces, not a dropdown) and when
- * (one tap, or pick a date). `listFor` says where a task for that person goes.
+ * Add or edit a task: what, who it's for (faces; tap several for a shared task), when
+ * (one tap, or pick a date) and whether it repeats. A sheet from the bottom on phones,
+ * a dialog on computers. `listFor` says where a new task for those people goes.
  */
-export function AddTaskSheet({
-  members,
-  canAssign,
-  defaultAssignee,
+export function TaskSheet({
+  task,
+  defaultPeople = [],
   listFor,
   ready = true,
   onClose,
 }: {
-  members: Member[];
-  canAssign: boolean;
-  defaultAssignee?: string;
-  listFor: (assignee: string) => TaskList | undefined;
+  /** The task to edit; none to add a new one. */
+  task?: Task;
+  defaultPeople?: string[];
+  listFor?: (people: string[]) => TaskList | undefined;
   /** False while the lists are still loading: adding waits for them. */
   ready?: boolean;
   onClose: () => void;
 }) {
+  const { activeMembership, can } = useAuth();
   const invalidate = useTaskInvalidation();
-  const [title, setTitle] = useState("");
-  const [assignee, setAssignee] = useState(defaultAssignee ?? "");
-  const [when, setWhen] = useState<string>("");
-  const [due, setDue] = useState("");
-  const [repeat, setRepeat] = useState("");
-  const people = members.filter((m) => m.status === "active");
-  const forName = people.find((m) => m.membership_id === assignee);
-  const create = useMutation({
-    mutationFn: () =>
-      jarvis.createTask({
-        list_id: listFor(assignee)?.id,
+  const members = useQuery({
+    queryKey: ["members", activeMembership?.tenant_id],
+    queryFn: jarvis.listMembers,
+  });
+  const canAssign = can("tasks.assign");
+  const [title, setTitle] = useState(task?.title ?? "");
+  const [notes, setNotes] = useState(task?.description ?? "");
+  const [people, setPeople] = useState<string[]>(
+    task ? task.assignees.map((p) => p.membership_id) : defaultPeople,
+  );
+  const [due, setDue] = useState(task?.due_at ? localValue(new Date(task.due_at)) : "");
+  const [when, setWhen] = useState<string>(task?.due_at ? "pick" : "");
+  const [repeat, setRepeat] = useState(task?.recurrence_rule ?? "");
+  const everyone = (members.data ?? []).filter((m) => m.status === "active");
+  const ordered = [...everyone.filter((m) => m.is_me), ...everyone.filter((m) => !m.is_me)];
+  const chosen = ordered.filter((m) => people.includes(m.membership_id));
+
+  const save = useMutation({
+    mutationFn: () => {
+      const dueAt = due ? new Date(due).toISOString() : null;
+      const rule = due && repeat ? repeat : null;
+      if (task) {
+        return jarvis.updateTask(task.id, {
+          title: title.trim(),
+          description: notes,
+          ...(canAssign ? { assignee_membership_ids: people } : {}),
+          due_at: dueAt,
+          recurrence_rule: rule,
+        });
+      }
+      return jarvis.createTask({
+        list_id: listFor?.(people)?.id,
         title: title.trim(),
-        assignee_membership_id: assignee || undefined,
-        due_at: due ? new Date(due).toISOString() : undefined,
-        recurrence_rule: (due && repeat) || undefined,
-      }),
+        description: notes || undefined,
+        assignee_membership_ids: people.length > 0 ? people : undefined,
+        due_at: dueAt ?? undefined,
+        recurrence_rule: rule ?? undefined,
+      });
+    },
     onSuccess: () => {
       void invalidate();
       onClose();
     },
   });
 
+  function toggle(id: string) {
+    setPeople((now) => (now.includes(id) ? now.filter((p) => p !== id) : [...now, id]));
+  }
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
-    if (title.trim() && ready) create.mutate();
+    if (title.trim() && ready) save.mutate();
   }
 
   const chip = (active: boolean) =>
@@ -395,23 +354,45 @@ export function AddTaskSheet({
         ? "bg-indigo-600 font-semibold text-white"
         : "border border-slate-300 bg-white text-slate-700"
     }`;
+  const heading = task ? "Edit task" : "New task";
+  const action = task
+    ? "Save"
+    : chosen.length === 1 && !chosen[0]?.is_me
+      ? `Add for ${firstName(chosen[0]?.display_name ?? "")}`
+      : chosen.length > 1
+        ? `Add for ${chosen.length} people`
+        : "Add task";
 
   return (
-    <div className="fixed inset-0 z-40 flex flex-col justify-end bg-black/40" onClick={onClose}>
+    <div
+      className="fixed inset-0 z-40 flex flex-col justify-end bg-black/40 md:items-center md:justify-center md:p-6"
+      onClick={onClose}
+    >
       <form
         role="dialog"
-        aria-label="New task"
+        aria-label={heading}
         onSubmit={onSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="pb-safe max-h-[90dvh] space-y-4 overflow-y-auto rounded-t-3xl bg-white px-4 pt-3"
+        className="pb-safe max-h-[90dvh] w-full space-y-4 overflow-y-auto rounded-t-3xl bg-white px-4 pt-3 md:max-w-lg md:rounded-2xl md:p-6"
       >
-        <div className="mx-auto h-1.5 w-10 rounded-full bg-slate-300" aria-hidden="true" />
+        <div
+          className="mx-auto h-1.5 w-10 rounded-full bg-slate-300 md:hidden"
+          aria-hidden="true"
+        />
         <div className="flex items-center justify-between">
           <button type="button" className="text-base text-indigo-600" onClick={onClose}>
             Cancel
           </button>
-          <h2 className="text-base font-semibold text-slate-900">New task</h2>
-          <span className="w-12" />
+          <h2 className="text-base font-semibold text-slate-900">{heading}</h2>
+          {/* Up here too: the phone's keyboard covers the bottom of the sheet. */}
+          <button
+            type="submit"
+            aria-label={`${task ? "Save" : "Add"} (top)`}
+            disabled={save.isPending || !title.trim() || !ready}
+            className="text-base font-semibold text-indigo-600 disabled:text-slate-400"
+          >
+            {task ? "Save" : "Add"}
+          </button>
         </div>
         <input
           aria-label="What needs doing?"
@@ -419,57 +400,51 @@ export function AddTaskSheet({
           placeholder="What needs doing?"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
-          autoFocus
           enterKeyHint="done"
         />
         {canAssign && (
           <div className="space-y-2">
-            <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">For</p>
+            <p className="text-xs font-semibold tracking-wide text-slate-500 uppercase">
+              For <span className="font-normal normal-case">· tap everyone it's for</span>
+            </p>
             <div
-              role="radiogroup"
+              role="group"
               aria-label="For"
-              className="-mx-4 flex gap-3 overflow-x-auto px-4"
+              className="-mx-4 flex gap-3 overflow-x-auto px-4 md:mx-0 md:flex-wrap md:px-0"
             >
-              {[...people.filter((m) => m.is_me), ...people.filter((m) => !m.is_me)].map((m) => (
-                <button
-                  key={m.membership_id}
-                  type="button"
-                  role="radio"
-                  aria-checked={assignee === m.membership_id}
-                  onClick={() => setAssignee(m.membership_id)}
-                  className="flex w-14 shrink-0 flex-col items-center gap-1"
-                >
-                  <span
-                    className={`flex h-12 w-12 items-center justify-center rounded-full text-sm font-semibold ${
-                      assignee === m.membership_id
-                        ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
-                        : "bg-slate-100 text-slate-700"
-                    }`}
+              {ordered.map((m) => {
+                const on = people.includes(m.membership_id);
+                return (
+                  <button
+                    key={m.membership_id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => toggle(m.membership_id)}
+                    className="flex w-14 shrink-0 flex-col items-center gap-1"
                   >
-                    {initials(m.display_name)}
-                  </span>
-                  <span className="w-full truncate text-xs text-slate-700">
-                    {m.is_me ? "Me" : m.display_name.split(" ")[0]}
-                  </span>
-                </button>
-              ))}
-              <button
-                type="button"
-                role="radio"
-                aria-checked={assignee === ""}
-                onClick={() => setAssignee("")}
-                className="flex w-14 shrink-0 flex-col items-center gap-1"
-              >
-                <span
-                  className={`flex h-12 w-12 items-center justify-center rounded-full text-lg ${
-                    assignee === "" ? "bg-indigo-600 text-white" : "bg-slate-100 text-slate-500"
-                  }`}
-                >
-                  ?
-                </span>
-                <span className="text-xs text-slate-700">Anyone</span>
-              </button>
+                    <span
+                      className={`flex h-12 w-12 items-center justify-center rounded-full text-sm font-semibold ${
+                        on
+                          ? "bg-indigo-600 text-white ring-2 ring-indigo-300"
+                          : "bg-slate-100 text-slate-700"
+                      }`}
+                    >
+                      {on ? "✓" : initials(m.display_name)}
+                    </span>
+                    <span className="w-full truncate text-xs text-slate-700">
+                      {m.is_me ? "Me" : firstName(m.display_name)}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
+            <p className="text-xs text-slate-500">
+              {chosen.length === 0
+                ? "Not assigned to anyone yet."
+                : chosen.length === 1
+                  ? `For ${chosen[0]?.is_me ? "you" : (chosen[0]?.display_name ?? "")} · tap another face to share it.`
+                  : `For ${chosen.map((m) => (m.is_me ? "you" : firstName(m.display_name))).join(", ")}: any of them can mark it done.`}
+            </p>
           </div>
         )}
         <div className="space-y-2">
@@ -502,6 +477,18 @@ export function AddTaskSheet({
             >
               Pick a date
             </button>
+            {due && (
+              <button
+                type="button"
+                className={chip(false)}
+                onClick={() => {
+                  setWhen("");
+                  setDue("");
+                }}
+              >
+                No date
+              </button>
+            )}
           </div>
           {when === "pick" && (
             <input
@@ -519,7 +506,7 @@ export function AddTaskSheet({
             <select
               aria-label="Repeat"
               className="bg-transparent text-right text-base text-slate-600"
-              value={repeat}
+              value={REPEATS.some((r) => r.rule === repeat) ? repeat : "custom"}
               onChange={(e) => setRepeat(e.target.value)}
             >
               {REPEATS.map((r) => (
@@ -527,20 +514,28 @@ export function AddTaskSheet({
                   {r.label}
                 </option>
               ))}
+              {!REPEATS.some((r) => r.rule === repeat) && (
+                <option value="custom" disabled>
+                  {describeRule(repeat) ?? "Custom"}
+                </option>
+              )}
             </select>
           </label>
         )}
-        <ErrorText error={create.error} />
+        <textarea
+          aria-label="Notes"
+          className="min-h-20 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-base text-slate-900"
+          placeholder="Notes (optional)"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+        />
+        <ErrorText error={save.error} />
         <button
           type="submit"
-          disabled={create.isPending || !title.trim() || !ready}
-          className="mb-3 h-12 w-full rounded-xl bg-indigo-600 text-base font-semibold text-white disabled:bg-indigo-300"
+          disabled={save.isPending || !title.trim() || !ready}
+          className="mb-3 h-12 w-full rounded-xl bg-indigo-600 text-base font-semibold text-white disabled:bg-indigo-300 md:mb-0"
         >
-          {create.isPending
-            ? "Adding…"
-            : forName && !forName.is_me
-              ? `Add for ${forName.display_name.split(" ")[0]}`
-              : "Add task"}
+          {save.isPending ? "Saving…" : action}
         </button>
       </form>
     </div>

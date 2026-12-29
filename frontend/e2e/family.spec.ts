@@ -45,8 +45,9 @@ test("parent and child complete a chore together", async ({ browser }) => {
   await parent.getByRole("link", { name: "Tasks", exact: true }).first().click();
   await parent.getByRole("button", { name: "Kiddo", exact: true }).click();
   await expect(parent.getByRole("heading", { name: "Kiddo's tasks" })).toBeVisible();
-  await parent.getByLabel("New task").fill("Tidy your room");
-  await parent.getByRole("button", { name: "Add", exact: true }).click();
+  await parent.getByRole("button", { name: "Add a task for Kiddo" }).click();
+  await parent.getByLabel("What needs doing?").fill("Tidy your room");
+  await parent.getByRole("button", { name: "Add for Kiddo" }).click();
   await expect(parent.getByText("Tidy your room")).toBeVisible();
 
   // The child's device joins with the code and completes the chore.
@@ -74,7 +75,7 @@ test("parent and child complete a chore together", async ({ browser }) => {
 
   // Done tasks stay findable on the Tasks page, and can be reopened.
   await parent.getByRole("link", { name: "Tasks", exact: true }).first().click();
-  await parent.getByRole("button", { name: /^Kiddo:/ }).click();
+  await parent.getByRole("button", { name: "Kiddo", exact: true }).click();
   await parent.getByRole("button", { name: "Show done (1)" }).click();
   await expect(parent.getByText("Tidy your room")).toBeVisible();
   await parent.getByRole("button", { name: "Reopen" }).click();

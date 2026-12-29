@@ -173,6 +173,8 @@ export interface Task {
   created_by_membership_id: string;
   assignee_membership_id: string | null;
   assignee_name: string | null;
+  /** Everyone it's for, main person first. */
+  assignees: { membership_id: string; name: string }[];
   due_at: string | null;
   starts_at: string | null;
   completed_at: string | null;

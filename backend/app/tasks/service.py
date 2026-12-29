@@ -4,19 +4,24 @@ The service, not the UI or an LLM, validates assignments, visibility, permission
 status transitions.
 
 Who can do what:
-* read: `task_read_clause` (visible list, or assigned to me / to a child I guard);
+* read: `task_read_clause` (visible list, or for me / for a child I guard);
 * edit details: writers of the task's list, or the task's creator;
-* change status: list writers, the creator, or the assignee;
-* review (approve / send back): the creator or a guardian of the assignee, never the
-  assignee themselves;
+* change status: list writers, the creator, or any of the task's people;
+* review (approve / send back): the creator or a guardian of one of its people, never
+  one of its people themselves;
 * assign to someone else: `tasks.assign` (children don't have it by default).
+
+A task can be for several people (`TaskAssignee`): one shared task, in each of their
+lists, that any of them can mark done. The first is also `Task.assignee_membership_id`.
 """
 
 import uuid
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from typing import cast
 
-from sqlalchemy import select, text
+from sqlalchemy import delete, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.errors import AppError, NotFoundError, PermissionDeniedError
@@ -25,6 +30,7 @@ from app.database.entities import (
     Reminder,
     Role,
     Task,
+    TaskAssignee,
     TaskEvent,
     TaskList,
     TaskListMember,
@@ -51,6 +57,10 @@ TRANSITIONS: dict[str, frozenset[str]] = {
     "cancelled": frozenset({"not_started", "archived"}),
     "archived": frozenset(),
 }
+
+
+# The list shown for a task in a list you can't read (someone's own list).
+SHARED_WITH_YOU = "Shared with you"
 
 
 class InvalidTaskRequestError(AppError):
@@ -82,6 +92,8 @@ class TaskView:
     can_edit: bool
     can_change_status: bool
     can_review: bool
+    # Everyone it's for, main person first: (membership id, display name).
+    people: list[tuple[uuid.UUID, str]] = field(default_factory=list[tuple[uuid.UUID, str]])
 
 
 # --- Lists --------------------------------------------------------------------------
@@ -316,6 +328,58 @@ async def _validate_assignee(
     return role.is_child and assignee_id in ctx.guardian_of
 
 
+async def _validate_people(
+    session: AsyncSession, ctx: TenantContext, people: Sequence[uuid.UUID]
+) -> bool:
+    """Validate each person; True if any is a child of mine (a parent's assignment)."""
+    found = False
+    for person in people:
+        found = await _validate_assignee(session, ctx, person) or found
+    return found
+
+
+def _people(single: uuid.UUID | None, several: Sequence[uuid.UUID] | None) -> list[uuid.UUID]:
+    """One list of people from the single and list forms, in order, without repeats."""
+    return list(dict.fromkeys([*([single] if single else []), *(several or [])]))
+
+
+async def task_people(
+    session: AsyncSession, task_ids: Sequence[uuid.UUID]
+) -> dict[uuid.UUID, list[tuple[uuid.UUID, str]]]:
+    """Each task's people, main person first."""
+    found: dict[uuid.UUID, list[tuple[uuid.UUID, str]]] = {t: [] for t in task_ids}
+    if not task_ids:
+        return found
+    rows = await session.execute(
+        select(TaskAssignee.task_id, TaskAssignee.membership_id, User.display_name)
+        .join(TenantMembership, TenantMembership.id == TaskAssignee.membership_id)
+        .join(User, User.id == TenantMembership.user_id)
+        .where(TaskAssignee.task_id.in_(task_ids))
+        .order_by(TaskAssignee.position, TaskAssignee.created_at)
+    )
+    for task_id, membership_id, name in rows:
+        found[task_id].append((membership_id, name))
+    return found
+
+
+async def _ids_of(session: AsyncSession, task: Task) -> list[uuid.UUID]:
+    return [m for m, _ in (await task_people(session, [task.id]))[task.id]]
+
+
+async def _set_people(
+    session: AsyncSession, ctx: TenantContext, task: Task, people: Sequence[uuid.UUID]
+) -> None:
+    await session.execute(delete(TaskAssignee).where(TaskAssignee.task_id == task.id))
+    for position, person in enumerate(people):
+        session.add(
+            TaskAssignee(
+                tenant_id=ctx.tenant_id, task_id=task.id, membership_id=person, position=position
+            )
+        )
+    task.assignee_membership_id = people[0] if people else None
+    await session.flush()
+
+
 async def create_task(
     session: AsyncSession,
     ctx: TenantContext,
@@ -324,6 +388,7 @@ async def create_task(
     title: str,
     description: str = "",
     assignee_membership_id: uuid.UUID | None = None,
+    assignee_membership_ids: Sequence[uuid.UUID] | None = None,
     priority: str = "normal",
     due_at: datetime | None = None,
     starts_at: datetime | None = None,
@@ -334,12 +399,13 @@ async def create_task(
 ) -> Task:
     if priority not in PRIORITIES:
         raise InvalidTaskRequestError("Unknown priority.")
-    parent_assignment = await _validate_assignee(session, ctx, assignee_membership_id)
+    people = _people(assignee_membership_id, assignee_membership_ids)
+    parent_assignment = await _validate_people(session, ctx, people)
     if list_id is None:
-        if not (parent_assignment and assignee_membership_id):
+        if not (parent_assignment and len(people) == 1):
             raise InvalidTaskRequestError("Choose a list.")
         # A guardian assigning to a child without a list: use the child's own list.
-        list_id = (await child_list(session, ctx, assignee_membership_id)).id
+        list_id = (await child_list(session, ctx, people[0])).id
     await _writable_list(session, ctx, list_id)
     if recurrence_rule:
         recurrence_rule = validate_rule(recurrence_rule)
@@ -354,7 +420,7 @@ async def create_task(
         title=title.strip(),
         description=description,
         created_by_membership_id=ctx.membership_id,
-        assignee_membership_id=assignee_membership_id,
+        assignee_membership_id=people[0] if people else None,
         priority=priority,
         due_at=due_at,
         starts_at=starts_at,
@@ -365,28 +431,30 @@ async def create_task(
     )
     session.add(task)
     await session.flush()
+    await _set_people(session, ctx, task, people)
     await _event(session, ctx, task, "created", to_status=task.status)
-    if assignee_membership_id and assignee_membership_id != ctx.membership_id:
+    if any(p != ctx.membership_id for p in people):
         await _event(session, ctx, task, "assigned")
     if remind_minutes_before is not None and due_at is not None:
-        reminder = Reminder(
-            tenant_id=ctx.tenant_id,
-            task_id=task.id,
-            membership_id=assignee_membership_id or ctx.membership_id,
-            created_by_membership_id=ctx.membership_id,
-            kind="task",
-            remind_at=due_at - timedelta(minutes=remind_minutes_before),
-        )
-        session.add(reminder)
-        await session.flush()
-        await reminders_service.schedule(session, ctx, reminder)
+        for person in people or [ctx.membership_id]:
+            reminder = Reminder(
+                tenant_id=ctx.tenant_id,
+                task_id=task.id,
+                membership_id=person,
+                created_by_membership_id=ctx.membership_id,
+                kind="task",
+                remind_at=due_at - timedelta(minutes=remind_minutes_before),
+            )
+            session.add(reminder)
+            await session.flush()
+            await reminders_service.schedule(session, ctx, reminder)
     await record(
         session,
         ctx,
         "task.created",
         resource_type="task",
         resource_id=task.id,
-        metadata={"source": task.source, "assigned": assignee_membership_id is not None},
+        metadata={"source": task.source, "assigned": bool(people), "people": len(people)},
     )
     return task
 
@@ -408,45 +476,45 @@ async def _can_write_list(session: AsyncSession, ctx: TenantContext, list_id: uu
     ).scalar_one_or_none() is not None
 
 
-def _is_reviewer(ctx: TenantContext, task: Task) -> bool:
-    if task.assignee_membership_id == ctx.membership_id:
+def _is_reviewer(ctx: TenantContext, task: Task, people: Sequence[uuid.UUID]) -> bool:
+    if ctx.membership_id in people:
         return False
-    return task.created_by_membership_id == ctx.membership_id or (
-        task.assignee_membership_id is not None and task.assignee_membership_id in ctx.guardian_of
+    return task.created_by_membership_id == ctx.membership_id or any(
+        p in ctx.guardian_of for p in people
     )
 
 
 async def _abilities(
-    session: AsyncSession, ctx: TenantContext, task: Task
+    session: AsyncSession, ctx: TenantContext, task: Task, people: Sequence[uuid.UUID]
 ) -> tuple[bool, bool, bool]:
     list_writer = await _can_write_list(session, ctx, task.task_list_id)
     can_edit = list_writer or task.created_by_membership_id == ctx.membership_id
-    if _assigned_by_someone_else(ctx, task):
+    if _assigned_by_someone_else(ctx, task, people):
         # A task a parent (or manager) assigned can be progressed, not rewritten.
         can_edit = False
-    can_status = can_edit or task.assignee_membership_id == ctx.membership_id
-    return can_edit, can_status, _is_reviewer(ctx, task)
+    can_status = can_edit or ctx.membership_id in people
+    return can_edit, can_status, _is_reviewer(ctx, task, people)
 
 
-def _assigned_by_someone_else(ctx: TenantContext, task: Task) -> bool:
-    return (
-        task.assignee_membership_id == ctx.membership_id
-        and task.created_by_membership_id != ctx.membership_id
-    )
+def _assigned_by_someone_else(ctx: TenantContext, task: Task, people: Sequence[uuid.UUID]) -> bool:
+    return ctx.membership_id in people and task.created_by_membership_id != ctx.membership_id
 
 
 async def update_task(
     session: AsyncSession, ctx: TenantContext, task_id: uuid.UUID, changes: dict[str, object]
 ) -> Task:
     task = await _visible_task(session, ctx, task_id)
-    can_edit, _can_status, _ = await _abilities(session, ctx, task)
+    can_edit, _can_status, _ = await _abilities(session, ctx, task, await _ids_of(session, task))
     if not can_edit:
         raise PermissionDeniedError
-    if "assignee_membership_id" in changes:
-        new_assignee = changes["assignee_membership_id"]
-        assert new_assignee is None or isinstance(new_assignee, uuid.UUID)  # noqa: S101
-        await _validate_assignee(session, ctx, new_assignee)
-        task.assignee_membership_id = new_assignee
+    if "assignee_membership_ids" in changes or "assignee_membership_id" in changes:
+        several = changes.get("assignee_membership_ids")
+        single = changes.get("assignee_membership_id")
+        assert single is None or isinstance(single, uuid.UUID)  # noqa: S101
+        listed = cast(list[object], several) if isinstance(several, list) else []
+        people = _people(single, [p for p in listed if isinstance(p, uuid.UUID)])
+        await _validate_people(session, ctx, people)
+        await _set_people(session, ctx, task, people)
         await _event(session, ctx, task, "assigned")
     if "recurrence_rule" in changes:
         rule = changes["recurrence_rule"]
@@ -507,6 +575,7 @@ async def _spawn_next_occurrence(session: AsyncSession, ctx: TenantContext, task
     )
     session.add(follow_up)
     await session.flush()
+    await _set_people(session, ctx, follow_up, await _ids_of(session, task))
     await _event(session, ctx, follow_up, "created", to_status=follow_up.status)
 
 
@@ -518,12 +587,13 @@ async def change_status(
     note: str | None = None,
 ) -> Task:
     task = await _visible_task(session, ctx, task_id)
-    _can_edit, can_status, is_reviewer = await _abilities(session, ctx, task)
+    people = await _ids_of(session, task)
+    _can_edit, can_status, is_reviewer = await _abilities(session, ctx, task, people)
     if not can_status:
         raise PermissionDeniedError
     if to_status not in TRANSITIONS.get(task.status, frozenset()):
         raise InvalidTransitionError
-    if _assigned_by_someone_else(ctx, task) and to_status in ("cancelled", "archived"):
+    if _assigned_by_someone_else(ctx, task, people) and to_status in ("cancelled", "archived"):
         raise PermissionDeniedError("Only the person who assigned this task can cancel it.")
     from_status = task.status
     if to_status == "completed" and task.requires_review and not is_reviewer:
@@ -564,7 +634,7 @@ async def review(
     note: str | None = None,
 ) -> Task:
     task = await _visible_task(session, ctx, task_id)
-    if not _is_reviewer(ctx, task):
+    if not _is_reviewer(ctx, task, await _ids_of(session, task)):
         raise PermissionDeniedError
     if task.status != "needs_review":
         raise InvalidTransitionError("This task isn't waiting for review.")
@@ -609,10 +679,11 @@ async def list_tasks(
 ) -> list[TaskView]:
     query = (
         select(Task, TaskList.name, User.display_name)
-        .join(TaskList, TaskList.id == Task.task_list_id)
+        # Outer: a task's people see it even in a list they can't read (someone's own).
+        .outerjoin(TaskList, TaskList.id == Task.task_list_id)
         .outerjoin(TenantMembership, TenantMembership.id == Task.assignee_membership_id)
         .outerjoin(User, User.id == TenantMembership.user_id)
-        .where(task_read_clause(ctx), TaskList.archived_at.is_(None))
+        .where(task_read_clause(ctx), or_(TaskList.id.is_(None), TaskList.archived_at.is_(None)))
         .order_by(Task.due_at.asc().nulls_last(), Task.created_at)
     )
     if task_id is not None:
@@ -621,16 +692,37 @@ async def list_tasks(
     if list_id is not None:
         query = query.where(Task.task_list_id == list_id)
     if assignee_id is not None:
-        query = query.where(Task.assignee_membership_id == assignee_id)
+        query = query.where(
+            or_(
+                Task.assignee_membership_id == assignee_id,
+                Task.id.in_(
+                    select(TaskAssignee.task_id).where(TaskAssignee.membership_id == assignee_id)
+                ),
+            )
+        )
     if statuses:
         query = query.where(Task.status.in_(statuses))
     elif not include_closed:
         query = query.where(Task.status.not_in(("completed", "cancelled", "archived")))
     rows = (await session.execute(query)).all()
+    everyone = await task_people(session, [task.id for task, _, _ in rows])
     views: list[TaskView] = []
     for task, list_name, assignee_name in rows:
-        can_edit, can_status, can_review = await _abilities(session, ctx, task)
-        views.append(TaskView(task, list_name, assignee_name, can_edit, can_status, can_review))
+        people = everyone[task.id]
+        can_edit, can_status, can_review = await _abilities(
+            session, ctx, task, [m for m, _ in people]
+        )
+        views.append(
+            TaskView(
+                task,
+                list_name or SHARED_WITH_YOU,
+                assignee_name,
+                can_edit,
+                can_status,
+                can_review,
+                people,
+            )
+        )
     return views
 
 
