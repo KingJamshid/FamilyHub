@@ -34,6 +34,7 @@ FORCED_RLS = {
     "tasks",
     "task_events",
     "task_assignees",
+    "screens",
     "reminders",
     "approvals",
     "conversations",
@@ -75,6 +76,8 @@ EXEMPT = {
     "login_attempts": "throttling data; keyed hash of identifier only, no tenant data",
     "job_queue": "scheduling index with identifiers only; payloads live in RLS-protected jobs",
     "access_codes": "keyed hashes of single-use codes plus identifiers; read before tenant context",
+    "screen_pairings": "keyed hashes of a screen's code and secret plus identifiers; read before"
+    " anyone is signed in",
     "alembic_version": "migration bookkeeping",
     "inbound_receipts": "provider message ids for de-duplicating webhooks; no content",
     "channel_link_attempts": "throttling data; hash of channel and address only",

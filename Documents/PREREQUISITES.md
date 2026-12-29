@@ -701,16 +701,16 @@ Nothing to install. The **This week** page shows the week. Each person has a row
 their events from the family calendar, plus the drop-offs and pick-ups they're given or
 doing (in amber), dinners (in green) and the week's notes.
 
-- **Who's who:** names come from family members, **About the family** on the Inbox page,
-  and names in event titles ("Lila rowing"). Fill in About the family so every child gets
-  a row. The calendar's own name (e.g. "Tavakoli") isn't treated as a person, and events
-  that don't name anyone go under **Everyone**.
+- **Who's who:** a row for each family member, each person in **About the family** on the
+  Inbox page, and anyone named in a lift. Fill in About the family so every child gets a
+  row. Words that start event titles ("Pilates", "Ferry") are never taken for people:
+  events that don't name anyone go under **Everyone**.
 - **Plan this week with Jarvis** (parents) opens a chat with a starter message. Jarvis
   reads the week, asks about the events that need a lift and about dinners, and records
   your answers. You can say several at once ("Mon pasta, Tue fajitas, Wed leftovers").
   At the weekend, "the week" means the week ahead.
-- **Changes any time** in chat or on WhatsApp: "Grandma does Saturday drop-off for Ayda",
-  "swap Wednesday and Thursday dinners", "who's picking Lila up on Thursday?".
+- **Changes any time** in chat or on WhatsApp: "Grandma does Saturday drop-off for Alex",
+  "swap Wednesday and Thursday dinners", "who's picking Sam up on Thursday?".
 - Lifts and dinners are kept **only in Jarvis**, never written to the calendar.
   Everyone in the family can see the week, including children. Parents change it.
 - **Posting to the family WhatsApp group:**
@@ -719,6 +719,26 @@ doing (in amber), dinners (in green) and the week's notes.
   2. On the This week page, press **Post to the family group**, or ask in chat. In chat,
      Jarvis asks you to confirm first.
   - The picture is a PNG of the week. **Download picture** saves the same image.
+
+### A screen in the house (kitchen wall)
+
+Nothing to install: any tablet or TV with a web browser. It shows the family's day,
+readable across the room: the time, what's next, dinner tonight, each person's day, the
+family jobs (tap one when it's done) and the next four days. It refreshes every couple of
+minutes and keeps the screen awake while showing.
+
+1. On the screen, open `<your Jarvis address>/screen` (e.g. `http://<this PC>:8000/screen` at
+   home, or your public address). It shows a 6-digit code.
+2. On a grown-up's phone or computer: **Settings → Family → Screens**, type the code and
+   give the screen a name ("Kitchen"). The screen shows the family's day a few seconds later.
+
+- It signs in **as the family, not as a person**: it shows only what everyone shares (the
+  week: calendar, lifts and dinners, and the family's shared task lists) and never anyone's
+  email, own tasks, documents or chats. Its key opens nothing else in Jarvis.
+- It stays signed in until removed under Settings → Screens (removing it signs it out at
+  once), or until the grown-up who added it leaves the family.
+- Ticking a job on the screen is recorded as "ticked on the Kitchen screen".
+- On an iPad, use Safari's **Add to Home Screen** and Guided Access to keep it on Jarvis.
 
 ### Use Jarvis from other AI apps (MCP)
 

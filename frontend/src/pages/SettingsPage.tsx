@@ -5,6 +5,7 @@ import AccessTokensCard from "../components/AccessTokens";
 import AiSettingsCard from "../components/AiSettings";
 import AppearanceChoice from "../components/Appearance";
 import McpServersCard from "../components/McpServers";
+import ScreensCard from "../components/Screens";
 import MessagingSettings from "../components/MessagingSettings";
 import VoiceSettingsCard from "../components/VoiceSettings";
 import { Card, ErrorText, Spinner } from "../components/ui";
@@ -31,7 +32,7 @@ function Row({ label, value }: { label: string; value: string | null | undefined
 }
 
 function FamilySection() {
-  const { me, activeMembership } = useAuth();
+  const { me, activeMembership, membership } = useAuth();
   const tenant = useQuery({
     queryKey: ["tenant", activeMembership?.tenant_id],
     queryFn: jarvis.getCurrentTenant,
@@ -64,6 +65,7 @@ function FamilySection() {
         </Card>
       </div>
       <MembersSection />
+      {!membership?.is_child && <ScreensCard />}
     </div>
   );
 }

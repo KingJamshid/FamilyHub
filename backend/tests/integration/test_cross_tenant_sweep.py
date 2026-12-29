@@ -77,6 +77,12 @@ SELF_SCOPED = {
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
     ("PUT", "/api/v1/auth/me/appearance"),  # the caller's own light/dark choice
+    # A screen's own routes: the code, secret or screen key is the credential, and a
+    # screen's key reaches only its own family (test_screens.py).
+    ("POST", "/api/v1/screens/pairings"),
+    ("POST", "/api/v1/screens/pairings/claim"),
+    ("GET", "/api/v1/screen/board"),
+    ("POST", "/api/v1/screen/jobs/{task_id}/done"),
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -123,6 +129,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/inbox/items"),
     ("GET", "/api/v1/integrations/apps"),
     ("GET", "/api/v1/whatsapp/setup"),
+    ("GET", "/api/v1/screens"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {
@@ -136,6 +143,7 @@ BODY_ROUTES = {
     ("POST", "/api/v1/reminders"),
     ("POST", "/api/v1/speech"),
     ("POST", "/api/v1/chat/voice"),  # conversation_id form field: see test_voice.py
+    ("POST", "/api/v1/screens"),  # a code another family's screen shows: test_screens.py
 }
 
 
@@ -171,6 +179,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
     assert world.access_token_id is not None
     assert world.inbox_item_id is not None
     assert world.card_id is not None
+    assert world.screen_id is not None
     return {
         # A child, so /children/{membership_id}/... routes are exercised meaningfully.
         "membership_id": world.dan.membership_id,
@@ -196,6 +205,7 @@ def _foreign_ids(world: World) -> dict[str, uuid.UUID]:
         "token_id": world.access_token_id,
         "item_id": world.inbox_item_id,
         "card_id": world.card_id,
+        "screen_id": world.screen_id,
     }
 
 

@@ -10,6 +10,7 @@ import InboxPage from "./pages/InboxPage";
 import { JoinPage, PairPage } from "./pages/JoinPages";
 import KnowledgePage from "./pages/KnowledgePage";
 import MorePage from "./pages/MorePage";
+import ScreenPage from "./pages/ScreenPage";
 import SelectTenantPage from "./pages/SelectTenantPage";
 import SettingsPage from "./pages/SettingsPage";
 import TasksPage from "./pages/TasksPage";
@@ -52,6 +53,8 @@ export default function App() {
           </AnonymousOnly>
         }
       />
+      {/* A screen in the house: signed in as the family with its own key, no person. */}
+      <Route path="/screen" element={<ScreenPage />} />
       {/* Handles its own signed-out state so the invitation link survives sign-in. */}
       <Route path="/join" element={<JoinPage />} />
       <Route

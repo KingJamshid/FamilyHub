@@ -105,6 +105,11 @@ async def week(
     """Everyone in the family sees the week; parents change it (in chat)."""
     view = await _view(request, engine, settings, ctx, week_of)
     group = await share.family_group(session, ctx)
+    return week_out(view, group[1] or "Family group" if group else None)
+
+
+def week_out(view: planning.WeekView, family_group: str | None) -> WeekOut:
+    """The week as the "This week" page (and a wall screen) shows it."""
     plan = view.plan
     return WeekOut(
         week_start=plan.week_start,
@@ -133,7 +138,7 @@ async def week(
         calendar_connected=view.calendar_connected,
         problems=view.problems,
         can_change=view.can_change,
-        family_group=group[1] or "Family group" if group else None,
+        family_group=family_group,
     )
 
 

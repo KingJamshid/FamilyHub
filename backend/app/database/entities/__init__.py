@@ -35,6 +35,7 @@ from app.database.entities.messaging import (
 from app.database.entities.onboarding import AccessCode, Invitation
 from app.database.entities.operations import AuditEvent, Job, JobQueueEntry
 from app.database.entities.planning import WeekPlan
+from app.database.entities.screens import Screen, ScreenPairing
 from app.database.entities.tasks import (
     Approval,
     Reminder,
@@ -95,6 +96,8 @@ __all__ = [
     "RolePermission",
     "RoleTemplate",
     "RoleTemplatePermission",
+    "Screen",
+    "ScreenPairing",
     "StoredObject",
     "Task",
     "TaskAssignee",

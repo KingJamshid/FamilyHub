@@ -523,3 +523,17 @@ export const relinkWhatsapp = () =>
   apiRequest<WhatsAppSetup>("/api/v1/whatsapp/setup/relink", { method: "POST" });
 export const removeWhatsappSetup = () =>
   apiRequest<undefined>("/api/v1/whatsapp/setup", { method: "DELETE" });
+
+/** A screen in the house (the kitchen wall), signed in as the family. */
+export interface HouseScreen {
+  id: string;
+  name: string;
+  added_by: string;
+  created_at: string;
+  last_seen_at: string | null;
+}
+export const listScreens = () => apiRequest<HouseScreen[]>("/api/v1/screens");
+export const addScreen = (code: string, name: string) =>
+  apiRequest<HouseScreen>("/api/v1/screens", { method: "POST", body: { code, name } });
+export const removeScreen = (id: string) =>
+  apiRequest<undefined>(`/api/v1/screens/${enc(id)}`, { method: "DELETE" });
