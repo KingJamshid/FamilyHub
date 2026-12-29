@@ -57,6 +57,13 @@ test("a kitchen screen is added with a code and shows the family's day", async (
   const width = await wall.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(1280);
 
+  // "Add to Home Screen" starts at the screen, and the main address (Safari reopening
+  // it) goes back to the board, not a sign-in page.
+  await expect(wall.locator('link[rel="manifest"]')).toHaveAttribute("href", "/screen.webmanifest");
+  await wall.goto("/");
+  await expect(wall).toHaveURL(/\/screen$/);
+  await expect(wall.getByText("Kitchen · E2E Family")).toBeVisible();
+
   // Removing it signs it out: back to a code.
   await parent.getByRole("button", { name: "Remove Kitchen" }).click();
   await wall.reload();

@@ -1,0 +1,11 @@
+{
+  "name": "Jarvis screen",
+  "short_name": "Jarvis",
+  "description": "The family's day, on a screen in the house",
+  "start_url": "/screen",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#0e1326",
+  "theme_color": "#0e1326",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

@@ -401,8 +401,24 @@ function Wall({ keyValue, onSignedOut }: { keyValue: string; onSignedOut: () => 
 // signed in, which a screen never is.
 const screenQueries = new QueryClient();
 
+/** "Add to Home Screen" from here opens the screen, not a person's sign-in page. */
+function useScreenManifest(): void {
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    const colour = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+    const before = [link?.getAttribute("href"), colour?.getAttribute("content")] as const;
+    link?.setAttribute("href", "/screen.webmanifest");
+    colour?.setAttribute("content", "#0e1326");
+    return () => {
+      if (before[0]) link?.setAttribute("href", before[0]);
+      if (before[1]) colour?.setAttribute("content", before[1]);
+    };
+  }, []);
+}
+
 export default function ScreenPage() {
   const [key, setKey] = useState<string | null>(() => screen.savedKey());
+  useScreenManifest();
   // Sized from the screen's width, so a small tablet and a big TV both fit.
   const sizing = { fontSize: "clamp(11px, 1.05vw, 26px)" };
   return (
