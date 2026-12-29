@@ -19,9 +19,8 @@ from app.database.base import Base, created_at_column, uuid_pk
 
 
 class Screen(Base):
-    """A screen a parent added. Its key is kept only as a hash; removing the row signs
-    the screen out at once. It reads as the parent who added it, through the screen
-    endpoints only, which return family-shared things."""
+    """A screen a grown-up added (the kitchen iPad). It is signed in as that person, with a
+    long session of its own; removing it here ends that session at once."""
 
     __tablename__ = "screens"
     __table_args__ = (
@@ -39,8 +38,8 @@ class Screen(Base):
     )
     name: Mapped[str] = mapped_column(String(60), nullable=False)
     created_by_membership_id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), nullable=False)
-    # Set when the screen collects its key (after a parent approves it).
-    token_hash: Mapped[bytes | None] = mapped_column(LargeBinary, unique=True)
+    # The signed-in session the screen collected (after a grown-up approved it).
+    session_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     created_at: Mapped[datetime] = created_at_column()
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 

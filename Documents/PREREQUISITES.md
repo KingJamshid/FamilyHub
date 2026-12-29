@@ -722,23 +722,23 @@ doing (in amber), dinners (in green) and the week's notes.
 
 ### A screen in the house (kitchen wall)
 
-Nothing to install: any tablet or TV with a web browser. It shows the family's day,
-readable across the room: the time, what's next, dinner tonight, each person's day, the
-family jobs (tap one when it's done) and the next four days. It refreshes every couple of
-minutes and keeps the screen awake while showing.
+Nothing to install: any tablet or TV with a web browser. It opens on the **Kitchen**
+board (also in everyone's menu): the time, what's next, dinner tonight, each person's
+day, the family jobs (tap one when it's done) and the next four days, readable across the
+room. The menu stays at the top, so the rest of Jarvis is a tap away. The board refreshes
+every couple of minutes and keeps the screen awake.
 
 1. On the screen, open `<your Jarvis address>/screen` (e.g. `http://<this PC>:8000/screen` at
    home, or your public address). It shows a 6-digit code.
 2. On a grown-up's phone or computer: **Settings → Family → Screens**, type the code and
-   give the screen a name ("Kitchen"). The screen shows the family's day a few seconds later.
+   give the screen a name ("Kitchen"). The screen opens the board a few seconds later.
+3. On an iPad, on the board: Share → **Add to Home Screen**. The icon opens the board.
 
-- It signs in **as the family, not as a person**: it shows only what everyone shares (the
-  week: calendar, lifts and dinners, and the family's shared task lists) and never anyone's
-  email, own tasks, documents or chats. Its key opens nothing else in Jarvis.
-- It stays signed in until removed under Settings → Screens (removing it signs it out at
-  once), or until the grown-up who added it leaves the family.
-- Ticking a job on the screen is recorded as "ticked on the Kitchen screen".
-- On an iPad, use Safari's **Add to Home Screen** and Guided Access to keep it on Jarvis.
+- The screen is **signed in as the grown-up who added it** (no password typed on it), so
+  anyone at it can do what that person can. It stays signed in for up to a year.
+- Removing it under Settings → Screens signs it out at once (that person's other devices
+  stay signed in); so does that person leaving the family. A screen that's signed out
+  shows a new code rather than asking for a password.
 
 ### Use Jarvis from other AI apps (MCP)
 

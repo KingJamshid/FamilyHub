@@ -76,6 +76,11 @@ export default function AuthProvider({ children }: { children: ReactNode }) {
         await jarvis.pairDevice(code, deviceName, pin);
         await freshStart();
       },
+      signInScreen: async (secret) => {
+        const status = await jarvis.claimScreen(secret);
+        if (status === "ready") await freshStart();
+        return status;
+      },
       selectTenant: async (membershipId) => {
         await jarvis.switchTenant(membershipId);
         // Tenant data must never be served from another tenant's cache.

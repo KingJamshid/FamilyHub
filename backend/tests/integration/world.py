@@ -90,9 +90,8 @@ class World:
     access_token_id: uuid.UUID | None = None
     inbox_item_id: uuid.UUID | None = None
     card_id: uuid.UUID | None = None
-    # Family A's kitchen screen, signed in (its key opens only /screen/... routes).
+    # Family A's kitchen screen (signed in as Alice, who added it).
     screen_id: uuid.UUID | None = None
-    screen_key: str | None = None
 
     def client(self) -> httpx.AsyncClient:
         return httpx.AsyncClient(
@@ -639,10 +638,7 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         screen = await _post(
             client, alice, "/api/v1/screens", {"code": started["code"], "name": "Kitchen"}
         )
-        claimed = await client.post(
-            "/api/v1/screens/pairings/claim", json={"secret": started["secret"]}
-        )
-        screen_key = claimed.json()["key"]
+        await client.post("/api/v1/screens/pairings/claim", json={"secret": started["secret"]})
 
     return World(
         app=app,
@@ -677,5 +673,4 @@ async def build_world(app: FastAPI, engine: AsyncEngine) -> World:
         inbox_item_id=inbox_item_id,
         card_id=card_id,
         screen_id=uuid.UUID(screen["id"]),
-        screen_key=screen_key,
     )

@@ -15,6 +15,8 @@ export interface AuthState {
   signOut: () => Promise<void>;
   register: (email: string, password: string, displayName: string) => Promise<void>;
   pairDevice: (code: string, deviceName: string, pin?: string) => Promise<void>;
+  /** A screen in the house, polling with its pairing secret: signed in once approved. */
+  signInScreen: (secret: string) => Promise<"waiting" | "ready">;
   selectTenant: (membershipId: string) => Promise<void>;
   createTenant: (name: string, tenantType: TenantType) => Promise<void>;
   reload: () => Promise<void>;

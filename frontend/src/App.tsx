@@ -10,6 +10,7 @@ import InboxPage from "./pages/InboxPage";
 import { JoinPage, PairPage } from "./pages/JoinPages";
 import KnowledgePage from "./pages/KnowledgePage";
 import MorePage from "./pages/MorePage";
+import KitchenBoard from "./components/KitchenBoard";
 import ScreenPage from "./pages/ScreenPage";
 import SelectTenantPage from "./pages/SelectTenantPage";
 import SettingsPage from "./pages/SettingsPage";
@@ -72,6 +73,7 @@ export default function App() {
         <Route path="/inbox" element={tenantPage(<InboxPage />)} />
         <Route path="/knowledge" element={tenantPage(<KnowledgePage />)} />
         <Route path="/more" element={tenantPage(<MorePage />)} />
+        <Route path="/board" element={tenantPage(<KitchenBoard />)} />
         <Route path="/memory" element={<Navigate to="/knowledge?section=memory" replace />} />
         <Route path="/children" element={<Navigate to="/tasks" replace />} />
         <Route path="/family" element={<ToSettings section="family" />} />

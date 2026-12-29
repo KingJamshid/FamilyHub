@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, useLocation } from "react-router";
 
-import { savedKey } from "../services/screen";
+import { isScreen } from "../services/screen";
 import { useAuth } from "../stores/auth";
 import { Spinner } from "./ui";
 
@@ -12,9 +12,8 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const { status } = useAuth();
   const location = useLocation();
   if (status === "loading") return <Spinner />;
-  // A screen in the house (it keeps a screen key, not a person's sign-in), e.g. Safari
-  // reopening the main address: back to its board, not a sign-in page.
-  if (status === "anonymous" && savedKey()) return <Navigate to="/screen" replace />;
+  // A screen in the house that has been signed out: a new code, not a password.
+  if (status === "anonymous" && isScreen()) return <Navigate to="/screen" replace />;
   if (status === "anonymous") return <Navigate to="/login" replace state={{ from: location }} />;
   return children;
 }

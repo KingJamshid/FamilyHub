@@ -56,6 +56,7 @@ import type {
   WritableCalendar,
 } from "../types/api";
 import {
+  ApiError,
   apiDownload,
   apiPostForBlob,
   apiPostForm,
@@ -63,6 +64,7 @@ import {
   apiUpload,
   setAccessToken,
 } from "./api";
+import { ScreenSignedOut } from "./screen";
 
 const enc = encodeURIComponent;
 
@@ -537,3 +539,41 @@ export const addScreen = (code: string, name: string) =>
   apiRequest<HouseScreen>("/api/v1/screens", { method: "POST", body: { code, name } });
 export const removeScreen = (id: string) =>
   apiRequest<undefined>(`/api/v1/screens/${enc(id)}`, { method: "DELETE" });
+
+/** The screen collects its sign-in once a grown-up has approved its code. A code that
+ * has expired (or was already used) throws ScreenSignedOut: show a new one. */
+export async function claimScreen(secret: string): Promise<"waiting" | "ready"> {
+  let claimed: { status: "waiting" | "ready"; access_token: string | null };
+  try {
+    claimed = await apiRequest("/api/v1/screens/pairings/claim", {
+      method: "POST",
+      body: { secret },
+      noRetry: true,
+    });
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 404 || err.status === 410)) {
+      throw new ScreenSignedOut();
+    }
+    throw err;
+  }
+  if (claimed.status === "ready" && claimed.access_token) setAccessToken(claimed.access_token);
+  return claimed.status;
+}
+
+/** The kitchen board: this week and next, and the family's shared jobs. */
+export interface BoardJob {
+  id: string;
+  title: string;
+  done: boolean;
+  people: string[];
+  due_at: string | null;
+  can_tick: boolean;
+}
+export interface Board {
+  family_name: string;
+  timezone: string;
+  week: WeekPlan;
+  next_week: WeekPlan;
+  jobs: BoardJob[];
+}
+export const board = () => apiRequest<Board>("/api/v1/board");

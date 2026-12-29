@@ -5,9 +5,9 @@ import * as jarvis from "../services/jarvis";
 import { Button, Card, ErrorText, Field } from "./ui";
 
 /**
- * Screens in the house: a tablet or TV on the wall showing the family's day. It signs in
- * as the family (no one's own email, tasks or chats): open /screen on it, then type the
- * code it shows here.
+ * Screens in the house: a tablet or TV on the wall, signed in as the grown-up who adds it
+ * (no password typed on it) and opening on the kitchen board: open /screen on it, then
+ * type the code it shows here.
  */
 export default function ScreensCard() {
   const queryClient = useQueryClient();
@@ -33,11 +33,11 @@ export default function ScreensCard() {
   return (
     <Card title="Screens">
       <p className="mb-4 text-sm text-slate-600">
-        A tablet or TV in the house showing the family's day: what's next, dinner, everyone's day,
-        the family jobs (tap them done) and what's coming up. It shows only what the whole family
-        shares, never anyone's email, own tasks, documents or chats. On the screen, open{" "}
-        <span className="font-medium text-slate-900">{address}</span>, then type the code it shows
-        here.
+        A tablet or TV in the house (the kitchen iPad) that opens on the kitchen board: what's next,
+        dinner, everyone's day, the family jobs and what's coming up, with the rest of Jarvis a tap
+        away in the menu. It's signed in as you, so anyone at it can do what you can. On the screen,
+        open <span className="font-medium text-slate-900">{address}</span>, then type the code it
+        shows here. Removing a screen signs it out at once.
       </p>
       <form className="flex flex-wrap items-end gap-3" onSubmit={onSubmit}>
         <div className="w-36">
@@ -65,7 +65,7 @@ export default function ScreensCard() {
       </form>
       {add.isSuccess && (
         <p role="status" className="mt-2 text-sm text-green-700">
-          Added “{add.data.name}”. It shows the family's day in a few seconds.
+          Added “{add.data.name}”. It opens the kitchen board in a few seconds.
         </p>
       )}
       <ErrorText error={add.error ?? remove.error ?? screens.error} />

@@ -127,12 +127,14 @@ async def issue_session(
     *,
     active_tenant_id: uuid.UUID | None = None,
     device_name: str | None = None,
+    max_age: timedelta = SESSION_MAX_AGE,
 ) -> IssuedTokens:
-    """Create a session and its first refresh token. Caller has set the user's RLS context."""
+    """Create a session and its first refresh token. Caller has set the user's RLS context.
+    `max_age` caps the session however often it is refreshed (a wall screen: longer)."""
     now = _now()
     auth_session = AuthSession(
         user_id=user_id,
-        expires_at=now + SESSION_MAX_AGE,
+        expires_at=now + max_age,
         active_tenant_id=active_tenant_id,
         device_name=device_name,
     )

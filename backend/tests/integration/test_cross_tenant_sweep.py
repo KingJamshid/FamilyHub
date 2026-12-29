@@ -77,12 +77,9 @@ SELF_SCOPED = {
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
     ("PUT", "/api/v1/auth/me/appearance"),  # the caller's own light/dark choice
-    # A screen's own routes: the code, secret or screen key is the credential, and a
-    # screen's key reaches only its own family (test_screens.py).
+    # A screen signing in: the code and its secret are the credential (test_screens.py).
     ("POST", "/api/v1/screens/pairings"),
     ("POST", "/api/v1/screens/pairings/claim"),
-    ("GET", "/api/v1/screen/board"),
-    ("POST", "/api/v1/screen/jobs/{task_id}/done"),
 }
 # Parameterless reads swept for leaked identifiers.
 LIST_ROUTES = {
@@ -130,6 +127,7 @@ LIST_ROUTES = {
     ("GET", "/api/v1/integrations/apps"),
     ("GET", "/api/v1/whatsapp/setup"),
     ("GET", "/api/v1/screens"),
+    ("GET", "/api/v1/board"),
 }
 # Parameterless writes whose body carries foreign identifiers.
 BODY_ROUTES = {

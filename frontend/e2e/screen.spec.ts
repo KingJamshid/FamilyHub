@@ -48,26 +48,29 @@ test("a kitchen screen is added with a code and shows the family's day", async (
   await parent.getByRole("button", { name: "Add screen" }).click();
   await expect(parent.getByText("Added “Kitchen”")).toBeVisible();
 
-  // The screen shows the family's day, and ticks off the job.
-  await expect(wall.getByText("Kitchen · E2E Family")).toBeVisible({ timeout: 15_000 });
+  // The screen is signed in (as the grown-up) and opens the kitchen board, menu and all.
+  await expect(wall).toHaveURL(/\/board$/, { timeout: 15_000 });
+  await expect(wall.getByRole("region", { name: "Next" })).toBeVisible();
   await expect(wall.getByRole("region", { name: "Dinner tonight" })).toBeVisible();
   const jobs = wall.getByRole("region", { name: "Family jobs" });
   await jobs.getByRole("button", { name: /Feed the cat/ }).click();
   await expect(jobs.getByRole("button", { name: /Feed the cat/ })).toBeDisabled();
   const width = await wall.evaluate(() => document.documentElement.scrollWidth);
   expect(width).toBeLessThanOrEqual(1280);
-
-  // "Add to Home Screen" starts at the screen, and the main address (Safari reopening
-  // it) goes back to the board, not a sign-in page.
+  // "Add to Home Screen" from the board starts there.
   await expect(wall.locator('link[rel="manifest"]')).toHaveAttribute("href", "/screen.webmanifest");
-  await wall.goto("/");
-  await expect(wall).toHaveURL(/\/screen$/);
-  await expect(wall.getByText("Kitchen · E2E Family")).toBeVisible();
 
-  // Removing it signs it out: back to a code.
+  // The rest of the app is a tap away.
+  await wall.getByRole("link", { name: "Tasks", exact: true }).first().click();
+  await expect(wall.getByRole("heading", { name: "Mine" })).toBeVisible();
+  await wall.getByRole("link", { name: "Kitchen" }).click();
+  await expect(wall.getByRole("region", { name: "Family jobs" })).toBeVisible();
+
+  // Removing it signs it out: back to a code, not a password.
   await parent.getByRole("button", { name: "Remove Kitchen" }).click();
+  await expect(parent.getByRole("button", { name: "Remove Kitchen" })).toHaveCount(0);
   await wall.reload();
-  await expect(wall.getByText("Add this screen to your family")).toBeVisible();
+  await expect(wall.getByText("Add this screen to your family")).toBeVisible({ timeout: 15_000 });
 
   expect(errors).toEqual([]);
   await parentContext.close();

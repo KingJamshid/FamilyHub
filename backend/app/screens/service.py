@@ -1,16 +1,14 @@
 """Screens in the house: a tablet on the kitchen wall showing the family's day.
 
-A screen signs in as the family, not as a person:
+No one types a password on the screen:
 
 1. The screen asks for a code (`start_pairing`) and shows it; it keeps a secret.
-2. A parent types the code on their phone and names the screen (`approve`).
-3. The screen, polling with its secret, collects its key once (`claim`).
+2. A grown-up types the code on their phone and names the screen (`approve`).
+3. The screen, polling with its secret, collects a session once (`claim`).
 
-The key is `<family id>.<screen id>.<random>`; only a keyed hash of the random part is
-kept. It is looked up under that family's own RLS context, like an access token. A
-screen reads as the parent who added it, but only through the screen endpoints, which
-return family-shared things: the week (calendar, lifts, dinners) and the family's shared
-task lists. Removing the screen, or that parent leaving, signs it out at once.
+The session is the grown-up's own (the whole app works on the screen, as them), with a
+longer limit than a person's device and named after the screen. Removing the screen
+ends it at once, as does that person leaving the family.
 """
 
 import secrets
@@ -18,20 +16,22 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.errors import AppError, AuthenticationError, NotFoundError, PermissionDeniedError
+from app.api.errors import AppError, NotFoundError, PermissionDeniedError
 from app.audit.service import record
 from app.auth import tokens
+from app.auth.service import IssuedTokens, issue_session
 from app.config.settings import Settings
-from app.database.entities import Screen, ScreenPairing, TenantMembership, User
+from app.database.entities import AuthSession, Screen, ScreenPairing, TenantMembership, User
 from app.database.session import set_rls_context
-from app.tenancy.context import TenantContext, UserContext, resolve_tenant_context
+from app.tenancy.context import TenantContext
 
 PAIRING_TTL = timedelta(minutes=10)
-SEEN_EVERY = timedelta(minutes=5)  # how often last_seen_at is written
+# A wall screen stays signed in far longer than a phone; it is refreshed all day.
+SCREEN_SESSION_MAX_AGE = timedelta(days=365)
 
 
 class InvalidScreenCodeError(AppError):
@@ -56,10 +56,6 @@ def _code_hash(settings: Settings, code: str) -> bytes:
 
 def _secret_hash(settings: Settings, secret: str) -> bytes:
     return tokens.keyed_hash(settings, f"screen-pairing:{secret}")
-
-
-def _key_hash(settings: Settings, key: str) -> bytes:
-    return tokens.keyed_hash(settings, f"screen-key:{key}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,13 +130,13 @@ async def approve(
 
 
 @dataclass(frozen=True, slots=True)
-class ClaimedKey:
-    key: str
+class ClaimedSession:
+    tokens: IssuedTokens
     screen_name: str
 
 
-async def claim(session: AsyncSession, settings: Settings, secret: str) -> ClaimedKey | None:
-    """The screen collects its key once a parent has approved it (None: not yet)."""
+async def claim(session: AsyncSession, settings: Settings, secret: str) -> ClaimedSession | None:
+    """The screen collects its session once a grown-up has approved it (None: not yet)."""
     pairing = (
         await session.execute(
             select(ScreenPairing)
@@ -155,53 +151,30 @@ async def claim(session: AsyncSession, settings: Settings, secret: str) -> Claim
             raise PairingExpiredError
         return None
     await set_rls_context(session, tenant_id=pairing.tenant_id)
-    screen = (
-        await session.execute(select(Screen).where(Screen.id == pairing.screen_id))
-    ).scalar_one_or_none()
-    if screen is None:  # removed before it was collected
-        raise NotFoundError
-    raw = secrets.token_urlsafe(32)
-    screen.token_hash = _key_hash(settings, raw)
-    screen.last_seen_at = _now()
-    pairing.claimed_at = _now()
-    await session.flush()
-    return ClaimedKey(f"{pairing.tenant_id}.{screen.id}.{raw}", screen.name)
-
-
-@dataclass(frozen=True, slots=True)
-class SignedInScreen:
-    screen: Screen
-    # The parent who added it: screen endpoints read through their context.
-    ctx: TenantContext
-
-
-async def authenticate(session: AsyncSession, settings: Settings, key: str) -> SignedInScreen:
-    try:
-        tenant_part, screen_part, raw = key.split(".", 2)
-        tenant_id, screen_id = uuid.UUID(tenant_part), uuid.UUID(screen_part)
-    except ValueError as exc:
-        raise AuthenticationError from exc
-    await set_rls_context(session, tenant_id=tenant_id)
     row = (
         await session.execute(
             select(Screen, TenantMembership.user_id)
             .join(TenantMembership, TenantMembership.id == Screen.created_by_membership_id)
-            .where(Screen.id == screen_id, Screen.token_hash == _key_hash(settings, raw))
+            .where(Screen.id == pairing.screen_id, TenantMembership.status == "active")
         )
     ).one_or_none()
-    if row is None:
-        raise AuthenticationError
+    if row is None:  # removed, or its grown-up left, before it was collected
+        raise NotFoundError
     screen, user_id = row
-    ctx = await resolve_tenant_context(
+    await set_rls_context(session, user_id=user_id, tenant_id=pairing.tenant_id)
+    issued = await issue_session(
         session,
-        UserContext(user_id=user_id, session_id=None, active_tenant_id=tenant_id),
-        tenant_id,
+        settings,
+        user_id,
+        active_tenant_id=pairing.tenant_id,
+        device_name=f"{screen.name} screen"[:80],
+        max_age=SCREEN_SESSION_MAX_AGE,
     )
-    if ctx is None or ctx.is_child:  # the parent who added it has left the family
-        raise AuthenticationError
-    if screen.last_seen_at is None or screen.last_seen_at < _now() - SEEN_EVERY:
-        screen.last_seen_at = _now()
-    return SignedInScreen(screen, ctx)
+    screen.session_id = issued.session_id
+    screen.last_seen_at = _now()
+    pairing.claimed_at = _now()
+    await session.flush()
+    return ClaimedSession(issued, screen.name)
 
 
 @dataclass(frozen=True, slots=True)
@@ -230,6 +203,29 @@ async def remove(session: AsyncSession, ctx: TenantContext, screen_id: uuid.UUID
     ).scalar_one_or_none()
     if screen is None:
         raise NotFoundError
+    if screen.session_id is not None:
+        owner = (
+            await session.execute(
+                select(TenantMembership.user_id).where(
+                    TenantMembership.id == screen.created_by_membership_id
+                )
+            )
+        ).scalar_one()
+        # Sessions are their owner's own rows: take the owner's identity to end it.
+        await set_rls_context(session, user_id=owner, tenant_id=ctx.tenant_id)
+        try:
+            await session.execute(
+                update(AuthSession)
+                .where(AuthSession.id == screen.session_id, AuthSession.revoked_at.is_(None))
+                .values(revoked_at=_now())
+            )
+        finally:
+            await set_rls_context(
+                session,
+                user_id=ctx.user_id,
+                tenant_id=ctx.tenant_id,
+                membership_id=ctx.membership_id,
+            )
     await session.delete(screen)
     await record(
         session,

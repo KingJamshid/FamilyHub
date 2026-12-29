@@ -120,7 +120,10 @@ export default function Layout() {
   const { me, membership, signOut } = useAuth();
   const navigate = useNavigate();
   const isChild = Boolean(membership?.is_child);
-  const fill = useLocation().pathname.startsWith("/chat");
+  const path = useLocation().pathname;
+  // The kitchen board uses the whole window under the menu, edge to edge.
+  const board = path.startsWith("/board");
+  const fill = path.startsWith("/chat") || board;
   // Parents review what Jarvis found in the family mailbox (ADR 0010).
   const canReview = !isChild && Boolean(membership?.permissions.includes("tasks.assign"));
   const inbox = useQuery({
@@ -134,6 +137,7 @@ export default function Layout() {
     { to: "/chat", label: "Chat" },
     { to: "/tasks", label: "Tasks" },
     { to: "/week", label: "This week" },
+    { to: "/board", label: "Kitchen" },
     ...(canReview ? [{ to: "/inbox", label: "Inbox" }] : []),
     { to: "/knowledge", label: "Knowledge" },
     ...(isChild ? [] : [{ to: "/settings", label: "Settings" }]),
@@ -163,7 +167,7 @@ export default function Layout() {
           </nav>
           <div className="ml-auto flex items-center gap-3">
             {!isChild && <TenantSwitcher />}
-            <span className="hidden text-sm text-slate-500 sm:inline">{me?.user.display_name}</span>
+            <span className="hidden text-sm text-slate-500 xl:inline">{me?.user.display_name}</span>
             <button
               className="text-sm text-slate-500 hover:text-slate-800"
               onClick={() => void signOut().then(() => navigate("/login"))}
@@ -180,7 +184,11 @@ export default function Layout() {
         data-testid="page-scroll"
       >
         <main
-          className={`mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-4 md:px-6 md:py-8 ${fill ? "min-h-0" : ""}`}
+          className={
+            board
+              ? "flex min-h-0 w-full flex-1 flex-col"
+              : `mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-4 md:px-6 md:py-8 ${fill ? "min-h-0" : ""}`
+          }
         >
           <Outlet />
         </main>

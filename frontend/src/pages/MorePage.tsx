@@ -133,6 +133,7 @@ export default function MorePage() {
           Documents
         </Row>
         <Row to="/knowledge?section=memory">Memory</Row>
+        <Row to="/board">Kitchen board</Row>
         <Row to="/knowledge?section=vaults">Files</Row>
       </Group>
 

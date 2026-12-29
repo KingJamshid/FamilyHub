@@ -1,20 +1,21 @@
-"""Screens in the house (app/screens): adding one, and what a signed-in screen shows.
+"""Screens in the house (app/screens), and the family's day board they show.
 
-`/screens/pairings…` are used by a screen before it is signed in (the code it shows is
-useless until a signed-in parent approves it). `/screen/…` are the only endpoints a
-screen's key opens.
+`/screens/pairings…` are used by a screen before it is signed in: the code it shows is
+useless until a signed-in grown-up approves it, and then the screen collects a session
+(as that grown-up). `/board` is the kitchen board, for anyone signed in to the family.
 """
 
 import uuid
 from datetime import date, datetime, timedelta
-from typing import Annotated, Literal
+from typing import Literal
 
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Request, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from app.api.dependencies import CurrentTenant, DbSession, EngineDep, SettingsDep
-from app.api.errors import AuthenticationError, NotFoundError, RateLimitedError
+from app.api.errors import RateLimitedError
+from app.api.routes.auth import set_refresh_cookie, token_response
 from app.api.routes.plan import WeekOut, week_out
 from app.api.schemas import RequestModel
 from app.database.entities import ScreenPairing, TaskList, Tenant
@@ -34,7 +35,7 @@ MAX_PENDING = 200
 
 class PairingOut(BaseModel):
     code: str
-    # The screen keeps this to collect its key; never shown.
+    # The screen keeps this to collect its session; never shown.
     secret: str
     expires_at: datetime
 
@@ -45,7 +46,9 @@ class ClaimRequest(RequestModel):
 
 class ClaimOut(BaseModel):
     status: Literal["waiting", "ready"]
-    key: str | None = None
+    # Once ready: the screen is signed in (the refresh cookie is set as for a sign-in).
+    access_token: str | None = None
+    expires_in: int | None = None
     name: str | None = None
 
 
@@ -68,10 +71,10 @@ class JobOut(BaseModel):
     done: bool
     people: list[str]
     due_at: datetime | None
+    can_tick: bool
 
 
 class BoardOut(BaseModel):
-    screen_name: str
     family_name: str
     timezone: str
     week: WeekOut
@@ -95,12 +98,21 @@ async def start_pairing(session: DbSession, settings: SettingsDep) -> PairingOut
 
 
 @router.post("/screens/pairings/claim")
-async def claim(body: ClaimRequest, session: DbSession, settings: SettingsDep) -> ClaimOut:
-    """The screen, polling: its key once a parent has added it."""
+async def claim(
+    body: ClaimRequest, response: Response, session: DbSession, settings: SettingsDep
+) -> ClaimOut:
+    """The screen, polling: signed in once a grown-up has added it."""
     claimed = await screens.claim(session, settings, body.secret)
     if claimed is None:
         return ClaimOut(status="waiting")
-    return ClaimOut(status="ready", key=claimed.key, name=claimed.screen_name)
+    set_refresh_cookie(response, settings, claimed.tokens.refresh_token)
+    signed_in = token_response(settings, claimed.tokens.access_token)
+    return ClaimOut(
+        status="ready",
+        access_token=signed_in.access_token,
+        expires_in=signed_in.expires_in,
+        name=claimed.screen_name,
+    )
 
 
 @router.post("/screens", status_code=status.HTTP_201_CREATED)
@@ -134,27 +146,15 @@ def _screen_out(view: screens.ScreenView) -> ScreenOut:
     )
 
 
-# --- What a signed-in screen sees ----------------------------------------------------
+# --- The kitchen board --------------------------------------------------------------
 
 
-async def current_screen(
-    request: Request, session: DbSession, settings: SettingsDep
-) -> screens.SignedInScreen:
-    key = request.headers.get("x-screen-key", "").strip()
-    if not key:
-        raise AuthenticationError
-    return await screens.authenticate(session, settings, key)
-
-
-CurrentScreen = Annotated[screens.SignedInScreen, Depends(current_screen, scope="function")]
-
-
-async def _family_lists(session: DbSession, signed_in: screens.SignedInScreen) -> list[uuid.UUID]:
+async def _family_lists(session: DbSession, tenant_id: uuid.UUID) -> list[uuid.UUID]:
     return list(
         (
             await session.execute(
                 select(TaskList.id).where(
-                    TaskList.tenant_id == signed_in.ctx.tenant_id,
+                    TaskList.tenant_id == tenant_id,
                     TaskList.visibility == "family_shared",
                     TaskList.archived_at.is_(None),
                 )
@@ -163,16 +163,16 @@ async def _family_lists(session: DbSession, signed_in: screens.SignedInScreen) -
     )
 
 
-@router.get("/screen/board")
+@router.get("/board")
 async def board(
     request: Request,
     engine: EngineDep,
     settings: SettingsDep,
     session: DbSession,
-    signed_in: CurrentScreen,
+    ctx: CurrentTenant,
 ) -> BoardOut:
-    """Today and the week for the whole family, and the family's shared jobs."""
-    ctx = signed_in.ctx
+    """The family's day for the kitchen board: this week and next (calendar, lifts,
+    dinners) and the family's shared jobs (open, and those done today)."""
     require(ctx, P.CALENDAR_READ)
     ai: AIServices = request.app.state.ai
     tool_ctx = ToolContext(engine, ctx, settings, ai.secrets)
@@ -185,7 +185,7 @@ async def board(
         await session.execute(select(Tenant.name).where(Tenant.id == ctx.tenant_id))
     ).scalar_one()
     jobs: list[JobOut] = []
-    for list_id in await _family_lists(session, signed_in):
+    for list_id in await _family_lists(session, ctx.tenant_id):
         for view in await tasks.list_tasks(session, ctx, list_id=list_id, include_closed=True):
             t = view.task
             done = t.status in ("completed", "needs_review")
@@ -199,37 +199,13 @@ async def board(
                     done=done,
                     people=[name.split(" ")[0] for _, name in view.people],
                     due_at=t.due_at,
+                    can_tick=view.can_change_status and not done,
                 )
             )
     return BoardOut(
-        screen_name=signed_in.screen.name,
         family_name=family,
         timezone=str(tz),
         week=week_out(this_week, None),
         next_week=week_out(next_week, None),
         jobs=jobs,
-    )
-
-
-@router.post("/screen/jobs/{task_id}/done")
-async def job_done(task_id: uuid.UUID, session: DbSession, signed_in: CurrentScreen) -> JobOut:
-    """Tick off one of the family's shared jobs (only those: nothing private)."""
-    ctx = signed_in.ctx
-    family_lists = await _family_lists(session, signed_in)
-    found = [
-        v
-        for v in await tasks.list_tasks(session, ctx, task_id=task_id)
-        if v.task.task_list_id in family_lists
-    ]
-    if not found:
-        raise NotFoundError
-    task = await tasks.change_status(
-        session, ctx, task_id, "completed", note=f"Ticked on the {signed_in.screen.name} screen"
-    )
-    return JobOut(
-        id=task.id,
-        title=task.title,
-        done=True,
-        people=[name.split(" ")[0] for _, name in found[0].people],
-        due_at=task.due_at,
     )
