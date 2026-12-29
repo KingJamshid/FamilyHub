@@ -22,7 +22,6 @@ from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.agent.calendar_context import calendar_names, people_in
 from app.api.errors import AppError, PermissionDeniedError
 from app.audit.service import record
 from app.database.entities import Tenant, WeekPlan
@@ -293,16 +292,12 @@ async def week_view(tool_ctx: ToolContext, week_start: date) -> WeekView:
         described = [p.name for p in (await get_profile(session, ctx)).people]
     start = datetime.combine(week, time(0), tzinfo=tz)
     gathered = await gather_events(tool_ctx, start, start + timedelta(days=7), tz, limit=200)
+    # A row per person the family has told Jarvis about: members and the people in the
+    # family profile. Not names guessed from event titles: words that often start one
+    # ("Ferry", "Pilates") aren't people. Anything else goes under Everyone.
     known = list(dict.fromkeys([*members, *described]))
     known_keys = {_key(n) for n in known}
-    # Names in the calendar: this week's titles, plus what the cached calendar has seen
-    # (a name that appears once this week was likely seen before). A calendar's own name
-    # ("Tavakoli", "Smith school") isn't a person unless it's a known family member.
-    calendars = {e.calendar.split(" ", 1)[0].casefold() for e in gathered.events}
-    seen = {n.casefold() for n in people_in(gathered.events, known)}
-    seen |= {n.casefold() for n in calendar_names(ctx, known)}
-    found = sorted(n.capitalize() for n in seen if n not in known_keys and n not in calendars)
-    people = list(dict.fromkeys([*known, *found]))
+    people = list(known)
     # Lifts and dinners may name people the calendar doesn't (e.g. Grandma driving).
     for lift in plan.lifts:
         for name in (lift.person, lift.driver):

@@ -43,6 +43,18 @@ SUMMARY:Ayda football v KGS
 LOCATION:Ditton Field
 END:VEVENT
 BEGIN:VEVENT
+UID:pilates-1
+DTSTART;TZID=Europe/London:20270106T110000
+DTEND;TZID=Europe/London:20270106T120000
+SUMMARY:Pilates
+END:VEVENT
+BEGIN:VEVENT
+UID:pilates-2
+DTSTART;TZID=Europe/London:20270108T110000
+DTEND;TZID=Europe/London:20270108T120000
+SUMMARY:Pilates
+END:VEVENT
+BEGIN:VEVENT
 UID:bins
 DTSTART;VALUE=DATE:20270107
 DTEND;VALUE=DATE:20270108
@@ -191,6 +203,10 @@ async def test_planning_the_week_in_chat(world: World, fake_llm: FakeLLM) -> Non
     assert week["can_change"] is False  # Dan sees it, but can't change it
     assert {"Ayda", "Lila", "Grandma", "Everyone"} <= set(week["people"])  # Bin day: everyone's
     assert "Smith" not in week["people"]  # the calendar's name ("Smith school") isn't a person
+    # A word that often starts a title isn't a person: Pilates is everyone's row.
+    assert "Pilates" not in week["people"]
+    everyone = [c for c in week["cells"] if c["person"] == "Everyone"]
+    assert any(e["title"] == "Pilates" for c in everyone for e in c["events"])
     assert [(m["day"], m["dinner"]) for m in week["meals"]] == [
         ("2027-01-04", "Pasta bake"),
         ("2027-01-05", "Fajitas"),
