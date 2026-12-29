@@ -14,7 +14,7 @@ pulling out the actions, and a review step.
 ## Decision
 
 - **Sources (as the family chose):**
-  - **Email:** one family mailbox (tavakolifamily@outlook.com), connected through
+  - **Email:** one family mailbox (hartleyfamily@example.com), connected through
     Outlook sign-in by one parent and marked "scan for the family checklist". Every
     email in its inbox is read.
   - **WhatsApp:** only Jarvis's own messages. That means messages sent or forwarded to

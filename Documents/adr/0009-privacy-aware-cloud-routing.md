@@ -6,7 +6,7 @@
 
 Local models keep everything on the family's computer, but they're slower and less
 capable than a cloud model. Some questions ("what's the capital of Peru?") involve no
-family data at all, while others ("when is Lila rowing?") are entirely family data.
+family data at all, while others ("when is Rosa rowing?") are entirely family data.
 
 ## Decision
 

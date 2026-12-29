@@ -278,13 +278,13 @@ UID:daily-1
 DTSTART;TZID=Europe/London:20261201T070000
 DTEND;TZID=Europe/London:20261201T080000
 RRULE:FREQ=DAILY
-SUMMARY:Lila row pick up boat club
+SUMMARY:Rosa row pick up boat club
 END:VEVENT
 BEGIN:VEVENT
 UID:regatta-1
 DTSTART;TZID=Europe/London:20270320T090000
 DTEND;TZID=Europe/London:20270320T170000
-SUMMARY:Lila rowing regatta
+SUMMARY:Rosa rowing regatta
 LOCATION:Dorney Lake
 END:VEVENT
 END:VCALENDAR
@@ -306,21 +306,21 @@ async def test_searching_finds_events_months_ahead(
         await _clear(client, world)
         assert (await _add(client, world.alice, "Club", CLUB_URL)).status_code == 201
         outputs: list[str] = []
-        for query in ("Lila regatta", "rowing"):
+        for query in ("Rosa regatta", "rowing"):
             fake_llm.tool_script = _search_call(query)
             response = await client.post(
                 "/api/v1/chat",
-                json={"content": "When is Lila rowing next?"},
+                json={"content": "When is Rosa rowing next?"},
                 headers=world.alice.headers,
             )
             assert response.status_code == 200, response.text
             outputs.append(next(m.content for m in fake_llm.prompts[-1] if m.role == "tool"))
     regatta, rowing = outputs
     # 100+ daily sessions come first, but the search filters before capping results.
-    assert "Sat 20 Mar 09:00-17:00: Lila rowing regatta @ Dorney Lake [Club]" in regatta
+    assert "Sat 20 Mar 09:00-17:00: Rosa rowing regatta @ Dorney Lake [Club]" in regatta
     assert "boat club" not in regatta
     # "rowing" also finds "row", soonest first, at most 15 results.
-    assert "Mon 28 Dec 07:00-08:00: Lila row pick up boat club" in rowing
+    assert "Mon 28 Dec 07:00-08:00: Rosa row pick up boat club" in rowing
     assert rowing.count("\n- ") == 15
     # The big feed was downloaded (and parsed) once, not once per question.
     assert downloads.count(CLUB_URL) == 1
@@ -342,8 +342,8 @@ def test_search_matches_whole_word_starts() -> None:
         now = datetime(2027, 1, 1, tzinfo=UTC)
         return ical.CalendarEvent(title, now, now, False, location, "Test")
 
-    assert ical.matches(event("Lila row pick up"), "rowing")
+    assert ical.matches(event("Rosa row pick up"), "rowing")
     assert ical.matches(event("Swim"), "swims")
-    assert ical.matches(event("Regatta", "Dorney Lake"), "lila dorney") is False
-    assert ical.matches(event("Lila regatta", "Dorney Lake"), "lila dorney")
+    assert ical.matches(event("Regatta", "Dorney Lake"), "rosa dorney") is False
+    assert ical.matches(event("Rosa regatta", "Dorney Lake"), "rosa dorney")
     assert not ical.matches(event("Pick up tomorrow"), "rowing")

@@ -55,7 +55,7 @@ class ListEventsArgs(ToolArgs):
         default=None,
         max_length=100,
         description=(
-            "Words to search for in event titles and places, e.g. 'Lila rowing' or"
+            "Words to search for in event titles and places, e.g. 'Rosa rowing' or"
             " 'dentist'. Use this for 'when is ... next' questions."
         ),
     )
@@ -453,8 +453,8 @@ CALENDAR_LIST = ToolDefinition(
     description=(
         "Look up the family's calendars (the person's own and the shared family ones)."
         " Use it for ANY question about plans, events, activities or when or where"
-        " something happens: 'what's on tomorrow' (start_date, days) or 'when is Lila"
-        " rowing next' (query='Lila rowing'). Never say you don't know a date before"
+        " something happens: 'what's on tomorrow' (start_date, days) or 'when is Rosa"
+        " rowing next' (query='Rosa rowing'). Never say you don't know a date before"
         " checking here."
     ),
     input_model=ListEventsArgs,

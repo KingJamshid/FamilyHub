@@ -11,9 +11,9 @@ EN_DASH, EM_DASH = "\N{EN DASH}", "\N{EM DASH}"
     ("written", "spoken"),
     [
         (
-            f"Ayda's next football session is **Saturday, 2 January at 10:00{EN_DASH}11:00**"
+            f"Mia's next football session is **Saturday, 2 January at 10:00{EN_DASH}11:00**"
             f" {EM_DASH} it's a training session.",
-            "Ayda's next football session is Saturday, 2 January at 10 am to 11 am, it's a"
+            "Mia's next football session is Saturday, 2 January at 10 am to 11 am, it's a"
             " training session.",
         ),
         (

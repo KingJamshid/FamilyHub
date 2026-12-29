@@ -25,21 +25,21 @@ BEGIN:VEVENT
 UID:row-1
 DTSTART;TZID=Europe/London:20270105T180000
 DTEND;TZID=Europe/London:20270105T200000
-SUMMARY:Lila rowing
+SUMMARY:Rosa rowing
 LOCATION:Thames Rowing Club
 END:VEVENT
 BEGIN:VEVENT
 UID:row-2
 DTSTART;TZID=Europe/London:20270107T180000
 DTEND;TZID=Europe/London:20270107T200000
-SUMMARY:Lila rowing
+SUMMARY:Rosa rowing
 LOCATION:Thames Rowing Club
 END:VEVENT
 BEGIN:VEVENT
 UID:foot-1
 DTSTART;TZID=Europe/London:20270109T084500
 DTEND;TZID=Europe/London:20270109T104500
-SUMMARY:Ayda football v KGS
+SUMMARY:Mia football v KGS
 LOCATION:Ditton Field
 END:VEVENT
 BEGIN:VEVENT
@@ -104,8 +104,8 @@ async def test_planning_the_week_in_chat(world: World, fake_llm: FakeLLM) -> Non
             "/api/v1/inbox/profile",
             json={
                 "people": [
-                    {"name": "Ayda", "about": "Year 7"},
-                    {"name": "Lila", "about": "Year 10"},
+                    {"name": "Mia", "about": "Year 7"},
+                    {"name": "Rosa", "about": "Year 10"},
                 ]
             },
             headers=world.alice.headers,
@@ -126,7 +126,7 @@ async def test_planning_the_week_in_chat(world: World, fake_llm: FakeLLM) -> Non
                         {
                             "day": "2027-01-05",
                             "kind": "pick-up",
-                            "person": "Lila",
+                            "person": "Rosa",
                             "driver": "Bob",
                             "time": "20.00",
                             "place": "Thames Rowing Club",
@@ -134,7 +134,7 @@ async def test_planning_the_week_in_chat(world: World, fake_llm: FakeLLM) -> Non
                         {
                             "day": "2027-01-09",
                             "kind": "drop-off",
-                            "person": "Ayda",
+                            "person": "Mia",
                             "driver": "Grandma",
                             "time": "8:30",
                         },
@@ -164,7 +164,7 @@ async def test_planning_the_week_in_chat(world: World, fake_llm: FakeLLM) -> Non
                         {
                             "day": "2027-01-05",
                             "kind": "pick-up",
-                            "person": "Lila",
+                            "person": "Rosa",
                             "driver": "Alice",
                             "time": "20:00",
                         }
@@ -189,19 +189,19 @@ async def test_planning_the_week_in_chat(world: World, fake_llm: FakeLLM) -> Non
             "/api/v1/plan/week", params={"week_of": WEEK}, headers=world.frank.headers
         )
     assert "Tuesday 05 Jan:" in before
-    assert "- Lila: Lila rowing (18:00-20:00) @ Thames Rowing Club" in before
-    assert "No lift planned yet" in before and "Sat 09 Jan Ayda: Ayda football v KGS" in before
-    assert "Planned: Bob does the pick-up for Lila on Tue 05 Jan at 20:00." in recorded
+    assert "- Rosa: Rosa rowing (18:00-20:00) @ Thames Rowing Club" in before
+    assert "No lift planned yet" in before and "Sat 09 Jan Mia: Mia football v KGS" in before
+    assert "Planned: Bob does the pick-up for Rosa on Tue 05 Jan at 20:00." in recorded
     assert "Dinner on Mon 04 Jan: Pasta bake (Alice cooking)." in recorded
     assert "aren't allowed" in child or "Only parents" in child  # children only look
-    assert "- Pick-up: Alice takes Lila at 20:00\n" in after  # the new one has no place
-    assert "Bob takes Lila" not in after  # replaced
-    assert "- Drop-off: Grandma takes Ayda at 08:30" in after
+    assert "- Pick-up: Alice takes Rosa at 20:00\n" in after  # the new one has no place
+    assert "Bob takes Rosa" not in after  # replaced
+    assert "- Drop-off: Grandma takes Mia at 08:30" in after
     assert "- Dinner: Fajitas" in after and "Ice cream" not in after
     assert "Notes: Grandma here Saturday." in after
     week = page.json()
     assert week["can_change"] is False  # Dan sees it, but can't change it
-    assert {"Ayda", "Lila", "Grandma", "Everyone"} <= set(week["people"])  # Bin day: everyone's
+    assert {"Mia", "Rosa", "Grandma", "Everyone"} <= set(week["people"])  # Bin day: everyone's
     assert "Smith" not in week["people"]  # the calendar's name ("Smith school") isn't a person
     # A word that often starts a title isn't a person: Pilates is everyone's row.
     assert "Pilates" not in week["people"]

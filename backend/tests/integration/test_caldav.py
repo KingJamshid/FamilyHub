@@ -31,7 +31,7 @@ BEGIN:VEVENT
 UID:lesson-1
 DTSTART;TZID=Europe/London:20261229T170000
 DTEND;TZID=Europe/London:20261229T180000
-SUMMARY:Lila rowing
+SUMMARY:Rosa rowing
 LOCATION:Boat club
 END:VEVENT
 END:VCALENDAR
@@ -234,7 +234,7 @@ async def test_list_create_change_and_delete_events(
             [
                 ToolCall(
                     "calendar_update",
-                    {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Lila regatta"},
+                    {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Rosa regatta"},
                 )
             ]
         )
@@ -244,13 +244,13 @@ async def test_list_create_change_and_delete_events(
             [
                 ToolCall(
                     "calendar_delete",
-                    {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Lila regatta"},
+                    {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Rosa regatta"},
                 )
             ]
         )
         deleted = await _confirm(client, world.alice, await _chat(client, world.alice, "Delete it"))
     assert (
-        f"Tue 29 Dec 17:00-18:00: Lila rowing @ Boat club [Home] (id: caldav:{HOME}lesson-1.ics)"
+        f"Tue 29 Dec 17:00-18:00: Rosa rowing @ Boat club [Home] (id: caldav:{HOME}lesson-1.ics)"
         in listing
     )
     assert created == "Done: Added “Dentist” on Thu 31 Dec 16:00 to Home"
@@ -276,7 +276,7 @@ async def test_event_ids_outside_your_calendars_are_refused(
             assert result["status"] == "error", forged
             assert "isn't in one of your calendars" in result["message"], forged
     assert all(method != "DELETE" for method, _url, _auth in icloud.requests[before:])
-    assert icloud.titles() == ["Lila rowing"]
+    assert icloud.titles() == ["Rosa rowing"]
 
 
 async def test_everyone_reads_the_family_calendar_and_children_cant_add(
@@ -293,8 +293,8 @@ async def test_everyone_reads_the_family_calendar_and_children_cant_add(
             seen[actor.name] = _tool_output(fake_llm)
         offered = fake_llm.tools_offered[-1]
         dans = await client.get("/api/v1/calendar/writable", headers=world.dan.headers)
-    assert "Lila rowing" in seen["bob"]
-    assert "Lila rowing" in seen["dan"]
+    assert "Rosa rowing" in seen["bob"]
+    assert "Rosa rowing" in seen["dan"]
     assert "calendar_create" not in offered  # Dan's turn: children only read
     assert dans.status_code == 403 or dans.json() == []
 

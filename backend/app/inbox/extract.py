@@ -38,7 +38,7 @@ class Extracted(BaseModel):
     end: datetime | None = None
     all_day: bool = False
     location: str = Field(default="", max_length=200)
-    concerns: str = Field(default="", max_length=120)  # who it's about, e.g. "Ayda"
+    concerns: str = Field(default="", max_length=120)  # who it's about, e.g. "Mia"
     confidence: float = Field(default=0.0, ge=0.0, le=1.0)
 
 
@@ -79,7 +79,7 @@ doesn't say who it's for, keep it. Set "concerns" to the family member it's for.
 
 Answer with JSON only, no other text:
 {{"items": [{{"kind": "task|event|payment|form|reply|info", "title": "short, starts with
-a verb for tasks (e.g. 'Sign Ayda's trip consent form')", "details": "one sentence with
+a verb for tasks (e.g. 'Sign Mia's trip consent form')", "details": "one sentence with
 what's needed, amounts, codes", "due_date": "YYYY-MM-DD or null", "start": "YYYY-MM-DDTHH:MM
 or YYYY-MM-DD for events, else null", "end": "same, or null", "all_day": true|false,
 "location": "", "concerns": "the family member it's about, or ''", "confidence": 0.0-1.0}}]}}

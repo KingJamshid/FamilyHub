@@ -62,10 +62,10 @@ EMAILS = [
 
 CONSENT = {
     "kind": "form",
-    "title": "Sign Ayda's museum trip consent form",
+    "title": "Sign Mia's museum trip consent form",
     "details": "Year 4 trip; form back by Friday.",
     "due_date": "2027-01-08",
-    "concerns": "Ayda",
+    "concerns": "Mia",
     "confidence": 0.9,
 }
 TRIP = {
@@ -241,16 +241,16 @@ async def test_the_family_mailbox_becomes_a_reviewed_checklist(
     # Today's Outlook deep link (Graph's own webLink is the old, unreliable form).
     assert form["link"] == "https://outlook.live.com/mail/0/deeplink/read/msg-trip"
     assert form["sender"] == "St Mary's Office <office@stmarys.sch.uk>"
-    assert form["due_on"] == "2027-01-08" and form["concerns"] == "Ayda"
+    assert form["due_on"] == "2027-01-08" and form["concerns"] == "Mia"
     assert SECRET not in for_bob.text  # bodies aren't kept
     assert for_dan.status_code == 403
     assert for_frank.json() == []
     assert task.status_code == 200, task.text
     assert task.json()["status"] == "accepted"
-    assert "Sign Ayda's museum trip consent form" in tasks.text
+    assert "Sign Mia's museum trip consent form" in tasks.text
     # The task says what's needed and where it came from, and links to the suggestion
     # (so it can show the email behind it).
-    [made] = [t for t in tasks.json() if t["title"] == "Sign Ayda's museum trip consent form"]
+    [made] = [t for t in tasks.json() if t["title"] == "Sign Mia's museum trip consent form"]
     assert made["inbox_item_id"] == suggestions["form"]["id"]
     assert made["inbox_source"] == "email"
     assert "From " in made["description"] and "https://" not in made["description"]
@@ -372,10 +372,10 @@ async def test_attachments_are_read_with_the_email(
                 "items": [
                     {
                         "kind": "event",
-                        "title": "Ayda's netball match v Hampton",
+                        "title": "Mia's netball match v Hampton",
                         "details": "From the attached Netball letter.docx: meet 8.30am.",
                         "start": "2027-01-16T08:30",
-                        "concerns": "Ayda",
+                        "concerns": "Mia",
                         "confidence": 0.9,
                     }
                 ]
@@ -403,7 +403,7 @@ async def test_attachments_are_read_with_the_email(
     assert "logo.png" not in prompt and "photos.zip" not in prompt
     assert mailbox.downloaded == ["a-letter"]  # skipped files aren't even downloaded
     [item] = [i for i in items.json() if i["subject"] == "Netball fixture"]
-    assert item["title"] == "Ayda's netball match v Hampton"
+    assert item["title"] == "Mia's netball match v Hampton"
     assert SECRET not in items.text  # the attachment's text isn't kept
 
 
@@ -420,7 +420,7 @@ async def test_links_on_listed_sites_are_opened(
         if url.startswith("http://www.swpssport.org.uk/teamsheet"):
             return httpx.Response(
                 200,
-                html=f"<html><body><h1>Team sheet</h1><p>Ayda T - coach from SWPS 7.45am</p>"
+                html=f"<html><body><h1>Team sheet</h1><p>Mia T - coach from SWPS 7.45am</p>"
                 f"<p>{SECRET}</p></body></html>",
             )
         if url == "https://swps.org.uk/parents/letter":
@@ -490,7 +490,7 @@ async def test_links_on_listed_sites_are_opened(
     assert elsewhere.status_code == 403 or elsewhere.json() == {"domains": []}
     [prompt] = seen
     assert "--- Linked page: http://www.swpssport.org.uk/teamsheet?ID=1 ---" in prompt
-    assert "Ayda T - coach from SWPS 7.45am" in prompt
+    assert "Mia T - coach from SWPS 7.45am" in prompt
     assert "Linked page (needs a login, not read): https://swps.org.uk/parents/letter" in prompt
     assert "needs a login, not read): https://portal.swps.org.uk/newsletter" in prompt
     # Never requested: the action link, the unlisted site, and the login page itself.

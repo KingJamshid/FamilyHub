@@ -58,8 +58,8 @@ optional cloud AI, Jarvis as an MCP server). Home Assistant is deferred.
   - **Sending email and changing or deleting events always wait for you to press Confirm**
     in the chat. A child's request also needs a parent's approval.
   - Set up in **Settings → Connections**. See [PREREQUISITES.md](PREREQUISITES.md#phase-4-integrations-all-optional).
-- **Tasks in chat:** "what's left to do this week?", "what does Lila still have to do?",
-  "add sign Ayda's trip form by Friday", "tick that off". Jarvis only sees the tasks the
+- **Tasks in chat:** "what's left to do this week?", "what does Rosa still have to do?",
+  "add sign Mia's trip form by Friday", "tick that off". Jarvis only sees the tasks the
   person asking can see.
 - **Planning the week:** the **This week** page shows who's where each day (from the
   family calendar), with drop-offs, pick-ups and dinners.

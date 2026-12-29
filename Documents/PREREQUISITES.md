@@ -610,7 +610,7 @@ replies), for either parent to accept or dismiss on the **Inbox** page (ADR 0010
 1. Set up Outlook sign-in first, in Settings → Connections
    ([Microsoft 365 email and calendar](#microsoft-365-email-and-calendar)): it needs a
    free Microsoft app registration. Outlook.com mailboxes can only be read that way.
-2. Connect the family mailbox (e.g. tavakolifamily@outlook.com) on the **Email** card in
+2. Connect the family mailbox (e.g. hartleyfamily@example.com) on the **Email** card in
    **Settings → Connections > Outlook**.
 3. On the **Inbox** page, tick **Scan … for the family checklist**. The first scan reads
    the last 7 days; after that Jarvis checks every 20 minutes, or press **Scan now**. Any

@@ -242,7 +242,7 @@ async def test_real_speech_round_trip() -> None:
     # Without the family's names the small model hears "Dan" as "down".
     text = await WhisperTranscriber(
         "base.en", str(VOICE_MODEL.parents[1] / "whisper"), 60
-    ).transcribe(out.getvalue(), ["Dan", "Lila"])
+    ).transcribe(out.getvalue(), ["Dan", "Rosa"])
     assert "football" in text.lower() and "dan" in text.lower(), text
 
 

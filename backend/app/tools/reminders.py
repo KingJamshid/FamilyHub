@@ -61,7 +61,7 @@ REMINDERS_CREATE = ToolDefinition(
     name="reminders.create",
     version=1,
     description=(
-        "Set a reminder ('remind me at 5 to pick up Dan', 'remind Lila every weekday at 7"
+        "Set a reminder ('remind me at 5 to pick up Dan', 'remind Rosa every weekday at 7"
         " to pack her kit'). It reaches them by WhatsApp, notification or email."
     ),
     input_model=CreateArgs,

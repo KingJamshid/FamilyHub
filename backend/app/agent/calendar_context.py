@@ -269,7 +269,7 @@ def analyse(text: str, today: date, people: set[str], earlier: Sequence[str] = (
         and _looks_like_calendar(earlier[-1], today, people)
     ):
         question.triggered = True
-    # "Where is she rowing?" after "When is Lila rowing next?": carry Lila over.
+    # "Where is she rowing?" after "When is Rosa rowing next?": carry Rosa over.
     if any(w in PRONOUNS for w in tokens) and not any(t in people for t in terms):
         for previous in reversed(earlier):
             names = [t for t in topic_terms(previous) if t in people and t not in terms]
@@ -282,7 +282,7 @@ def analyse(text: str, today: date, people: set[str], earlier: Sequence[str] = (
 
 def people_in(events: Sequence[ical.CalendarEvent], members: Sequence[str]) -> set[str]:
     """Likely names: family members' first names, and the words family calendars tend to
-    start titles with ("Lila rowing", "Ayda pickup") or name calendars after."""
+    start titles with ("Rosa rowing", "Mia pickup") or name calendars after."""
     names = {n.lower() for n in members if n}
     leading: Counter[str] = Counter()
     for e in events:
@@ -424,7 +424,7 @@ def _window_lines(
 ) -> list[str]:
     about = " ".join(terms)
     lines: list[str] = []
-    # Only people (no topic): "Ayda's schedule", "is Ayda free". Show the rest of the day
+    # Only people (no topic): "Mia's schedule", "is Mia free". Show the rest of the day
     # too, since family events don't always name everyone.
     for offset in range(days):
         day = window.start + timedelta(days=offset)
@@ -531,7 +531,7 @@ async def warm(tool_ctx: ToolContext) -> None:
 
 
 def calendar_names(ctx: TenantContext, members: Sequence[str]) -> list[str]:
-    """Names seen in the member's calendars ("Ayda", "Lila"), for speech-to-text hints.
+    """Names seen in the member's calendars ("Mia", "Rosa"), for speech-to-text hints.
     Only from calendars already loaded; never fetches."""
     if not ctx.has(P.CALENDAR_READ):
         return []

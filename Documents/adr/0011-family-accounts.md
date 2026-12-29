@@ -5,7 +5,7 @@
 ## Context
 
 Members used to connect their own accounts ("Just me"), and owners could add family-wide
-calendar links. In practice this created duplicates. For example, the same Tavakoli
+calendar links. In practice this created duplicates. For example, the same Hartley
 calendar was connected both as a read-only link and as iCloud, and it was unclear which one
 Jarvis would write to. Jarvis exists to organise the family, and the family already has
 a shared mailbox. Anything personal can be forwarded to it.

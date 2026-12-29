@@ -305,7 +305,7 @@ def build_voice(settings: Settings) -> VoiceServices:
 
 async def family_names(engine: Any, ctx: Any) -> list[str]:
     """Names to help transcription: the tenant's active members' first names, plus names
-    seen in the speaker's calendars (children without accounts, e.g. "Ayda")."""
+    seen in the speaker's calendars (children without accounts, e.g. "Mia")."""
     from sqlalchemy import select
 
     from app.agent.calendar_context import calendar_names

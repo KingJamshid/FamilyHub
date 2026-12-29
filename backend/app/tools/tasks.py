@@ -84,7 +84,7 @@ TASKS_LIST = ToolDefinition(
     version=1,
     description=(
         "List the tasks the person asking can see: what's left to do, who it's for and when"
-        " it's due ('what's left to do this week?', 'what does Lila still have to do?')."
+        " it's due ('what's left to do this week?', 'what does Rosa still have to do?')."
     ),
     input_model=ListArgs,
     handler=list_,
@@ -174,7 +174,7 @@ TASKS_CREATE = ToolDefinition(
     version=1,
     description=(
         "Add a task to the family's task list (or a named list), optionally for a family"
-        " member and with a due time ('add sign Ayda's trip form by Friday')."
+        " member and with a due time ('add sign Mia's trip form by Friday')."
     ),
     input_model=CreateArgs,
     handler=create,

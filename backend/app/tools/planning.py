@@ -52,7 +52,7 @@ PLAN_WEEK = ToolDefinition(
         " week'), then ask about the gaps a few at a time: who's doing each drop-off or"
         " pick-up that's needed, and what's for dinner each night and who's cooking."
         " Record answers with plan_lift and plan_dinner. Also for questions like 'who's"
-        " picking Lila up on Thursday?'."
+        " picking Rosa up on Thursday?'."
     ),
     input_model=WeekArgs,
     handler=week,
@@ -78,7 +78,7 @@ async def _change(
 class LiftItem(ToolArgs):
     day: str = Field(min_length=3, max_length=20, description=DAY)
     kind: Literal["drop-off", "pick-up"]
-    person: str = Field(min_length=1, max_length=60, description="Who's being taken, e.g. Lila")
+    person: str = Field(min_length=1, max_length=60, description="Who's being taken, e.g. Rosa")
     driver: str = Field(
         min_length=1, max_length=60, description="Who's taking them, e.g. James or Grandma"
     )

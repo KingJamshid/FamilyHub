@@ -8,7 +8,7 @@ adds what the calendar doesn't hold:
 * **notes** for the week.
 
 Lifts and dinners are kept only in Jarvis, never written to the calendar. People are
-names as the family uses them ("Lila", "Grandma"), not only Jarvis members, since the
+names as the family uses them ("Rosa", "Grandma"), not only Jarvis members, since the
 children and grandparents who appear in the calendar often aren't. Everyone in the
 family reads the plan; parents change it.
 """
@@ -271,7 +271,7 @@ def _words(text: str) -> set[str]:
 
 def _owners(event: ical.CalendarEvent, people: list[str], known: set[str]) -> list[str]:
     """Whose event it is: the people named in its title, or the family member whose own
-    calendar it's in ("Lila's calendar"; not "Tavakoli", the family's)."""
+    calendar it's in ("Rosa's calendar"; not "Hartley", the family's)."""
     title = _words(event.title)
     calendar = event.calendar.split(" ", 1)[0].casefold()
     named = [

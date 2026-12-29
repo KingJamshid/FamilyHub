@@ -30,7 +30,7 @@ UID:row-1
 DTSTART;TZID=Europe/London:20270102T080000
 DTEND;TZID=Europe/London:20270102T100000
 RRULE:FREQ=WEEKLY;BYDAY=SA
-SUMMARY:Lila rowing
+SUMMARY:Rosa rowing
 LOCATION:Thames Rowing Club
 END:VEVENT
 BEGIN:VEVENT
@@ -38,15 +38,15 @@ UID:row-pickup-1
 DTSTART;TZID=Europe/London:20261229T183000
 DTEND;TZID=Europe/London:20261229T184500
 RRULE:FREQ=WEEKLY;BYDAY=TU
-SUMMARY:Lila row pick up
+SUMMARY:Rosa row pick up
 LOCATION:Boathouse car park
 END:VEVENT
 BEGIN:VEVENT
-UID:ayda-pickup-1
+UID:mia-pickup-1
 DTSTART;TZID=Europe/London:20261230T151500
 DTEND;TZID=Europe/London:20261230T153000
 RRULE:FREQ=WEEKLY;BYDAY=WE
-SUMMARY:Ayda pickup
+SUMMARY:Mia pickup
 LOCATION:St Mary's school gate
 END:VEVENT
 BEGIN:VEVENT
@@ -64,7 +64,7 @@ BEGIN:VEVENT
 UID:secret-1
 DTSTART;TZID=Europe/London:20261230T120000
 DTEND;TZID=Europe/London:20261230T130000
-SUMMARY:Lila surprise party planning
+SUMMARY:Rosa surprise party planning
 END:VEVENT
 END:VCALENDAR
 """
@@ -122,24 +122,24 @@ async def test_family_questions_are_answered_from_the_calendar(
 ) -> None:
     async with world.client() as client:
         await _connect(client, world)
-        rowing = await _ask(client, world.alice, "when is lila rowing next")
+        rowing = await _ask(client, world.alice, "when is rosa rowing next")
         rowing_context = fake_llm.last_context_text
         where = await _ask(client, world.alice, "where is she rowing", rowing["conversation_id"])
         where_context = fake_llm.last_context_text
-        pickup = await _ask(client, world.bob, "where is pickup on Wednesday for Ayda")
+        pickup = await _ask(client, world.bob, "where is pickup on Wednesday for Mia")
         pickup_context = fake_llm.last_context_text
         joke = await _ask(client, world.bob, "tell me a joke")
         joke_context = fake_llm.last_context_text
     assert (
-        "Saturday 2 January (in 6 days), 08:00-10:00: Lila rowing @ Thames Rowing Club [Family]"
+        "Saturday 2 January (in 6 days), 08:00-10:00: Rosa rowing @ Thames Rowing Club [Family]"
         in rowing_context
     )
     assert {"kind": "calendar", "label": "Family"}.items() <= rowing["message"]["sources"][
         0
     ].items()
-    assert "Thames Rowing Club" in where_context  # "she" is Lila, from the question before
+    assert "Thames Rowing Club" in where_context  # "she" is Rosa, from the question before
     assert where["message"]["sources"]
-    assert "15:15-15:30: Ayda pickup @ St Mary's school gate [Family]" in pickup_context
+    assert "15:15-15:30: Mia pickup @ St Mary's school gate [Family]" in pickup_context
     assert pickup["message"]["sources"]
     assert "CALENDAR" not in joke_context
     assert not joke["message"]["sources"]
@@ -152,10 +152,10 @@ async def test_the_presearch_sees_only_your_familys_calendar(
         await _connect(client, world)
         seen: dict[str, str] = {}
         for actor in (world.alice, world.dan, world.bob, world.frank):
-            await _ask(client, actor, "what is lila doing on wednesday")
+            await _ask(client, actor, "what is rosa doing on wednesday")
             seen[actor.name] = fake_llm.last_context_text
     for name in ("alice", "dan", "bob"):  # everyone in the family, children included
-        assert "Ayda pickup" in seen[name], name
+        assert "Mia pickup" in seen[name], name
     assert "CALENDAR" not in seen["frank"]  # another family: no calendars at all
 
 

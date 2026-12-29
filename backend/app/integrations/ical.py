@@ -108,7 +108,7 @@ def forget(tenant_id: uuid.UUID, connection_id: uuid.UUID) -> None:
 
 
 def stem(word: str) -> str:
-    """Crude English stem so 'rowing' finds 'Lila row pick up' and 'swims' finds 'swim'."""
+    """Crude English stem so 'rowing' finds 'Rosa row pick up' and 'swims' finds 'swim'."""
     for suffix in ("ing", "es", "ed", "s"):
         if word.endswith(suffix) and len(word) - len(suffix) >= 3:
             return word[: -len(suffix)]
@@ -135,7 +135,7 @@ def event_words(event: "CalendarEvent") -> list[str]:
 
 
 def hit(term: str, found: Sequence[str]) -> bool:
-    """The word (or its stem) starts one of `found`, so 'rowing' matches 'Lila row pick up'
+    """The word (or its stem) starts one of `found`, so 'rowing' matches 'Rosa row pick up'
     but not 'tomorrow'; or a longer form of one of them ('rows' finds 'row')."""
     root = stem(term)
     return any(w.startswith(root) or (len(w) >= 4 and term.startswith(w)) for w in found)
