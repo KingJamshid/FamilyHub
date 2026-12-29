@@ -296,6 +296,9 @@ class GraphClient:
             )
         if response.status_code == 404:
             raise MicrosoftError("Microsoft couldn't find that item.")
+        if response.status_code == 400 and method in ("PATCH", "DELETE"):
+            # Most often an id that isn't one Microsoft gave (a made-up one).
+            raise MicrosoftError("Microsoft didn't recognise that item's id.")
         if response.status_code >= 400:
             raise MicrosoftError
         return response.json() if response.content else None

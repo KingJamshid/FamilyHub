@@ -410,8 +410,8 @@ async def test_outlook_calendar_tools(
             f"/api/v1/confirmations/{pending}", json={"confirm": True}, headers=world.alice.headers
         )
     assert (
-        "Tue 29 Dec 18:00-19:00: Parents evening @ School hall [Outlook] (id: AAMkOutlookEvent123)"
-        in listing
+        "Tue 29 Dec 2026 18:00-19:00: Parents evening @ School hall [Outlook]"
+        " (id: AAMkOutlookEvent123)" in listing
     )
     assert fake_microsoft.created_events[0]["subject"] == "Dentist"
     assert fake_microsoft.created_events[0]["start"]["timeZone"]

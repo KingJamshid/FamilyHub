@@ -273,9 +273,9 @@ async def test_google_calendar_list_create_and_delete(
             json={"confirm": True},
             headers=world.alice.headers,
         )
-    gala = f"Wed 30 Dec 10:00-12:00: Swim gala @ Leisure centre [{PRIMARY}]"
+    gala = f"Wed 30 Dec 2026 10:00-12:00: Swim gala @ Leisure centre [{PRIMARY}]"
     assert f"{gala} (id: google:{PRIMARY}:evt1)" in listing
-    assert "Thu 31 Dec (all day): Grandma visits [Family]" in listing
+    assert "Thu 31 Dec 2026 (all day): Grandma visits [Family]" in listing
     [(calendar_id, body)] = fake_google.created
     assert calendar_id == FAMILY
     assert body["summary"] == "Party"

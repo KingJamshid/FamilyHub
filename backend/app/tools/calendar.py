@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, cast
 
 import structlog
-from pydantic import Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import select, update
 
 from app.database.entities import IntegrationConnection, Tenant
@@ -30,9 +30,11 @@ from app.tools.email import graph_client
 logger = structlog.get_logger(__name__)
 
 MAX_LIST_DAYS = 31
-MAX_SEARCH_DAYS = 366
-DEFAULT_SEARCH_DAYS = 180
+# Searching, or listing one named calendar (cleaning it up), looks up to two years ahead.
+MAX_SEARCH_DAYS = 730
+DEFAULT_SEARCH_DAYS = 730
 MAX_SEARCH_RESULTS = 15
+MAX_CALENDAR_RESULTS = 60
 # Events from today for this many days are cached per member (see upcoming_events).
 CACHE_DAYS = 180
 CACHE_WAIT_SECONDS = 45.0
@@ -47,8 +49,17 @@ class ListEventsArgs(ToolArgs):
         ge=1,
         le=MAX_SEARCH_DAYS,
         description=(
-            "How many days to include. Defaults to 1, or to 180 when searching. Up to 31 for"
-            " a full listing, up to 366 with a query."
+            "How many days to include. Defaults to 1, or to 730 (two years) when searching"
+            " or listing one calendar. Up to 31 for a full listing of every calendar."
+        ),
+    )
+    calendar: str | None = Field(
+        default=None,
+        max_length=100,
+        description=(
+            "Only events in the calendar with this name, e.g. 'Schools' (the name in [ ] after"
+            " each event). Lists everything in it, up to two years ahead: use this to review"
+            " or clean up a calendar."
         ),
     )
     query: str | None = Field(
@@ -281,13 +292,13 @@ def _format(event: ical.CalendarEvent, tz: tzinfo) -> str:
     first, last = ical.span_days(event, tz)
     days = (last - first).days + 1
     if event.all_day and days > 1:
-        when = f"{first:%a %d %b} to {last:%a %d %b} (all day, {days} days)"
+        when = f"{first:%a %d %b %Y} to {last:%a %d %b %Y} (all day, {days} days)"
     elif event.all_day:
-        when = f"{start:%a %d %b} (all day)"
+        when = f"{start:%a %d %b %Y} (all day)"
     elif days > 1:
-        when = f"{start:%a %d %b %H:%M} to {end:%a %d %b %H:%M}"
+        when = f"{start:%a %d %b %Y %H:%M} to {end:%a %d %b %Y %H:%M}"
     else:
-        when = f"{start:%a %d %b %H:%M}-{end:%H:%M}"
+        when = f"{start:%a %d %b %Y %H:%M}-{end:%H:%M}"
     where = f" @ {event.location}" if event.location else ""
     ref = f" (id: {event.ref})" if event.ref else ""
     return f"- {when}: {event.title}{where} [{event.calendar}]{ref}"
@@ -409,8 +420,11 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
     tz = await calendar_zone(tool_ctx)
     first = args.start_date or datetime.now(tz).date()
     query = (args.query or "").strip() or None
-    # Searching looks well ahead; a full listing is kept to a month.
-    days = (args.days or DEFAULT_SEARCH_DAYS) if query else min(args.days or 1, MAX_LIST_DAYS)
+    only = (args.calendar or "").strip().lower() or None
+    # Searching or one calendar looks well ahead; a full listing is kept to a month.
+    days = (
+        (args.days or DEFAULT_SEARCH_DAYS) if query or only else min(args.days or 1, MAX_LIST_DAYS)
+    )
     window_start, window_end = ical.day_window(first, days, tz)
     today = datetime.now(tz).date()
     cached = None
@@ -427,6 +441,16 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
     last_day = window_end.date() - timedelta(days=1)
     span = f"{window_start:%a %d %b %Y}" + (f" to {last_day:%a %d %b %Y}" if days > 1 else "")
     notes: list[str] = []
+    limit = MAX_SEARCH_RESULTS
+    if only:
+        names = sorted({e.calendar for e in events})
+        events = [e for e in events if only in e.calendar.lower()]
+        limit = MAX_CALENDAR_RESULTS
+        if not events:
+            notes.append(
+                f"(No calendar called “{args.calendar}” has events; calendars:"
+                f" {', '.join(names) or 'none'}.)"
+            )
     if query:
         asked = ical.words(query)
         # A misspelt entry ("Isle of white") or a word no entry uses mustn't hide the rest.
@@ -436,11 +460,16 @@ async def list_events(tool_ctx: ToolContext, args: ListEventsArgs) -> ToolResult
                 f"(No entry mentions “{' '.join(left_out)}”, so the search used"
                 f" “{' '.join(used)}”.)"
             )
-        events = [e for e in events if ical.mentions_all(e, used)][:MAX_SEARCH_RESULTS]
+        events = [e for e in events if ical.mentions_all(e, used)]
         header = f"Events matching “{query}” from {span} (soonest first):"
         empty = "(no matching events)"
+    elif only:
+        header, empty = f"Events in “{args.calendar}” from {span}:", "(nothing in it)"
     else:
         header, empty = f"Events for {span}:", "(nothing scheduled)"
+    if (query or only) and len(events) > limit:
+        notes.append(f"(Showing the first {limit} of {len(events)}; ask for later dates for more.)")
+        events = events[:limit]
     lines = [header, *notes] + ([_format(e, tz) for e in events] or [empty])
     if problems:
         lines.append("Couldn't read: " + "; ".join(problems))
@@ -816,28 +845,63 @@ CALENDAR_UPDATE = ToolDefinition(
 )
 
 
+class EventToDelete(BaseModel):
+    event_id: str = Field(
+        min_length=10,
+        max_length=600,
+        description="The event's id exactly as calendar_list showed it after “id:”",
+    )
+    title: str = Field(min_length=1, max_length=200, description="The event's title")
+
+
 class DeleteEventArgs(ToolArgs):
-    event_id: str = Field(min_length=10, max_length=600, description="Id from calendar_list")
-    title: str = Field(
-        min_length=1, max_length=200, description="The event's title, for the confirmation"
+    """One event (event_id, title) or several (events): the person confirms them together."""
+
+    event_id: str | None = Field(
+        default=None,
+        min_length=10,
+        max_length=600,
+        description="Id from calendar_list (exactly as shown after “id:”; never make one up)",
+    )
+    title: str | None = Field(
+        default=None, min_length=1, max_length=200, description="The event's title"
+    )
+    events: list[EventToDelete] = Field(
+        default_factory=list[EventToDelete],
+        max_length=25,
+        description="Several events to delete at once (up to 25), instead of event_id/title",
     )
 
+    @model_validator(mode="after")
+    def _some(self) -> "DeleteEventArgs":
+        if not self.targets():
+            raise ValueError("Give event_id and title, or events.")
+        return self
 
-async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResult:
-    if args.event_id.startswith("google:"):
-        found = await _google_target(tool_ctx, args.event_id)
+    def targets(self) -> list[EventToDelete]:
+        single = (
+            [EventToDelete(event_id=self.event_id, title=self.title or "event")]
+            if self.event_id
+            else []
+        )
+        return single + list(self.events)
+
+
+async def _delete_one(tool_ctx: ToolContext, event_id: str, title: str) -> ToolResult:
+    if event_id.startswith("google:"):
+        found = await _google_target(tool_ctx, event_id)
         if isinstance(found, ToolResult):
             return found
-        account, calendar_id, event_id = found
+        account, calendar_id, google_id = found
         try:
             await account.client.request(
-                "DELETE", google.calendar_path(calendar_id, "events", event_id)
+                "DELETE", google.calendar_path(calendar_id, "events", google_id)
             )
         except google.GoogleError as exc:
             return ToolResult.error(exc.code, exc.message)
-        return ToolResult(True, f"Deleted “{args.title}” from Google Calendar.")
-    if args.event_id.startswith("caldav:"):
-        found = _dav_for_ref(await _dav_accounts(tool_ctx), args.event_id)
+        return ToolResult(True, f"Deleted “{title}” from Google Calendar.")
+    if event_id.startswith("caldav:"):
+        found = _dav_for_ref(await _dav_accounts(tool_ctx), event_id)
         if found is None:
             return ToolResult.error("UNKNOWN_EVENT", "That event isn't in one of your calendars.")
         dav, href = found
@@ -845,23 +909,51 @@ async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResu
             await caldav.delete(dav.account, href)
         except caldav.CalDavError as exc:
             return ToolResult.error(exc.code, exc.message)
-        return ToolResult(True, f"Deleted “{args.title}”.")
+        return ToolResult(True, f"Deleted “{title}”.")
     graph = await graph_client(tool_ctx)
     if graph is None:
-        return ToolResult.error("NOT_CONNECTED", "No Outlook calendar is connected.")
+        return ToolResult.error(
+            "UNKNOWN_EVENT",
+            "That isn't an event id from calendar_list. Search for the event with"
+            " calendar_list and use the id it shows.",
+        )
     try:
-        await graph.request("DELETE", f"/me/events/{args.event_id}")
+        await graph.request("DELETE", f"/me/events/{event_id}")
     except microsoft.MicrosoftError as exc:
         return ToolResult.error(exc.code, exc.message)
-    return ToolResult(True, f"Deleted “{args.title}” from Outlook.")
+    return ToolResult(True, f"Deleted “{title}” from Outlook.")
+
+
+async def delete_event(tool_ctx: ToolContext, args: DeleteEventArgs) -> ToolResult:
+    targets = args.targets()
+    results = [(t, await _delete_one(tool_ctx, t.event_id, t.title)) for t in targets]
+    if len(results) == 1:
+        return results[0][1]
+    done = [t.title for t, r in results if r.ok]
+    failed = [f"“{t.title}” ({r.content})" for t, r in results if not r.ok]
+    lines = [f"Deleted {len(done)} of {len(results)}: " + ", ".join(f"“{d}”" for d in done)]
+    if failed:
+        lines.append("Not deleted: " + "; ".join(failed))
+    return ToolResult(bool(done), "\n".join(lines))
+
+
+def _summarise_delete(args: DeleteEventArgs) -> str:
+    targets = args.targets()
+    if len(targets) == 1:
+        return f"Delete “{targets[0].title}” from your calendar"
+    shown = ", ".join(f"“{t.title}”" for t in targets[:5])
+    more = f" and {len(targets) - 5} more" if len(targets) > 5 else ""
+    return f"Delete {len(targets)} events from your calendar: {shown}{more}"
 
 
 CALENDAR_DELETE = ToolDefinition(
     name="calendar.delete",
-    version=2,
+    version=3,
     description=(
-        "Delete an event from one of the person's own calendars, by its id from"
-        " calendar_list. The person confirms first."
+        "Delete events from the person's calendars, by the ids calendar_list showed (never"
+        " make an id up: search first). To delete several, pass them all in `events` in"
+        " one call; the person confirms them together. Afterwards say only what the result"
+        " says was deleted."
     ),
     input_model=DeleteEventArgs,
     handler=delete_event,
@@ -871,5 +963,5 @@ CALENDAR_DELETE = ToolDefinition(
     child_requires_approval=True,
     data_scopes=("calendar",),
     available=_has_writable,
-    summarise=lambda a: f"Delete “{a.title}” from your calendar",
+    summarise=_summarise_delete,
 )

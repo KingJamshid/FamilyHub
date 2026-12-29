@@ -197,7 +197,9 @@ async def test_jarvis_reads_the_family_calendar_for_everyone(
     for name, output in outputs.items():
         # The recurring lesson expands on the right day and local time; injection text
         # arrives only as untrusted tool data.
-        assert "Tue 29 Dec 17:00-17:45: Swimming lesson @ Leisure centre [School]" in output, name
+        assert "Tue 29 Dec 2026 17:00-17:45: Swimming lesson @ Leisure centre [School]" in output, (
+            name
+        )
         assert output.startswith('<untrusted_content source="tool: calendar.list">')
 
 
@@ -211,7 +213,9 @@ async def test_calendar_endpoint_and_all_day_events(world: World) -> None:
             headers=world.dan.headers,
         )
         nothing = await client.get("/api/v1/calendar/events", headers=world.frank.headers)
-    assert "Mon 04 Jan (all day): INSET day - school closed [School]" in response.json()["text"]
+    assert (
+        "Mon 04 Jan 2027 (all day): INSET day - school closed [School]" in response.json()["text"]
+    )
     assert nothing.json()["text"] == "No calendars are connected yet."
 
 
@@ -317,10 +321,10 @@ async def test_searching_finds_events_months_ahead(
             outputs.append(next(m.content for m in fake_llm.prompts[-1] if m.role == "tool"))
     regatta, rowing = outputs
     # 100+ daily sessions come first, but the search filters before capping results.
-    assert "Sat 20 Mar 09:00-17:00: Rosa rowing regatta @ Dorney Lake [Club]" in regatta
+    assert "Sat 20 Mar 2027 09:00-17:00: Rosa rowing regatta @ Dorney Lake [Club]" in regatta
     assert "boat club" not in regatta
     # "rowing" also finds "row", soonest first, at most 15 results.
-    assert "Mon 28 Dec 07:00-08:00: Rosa row pick up boat club" in rowing
+    assert "Mon 28 Dec 2026 07:00-08:00: Rosa row pick up boat club" in rowing
     assert rowing.count("\n- ") == 15
     # The big feed was downloaded (and parsed) once, not once per question.
     assert downloads.count(CLUB_URL) == 1

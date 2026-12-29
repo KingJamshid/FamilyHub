@@ -250,8 +250,8 @@ async def test_list_create_change_and_delete_events(
         )
         deleted = await _confirm(client, world.alice, await _chat(client, world.alice, "Delete it"))
     assert (
-        f"Tue 29 Dec 17:00-18:00: Rosa rowing @ Boat club [Home] (id: caldav:{HOME}lesson-1.ics)"
-        in listing
+        "Tue 29 Dec 2026 17:00-18:00: Rosa rowing @ Boat club [Home]"
+        f" (id: caldav:{HOME}lesson-1.ics)" in listing
     )
     assert created == "Done: Added “Dentist” on Thu 31 Dec 16:00 to Home"
     assert changed["status"] == deleted["status"] == "success"
@@ -359,3 +359,64 @@ async def test_choosing_where_new_events_go(
     assert "Calendars you can add events to: School (default), Home." in context
     assert done["message"] == "Done: Added “Parents evening” on Thu 07 Jan 18:00 to School"
     assert any(url.startswith(SCHOOL) for url in icloud.events)
+
+
+HALF_TERM = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:half-term
+DTSTART;VALUE=DATE:20270531
+DTEND;VALUE=DATE:20270605
+SUMMARY:School holidays
+END:VEVENT
+END:VCALENDAR
+"""
+
+
+async def test_cleaning_up_a_calendar_months_ahead(
+    world: World, icloud: FakeICloud, fake_llm: FakeLLM
+) -> None:
+    """One calendar listed two years ahead, and several events deleted with one confirmation;
+    a made-up id deletes nothing."""
+    icloud.events[f"{SCHOOL}half-term.ics"] = HALF_TERM
+    async with world.client() as client:
+        assert (await _connect(client, world, world.alice)).status_code == 201
+        fake_llm.tool_script = _calls([ToolCall("calendar_list", {"calendar": "school"})])
+        await _chat(client, world.alice, "What's in the School calendar?")
+        listing = _tool_output(fake_llm)
+
+        fake_llm.tool_script = _calls(
+            [
+                ToolCall(
+                    "calendar_delete",
+                    {
+                        "events": [
+                            {
+                                "event_id": f"caldav:{SCHOOL}half-term.ics",
+                                "title": "School holidays",
+                            },
+                            {"event_id": f"caldav:{HOME}lesson-1.ics", "title": "Rosa rowing"},
+                            {"event_id": "school-holiday-christmas-2026", "title": "Made up"},
+                        ]
+                    },
+                )
+            ]
+        )
+        asked = await _chat(client, world.alice, "Delete them all")
+        pending = (
+            await client.get(
+                "/api/v1/confirmations",
+                params={"conversation_id": asked["conversation_id"]},
+                headers=world.alice.headers,
+            )
+        ).json()
+        result = await _confirm(client, world.alice, asked)
+    # Half-term is five months away, and the year is shown.
+    assert (
+        f"Mon 31 May 2027 to Fri 04 Jun 2027 (all day, 5 days): School holidays [School]"
+        f" (id: caldav:{SCHOOL}half-term.ics)" in listing
+    )
+    assert "Rosa rowing" not in listing  # only the School calendar
+    assert len(pending) == 1 and "Delete 3 events" in pending[0]["summary"]
+    assert result["status"] == "success"
+    assert icloud.titles() == []
