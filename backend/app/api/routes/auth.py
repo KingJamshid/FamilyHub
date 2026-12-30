@@ -15,6 +15,7 @@ from app.api.schemas import (
     MeResponse,
     RegisterRequest,
     SetAppearanceRequest,
+    SetTimezoneRequest,
     SwitchTenantRequest,
     TokenResponse,
     UserOut,
@@ -23,6 +24,7 @@ from app.auth import service as auth_service
 from app.config.settings import Settings
 from app.database.entities import User
 from app.tenancy import service as tenancy_service
+from app.tenancy.service import validate_timezone
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -56,6 +58,7 @@ async def register(body: RegisterRequest, request: Request, engine: EngineDep) -
         password=body.password,
         display_name=body.display_name,
         request_id=request_id(request),
+        timezone=body.timezone,
     )
     return UserOut.model_validate(user)
 
@@ -138,6 +141,16 @@ async def set_appearance(
     """Light, dark or follow the device: the person's own choice, on every device."""
     account = (await session.execute(select(User).where(User.id == user.user_id))).scalar_one()
     account.settings = {**(account.settings or {}), "appearance": body.appearance}
+    await session.flush()
+    return _user_out(account)
+
+
+@router.put("/me/timezone")
+async def set_timezone(body: SetTimezoneRequest, session: DbSession, user: CurrentUser) -> UserOut:
+    """The person's own time zone (their reminders and how times are shown to them)."""
+    validate_timezone(body.timezone)
+    account = (await session.execute(select(User).where(User.id == user.user_id))).scalar_one()
+    account.timezone = body.timezone
     await session.flush()
     return _user_out(account)
 

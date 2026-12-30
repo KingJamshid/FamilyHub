@@ -8,6 +8,7 @@ from app.api.schemas import (
     CreateTenantRequest,
     MemberOut,
     MembershipOut,
+    SetFamilyTimezoneRequest,
     TenantCreatedResponse,
     TenantOut,
     UpdateTenantRequest,
@@ -51,6 +52,16 @@ async def update_current_tenant(
 ) -> TenantOut:
     changes = body.model_dump(exclude_none=True)
     tenant = await tenancy_service.update_current_tenant(session, ctx, changes)
+    return TenantOut.model_validate(tenant)
+
+
+@router.put("/current/timezone")
+async def set_family_timezone(
+    body: SetFamilyTimezoneRequest, session: DbSession, ctx: CurrentTenant
+) -> TenantOut:
+    tenant = await tenancy_service.set_family_timezone(
+        session, ctx, body.timezone, everyone=body.everyone
+    )
     return TenantOut.model_validate(tenant)
 
 

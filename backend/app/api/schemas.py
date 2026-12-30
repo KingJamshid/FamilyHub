@@ -28,6 +28,8 @@ class RegisterRequest(RequestModel):
     email: EmailStr
     password: str = Field(min_length=MIN_PASSWORD_LENGTH, max_length=MAX_PASSWORD_LENGTH)
     display_name: str = Field(min_length=1, max_length=100)
+    # The browser's time zone (e.g. Europe/London), so times are local from the start.
+    timezone: str | None = Field(default=None, max_length=64)
 
 
 class LoginRequest(RequestModel):
@@ -55,6 +57,16 @@ class UserOut(ResponseModel):
 
 class SetAppearanceRequest(RequestModel):
     appearance: Appearance
+
+
+class SetTimezoneRequest(RequestModel):
+    timezone: str = Field(min_length=1, max_length=64)
+
+
+class SetFamilyTimezoneRequest(RequestModel):
+    timezone: str = Field(min_length=1, max_length=64)
+    # Also everyone in the family (their own time zone, used for their reminders).
+    everyone: bool = True
 
 
 class TokenResponse(BaseModel):

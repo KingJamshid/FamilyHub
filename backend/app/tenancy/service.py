@@ -17,7 +17,7 @@ import uuid
 from dataclasses import dataclass
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from sqlalchemy import delete, func, insert, select
+from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -83,7 +83,7 @@ class RoleRow:
     permissions: frozenset[str]
 
 
-def _validate_timezone(name: str | None) -> None:
+def validate_timezone(name: str | None) -> None:
     if name is None:
         return
     try:
@@ -111,7 +111,7 @@ async def provision_tenant(
 ) -> tuple[Tenant, TenantMembership]:
     if tenant_type not in TENANT_TYPES:
         raise InvalidRequestError("Unknown tenant type.")
-    _validate_timezone(timezone)
+    validate_timezone(timezone)
 
     tenant_id = uuid.uuid4()
     # The new tenant's ID is generated here and becomes the RLS context, so even
@@ -568,7 +568,7 @@ async def update_current_tenant(
 ) -> Tenant:
     require(ctx, P.TENANT_MANAGE)
     allowed = {"name", "timezone", "locale", "currency", "assistant_name"}
-    _validate_timezone(changes.get("timezone"))
+    validate_timezone(changes.get("timezone"))
     tenant = await get_current_tenant(session, ctx)
     for field_name, value in changes.items():
         if field_name in allowed:
@@ -580,6 +580,53 @@ async def update_current_tenant(
         resource_type="tenant",
         resource_id=tenant.id,
         metadata={"fields": sorted(changes)},
+    )
+    return tenant
+
+
+async def set_family_timezone(
+    session: AsyncSession, ctx: TenantContext, timezone: str, *, everyone: bool
+) -> Tenant:
+    """The family's time zone and, with `everyone`, each member's own (children and the
+    screens in the house included), so every reminder and time is local."""
+    require(ctx, P.TENANT_MANAGE)
+    validate_timezone(timezone)
+    tenant = await get_current_tenant(session, ctx)
+    tenant.timezone = timezone
+    changed = 0
+    if everyone:
+        users = (
+            await session.execute(
+                select(TenantMembership.user_id).where(
+                    TenantMembership.tenant_id == ctx.tenant_id,
+                    TenantMembership.status == "active",
+                )
+            )
+        ).scalars()
+        for user_id in list(users):
+            # A user row is its owner's: take each member's identity to change theirs.
+            await set_rls_context(
+                session, user_id=user_id, tenant_id=ctx.tenant_id, membership_id=ctx.membership_id
+            )
+            try:
+                result = await session.execute(
+                    update(User).where(User.id == user_id).values(timezone=timezone)
+                )
+                changed += result.rowcount or 0  # type: ignore[attr-defined]
+            finally:
+                await set_rls_context(
+                    session,
+                    user_id=ctx.user_id,
+                    tenant_id=ctx.tenant_id,
+                    membership_id=ctx.membership_id,
+                )
+    await record(
+        session,
+        ctx,
+        "tenant.timezone_set",
+        resource_type="tenant",
+        resource_id=tenant.id,
+        metadata={"timezone": timezone, "members": changed},
     )
     return tenant
 

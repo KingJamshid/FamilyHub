@@ -77,6 +77,8 @@ SELF_SCOPED = {
     ("POST", "/api/v1/access-tokens"),  # for the caller's own membership
     ("PUT", "/api/v1/briefing"),  # the caller's own daily briefing
     ("PUT", "/api/v1/auth/me/appearance"),  # the caller's own light/dark choice
+    ("PUT", "/api/v1/auth/me/timezone"),  # the caller's own time zone
+    ("PUT", "/api/v1/tenants/current/timezone"),  # the caller's own family (and its members)
     # A screen signing in: the code and its secret are the credential (test_screens.py).
     ("POST", "/api/v1/screens/pairings"),
     ("POST", "/api/v1/screens/pairings/claim"),

@@ -33,6 +33,7 @@ from app.database.entities import (
     Role,
     Screen,
     ScreenPairing,
+    Tenant,
     TenantMembership,
     User,
 )
@@ -118,12 +119,22 @@ async def _screen_member(session: AsyncSession, ctx: TenantContext, name: str) -
     if role is None:
         raise AppError("This family has no role a screen can have.")
     user_id = uuid.uuid4()
+    family_zone = (
+        await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
+    ).scalar_one()
     await set_rls_context(
         session, user_id=user_id, tenant_id=ctx.tenant_id, membership_id=ctx.membership_id
     )
     try:
         # A username only so the row is valid: with no password, no one can sign in with it.
-        session.add(User(id=user_id, username=f"screen-{user_id.hex[:16]}", display_name=name))
+        session.add(
+            User(
+                id=user_id,
+                username=f"screen-{user_id.hex[:16]}",
+                display_name=name,
+                timezone=family_zone,
+            )
+        )
         await session.flush()
     finally:
         await set_rls_context(

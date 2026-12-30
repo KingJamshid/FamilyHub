@@ -6,6 +6,7 @@ import AiSettingsCard from "../components/AiSettings";
 import AppearanceChoice from "../components/Appearance";
 import McpServersCard from "../components/McpServers";
 import ScreensCard from "../components/Screens";
+import { FamilyTimeZone, MyTimeZone } from "../components/TimeZone";
 import MessagingSettings from "../components/MessagingSettings";
 import VoiceSettingsCard from "../components/VoiceSettings";
 import { Card, ErrorText, Spinner } from "../components/ui";
@@ -32,7 +33,7 @@ function Row({ label, value }: { label: string; value: string | null | undefined
 }
 
 function FamilySection() {
-  const { me, activeMembership, membership } = useAuth();
+  const { me, activeMembership, membership, can } = useAuth();
   const tenant = useQuery({
     queryKey: ["tenant", activeMembership?.tenant_id],
     queryFn: jarvis.getCurrentTenant,
@@ -44,7 +45,7 @@ function FamilySection() {
           <dl className="divide-y divide-slate-100">
             <Row label="Name" value={me?.user.display_name} />
             <Row label="Email" value={me?.user.email} />
-            <Row label="Time zone" value={me?.user.timezone} />
+            {me && <MyTimeZone current={me.user.timezone} />}
           </dl>
           <div className="mt-4 border-t border-slate-100 pt-4">
             <AppearanceChoice />
@@ -58,7 +59,11 @@ function FamilySection() {
               <Row label="Name" value={tenant.data.name} />
               <Row label="Type" value={tenant.data.tenant_type} />
               <Row label="Assistant name" value={tenant.data.assistant_name} />
-              <Row label="Time zone" value={tenant.data.timezone} />
+              {can("tenant.manage") ? (
+                <FamilyTimeZone current={tenant.data.timezone} />
+              ) : (
+                <Row label="Time zone" value={tenant.data.timezone} />
+              )}
               <Row label="Your role" value={activeMembership?.role_name} />
             </dl>
           )}

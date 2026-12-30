@@ -8,6 +8,7 @@ ultimately fails with 401/429.
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
@@ -54,8 +55,22 @@ def _now() -> datetime:
 # --- Registration -------------------------------------------------------------------
 
 
+def _known_zone(name: str) -> bool:
+    try:
+        ZoneInfo(name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return False
+    return True
+
+
 async def register(
-    engine: AsyncEngine, *, email: str, password: str, display_name: str, request_id: str | None
+    engine: AsyncEngine,
+    *,
+    email: str,
+    password: str,
+    display_name: str,
+    request_id: str | None,
+    timezone: str | None = None,
 ) -> User:
     password_hash = await passwords.hash_password(password)
     user_id = uuid.uuid4()
@@ -63,7 +78,12 @@ async def register(
         async with transaction(engine) as session:
             # The new identity is the only one RLS lets us create.
             await set_rls_context(session, user_id=user_id)
-            user = User(id=user_id, email=email.strip(), display_name=display_name.strip())
+            user = User(
+                id=user_id,
+                email=email.strip(),
+                display_name=display_name.strip(),
+                **({"timezone": timezone} if timezone and _known_zone(timezone) else {}),
+            )
             session.add(user)
             await session.flush()
             session.add(

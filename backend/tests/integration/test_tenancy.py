@@ -326,3 +326,56 @@ async def test_create_second_tenant_switches_to_it(world: World) -> None:
         tenant = (await client.get("/api/v1/tenants/current", headers=world.frank.headers)).json()
         assert tenant["name"] == "Frank Solo"
         assert len((await client.get("/api/v1/tenants", headers=world.frank.headers)).json()) == 2
+
+
+async def test_the_family_time_zone_reaches_everyone(world: World) -> None:
+    async with world.client() as client:
+        child = await client.put(
+            "/api/v1/tenants/current/timezone",
+            json={"timezone": "Europe/London"},
+            headers=world.dan.headers,
+        )
+        assert child.status_code == 403
+        unknown = await client.put(
+            "/api/v1/tenants/current/timezone",
+            json={"timezone": "Mars/Olympus"},
+            headers=world.alice.headers,
+        )
+        assert unknown.status_code in (400, 422)
+        done = await client.put(
+            "/api/v1/tenants/current/timezone",
+            json={"timezone": "Europe/London", "everyone": True},
+            headers=world.alice.headers,
+        )
+        assert done.status_code == 200, done.text
+        assert done.json()["timezone"] == "Europe/London"
+        zones = {
+            actor.name: (await client.get("/api/v1/auth/me", headers=actor.headers)).json()["user"][
+                "timezone"
+            ]
+            for actor in (world.alice, world.bob, world.dan)
+        }
+        # Another family is untouched.
+        frank = (await client.get("/api/v1/auth/me", headers=world.frank.headers)).json()
+        # Anyone can set their own.
+        mine = await client.put(
+            "/api/v1/auth/me/timezone", json={"timezone": "Europe/Paris"}, headers=world.bob.headers
+        )
+    assert zones == {"alice": "Europe/London", "bob": "Europe/London", "dan": "Europe/London"}
+    assert frank["user"]["timezone"] == "UTC"
+    assert mine.json()["timezone"] == "Europe/Paris"
+
+
+async def test_signing_up_keeps_the_browsers_time_zone(world: World) -> None:
+    async with world.client() as client:
+        created = await client.post(
+            "/api/v1/auth/register",
+            json={
+                "email": "zoned@example.com",
+                "password": "correct horse battery",
+                "display_name": "Zoe",
+                "timezone": "Europe/London",
+            },
+        )
+    assert created.status_code == 201, created.text
+    assert created.json()["timezone"] == "Europe/London"

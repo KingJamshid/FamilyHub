@@ -410,6 +410,10 @@ async def create_child(
 
     child_id = uuid.uuid4()
     pin_hash = await passwords.hash_password(pin) if pin else None
+    # A child's reminders follow the family's time zone.
+    family_zone = (
+        await session.execute(select(Tenant.timezone).where(Tenant.id == ctx.tenant_id))
+    ).scalar_one()
     chosen: str | None = None
     async with _as_child(session, ctx, child_id):
         for attempt in range(8):
@@ -419,7 +423,12 @@ async def create_child(
             try:
                 async with session.begin_nested():
                     session.add(
-                        User(id=child_id, username=candidate, display_name=display_name.strip())
+                        User(
+                            id=child_id,
+                            username=candidate,
+                            display_name=display_name.strip(),
+                            timezone=family_zone,
+                        )
                     )
                     await session.flush()
                 chosen = candidate

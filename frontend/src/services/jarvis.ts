@@ -82,7 +82,13 @@ export async function login(identifier: string, password: string): Promise<void>
 export function register(email: string, password: string, displayName: string): Promise<User> {
   return apiRequest<User>("/api/v1/auth/register", {
     method: "POST",
-    body: { email, password, display_name: displayName },
+    // The browser's time zone, so times are local from the start.
+    body: {
+      email,
+      password,
+      display_name: displayName,
+      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    },
     noRetry: true,
   });
 }
@@ -297,6 +303,15 @@ export const deleteFact = (id: string) =>
   apiRequest<undefined>(`/api/v1/facts/${enc(id)}`, { method: "DELETE" });
 
 // --- Integrations and tool confirmations ---------------------------------------------
+
+export const setMyTimezone = (timezone: string) =>
+  apiRequest<User>("/api/v1/auth/me/timezone", { method: "PUT", body: { timezone } });
+/** The family's time zone; `everyone` sets each member's own too. */
+export const setFamilyTimezone = (timezone: string, everyone: boolean) =>
+  apiRequest<Tenant>("/api/v1/tenants/current/timezone", {
+    method: "PUT",
+    body: { timezone, everyone },
+  });
 
 export const setAppearance = (appearance: User["appearance"]) =>
   apiRequest<User>("/api/v1/auth/me/appearance", { method: "PUT", body: { appearance } });
